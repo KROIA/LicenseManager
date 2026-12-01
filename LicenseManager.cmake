@@ -1,38 +1,20 @@
 ## description: Simple library to create and check licenses for your project
-include(FetchContent)
 
-function(dep LIBRARY_MACRO_NAME SHARED_LIB STATIC_LIB STATIC_PROFILE_LIB)
+function(dep LIBRARY_MACRO_NAME SHARED_LIB STATIC_LIB STATIC_PROFILE_LIB INCLUDE_PATHS)
     # Define the git repository and tag to download from
     set(LIB_NAME LicenseManager)
 	set(LIB_MACRO_NAME LICENSE_MANAGER_LIBRARY_AVAILABLE)
     set(GIT_REPO https://github.com/KROIA/LicenseManager.git)
     set(GIT_TAG main)
+	set(NO_EXAMPLES True)	
+	set(NO_UNITTESTS True)
+	set(ADDITIONAL_INCLUDE_PATHS )
 
-    FetchContent_Declare(
-        ${LIB_NAME}
-        GIT_REPOSITORY ${GIT_REPO}
-        GIT_TAG        ${GIT_TAG}
-    )
-
-    set(${LIB_NAME}_NO_EXAMPLES True)
-    set(${LIB_NAME}_NO_UNITTESTS True)
-    
-    # Check if already populated
-	FetchContent_GetProperties(${LIB_NAME})
-	if(NOT ${LIB_NAME}_POPULATED)
-		message("Downloading dependency: ${LIB_NAME} from: ${GIT_REPO} tag: ${GIT_TAG}")
-		FetchContent_MakeAvailable(${LIB_NAME})
-	endif()
-
-    # Add this library to the specific profiles of this project
-    list(APPEND DEPS_FOR_SHARED_LIB ${LIB_NAME}_shared)
-    list(APPEND DEPS_FOR_STATIC_LIB ${LIB_NAME}_static)
-    list(APPEND DEPS_FOR_STATIC_PROFILE_LIB ${LIB_NAME}_static_profile) # only use for static profiling profile
-
-	set(${LIBRARY_MACRO_NAME} "${${LIBRARY_MACRO_NAME}};${LIB_MACRO_NAME}" PARENT_SCOPE)
-    set(${SHARED_LIB} "${${SHARED_LIB}};${DEPS_FOR_SHARED_LIB}" PARENT_SCOPE)
-    set(${STATIC_LIB} "${${STATIC_LIB}};${DEPS_FOR_STATIC_LIB}" PARENT_SCOPE)
-    set(${STATIC_PROFILE_LIB} "${${STATIC_PROFILE_LIB}};${DEPS_FOR_STATIC_PROFILE_LIB}" PARENT_SCOPE)
+	downloadStandardLibrary()
 endfunction()
 
-dep(DEPENDENCY_NAME_MACRO DEPENDENCIES_FOR_SHARED_LIB DEPENDENCIES_FOR_STATIC_LIB DEPENDENCIES_FOR_STATIC_PROFILE_LIB)
+dep(DEPENDENCY_NAME_MACRO 
+    DEPENDENCIES_FOR_SHARED_LIB 
+    DEPENDENCIES_FOR_STATIC_LIB 
+    DEPENDENCIES_FOR_STATIC_PROFILE_LIB 
+    DEPENDENCIES_INCLUDE_PATHS)
