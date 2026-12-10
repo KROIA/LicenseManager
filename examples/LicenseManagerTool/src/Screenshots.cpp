@@ -5,6 +5,9 @@
 #include "LicenseDialogs.h"
 #include "CustomersPage.h"
 #include "LicensesPage.h"
+#include "OnlineAdmin.h"
+#include "OnlineDialogs.h"
+#include "ServerAdmin.h"
 #include "ProjectOps.h"
 #include "ProjectStore.h"
 #include "PropertiesPage.h"
@@ -129,7 +132,59 @@ namespace
 		online.hash = QString::fromLatin1(QCryptographicHash::hash(online.licenseId.toUtf8(), QCryptographicHash::Sha256).toHex());
 		online.blocked = true;
 		d.licenses.append(online);
+		online.licenseId = "SAMPLEFULL00000000000000";   // seats full on the server (see cannedSnapshot)
+		online.hash = QString::fromLatin1(QCryptographicHash::hash(online.licenseId.toUtf8(), QCryptographicHash::Sha256).toHex());
+		online.blocked = false;
+		online.seats = 2;
+		online.customerId = ids.at(1);
+		d.licenses.append(online);
+		online.licenseId = "SAMPLELOCALONLY000000000";   // not on the server: local only
+		online.hash = QString::fromLatin1(QCryptographicHash::hash(online.licenseId.toUtf8(), QCryptographicHash::Sha256).toHex());
+		online.seats = 3;
+		online.customerId = ids.at(2);
+		online.onServer = false;
+		d.licenses.append(online);
 		return d;
+	}
+
+	QString sha(const QString& text)
+	{
+		return QString::fromLatin1(QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).toHex());
+	}
+
+	// A made-up server view of the sample project: nothing here comes from a server.
+	ServerSnapshot cannedSnapshot(const ProjectDocument& d)
+	{
+		ServerSnapshot snap;
+		snap.readAt = QDateTime::currentDateTimeUtc().toString("yyyy-MM-ddTHH:mm:ss");
+		auto hw = [](int n) { return QString("%1").arg(n * 7919 + 1048576, 8, 16, QChar('0')).repeated(8); };
+		auto add = [&](const QString& id, int seats, int inUse, bool revoked, int releases) {
+			const QString hash = sha(id);
+			ServerLicense l;
+			l.hash = hash;
+			l.seats = seats;
+			l.inUse = inUse;
+			l.revoked = revoked;
+			l.releases30d = releases;
+			l.createdAt = "2026-02-01T09:00:00";
+			l.data = {{"edition.pro", "1"}, {"max.projects", "20"}};
+			for (const LicenseRecord& r : d.licenses)
+				if (r.hash == hash)
+				{
+					l.validUntil = r.validUntil;
+					l.validFrom = r.validFrom;
+				}
+			snap.licenses.append(l);
+			for (int i = 0; i < inUse; ++i)
+				snap.activations.append({hash, hw(seats * 10 + i), QString("2026-0%1-1%2T08:15:00").arg(3 + i).arg(i), QString("2026-12-0%1T17:%2:00").arg(1 + i).arg(10 + i * 7)});
+			for (int i = 0; i < releases; ++i)
+				snap.releases.append({hash, QString("2026-12-0%1T10:00:00").arg(2 + i)});
+		};
+		add("SAMPLEONLINE0000000000000", 5, 2, false, 1);
+		add("SAMPLEBLOCKED0000000000000", 5, 1, true, 0);
+		add("SAMPLEFULL00000000000000", 2, 2, false, 2);
+		add("SAMPLESERVERONLY00000000", 3, 0, false, 0);   // no record in the project: server only
+		return snap;
 	}
 
 	bool save(QWidget& w, const QString& folder, const QString& name, QTextStream& out)
@@ -170,7 +225,9 @@ int runScreenshots(const QString& folderArg)
 	prefs.recent = QStringList{projectPath, tmp.filePath("Old Project.lmproj")};   // the second does not exist: shows "missing"
 	ToolWindow window(prefs);
 	window.resize(kWindowSize);
-	window.session().create(projectPath, sampleDocument(), password);
+	const ProjectDocument sample = sampleDocument();
+	window.online()->setCanned(cannedSnapshot(sample), "Cloudflare: dev@example.invalid");   // no server call is made in this mode
+	window.session().create(projectPath, sample, password);
 	const QStringList pageNames = {"overview", "customers", "licenses", "properties", "server", "code", "diagnostics"};
 	if (!window.session().isOpen())
 	{
@@ -219,6 +276,27 @@ int runScreenshots(const QString& folderArg)
 			NewLicenseDialog nl(window.session().document(), window.session().document().customers.value(1).id, "Pro, 1 year");
 			nl.resize(nl.sizeHint().expandedTo(QSize(640, 0)));
 			ok &= save(nl, folder, "new-license" + suffix, out);
+			NewLicenseDialog nlOnline(window.session().document(), window.session().document().customers.value(0).id, "Team, 5 seats");
+			nlOnline.resize(nlOnline.sizeHint().expandedTo(QSize(640, 0)));
+			ok &= save(nlOnline, folder, "new-license-online" + suffix, out);
+		}
+		{
+			// Online view: the list joined with the canned server view, one license of each state (tall window: the detail scrolls).
+			window.showPage(ToolWindow::Licenses);
+			window.resize(kWindowSize.width(), 1500);
+			const struct { const char* id; const char* name; } online[] = {
+				{"SAMPLEONLINE0000000000000", "linked"}, {"SAMPLESERVERONLY00000000", "server-only"}, {"SAMPLELOCALONLY000000000", "local-only"},
+				{"SAMPLEBLOCKED0000000000000", "blocked"}, {"SAMPLEFULL00000000000000", "seats-full"}};
+			for (const auto& o : online)
+			{
+				window.licensesPage()->selectLicense(sha(o.id));
+				ok &= save(window, folder, QString("main-licenses-online-") + o.name + suffix, out);
+			}
+			window.resize(kWindowSize);
+			ServerAdmin finder;
+			ScriptsFolderDialog sf(finder.autoScriptsRoot());
+			sf.resize(sf.sizeHint().expandedTo(QSize(620, 0)));
+			ok &= save(sf, folder, "scripts-folder" + suffix, out);
 		}
 		window.session().lock();
 	}

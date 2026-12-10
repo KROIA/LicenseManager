@@ -6,6 +6,7 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -337,6 +338,32 @@ namespace LicenseTool
 	{
 		static const QRegularExpression dateOnly(QRegularExpression::anchoredPattern("[0-9]{4}-[0-9]{2}-[0-9]{2}"));
 		return dateOnly.match(until).hasMatch() ? until + "T23:59:59" : until;
+	}
+
+	QString normalizeInstanceName(const QString& text)
+	{
+		static const QRegularExpression other("[^a-z0-9]+");
+		QString n = text.toLower().replace(other, "-");
+		while (n.startsWith('-'))
+			n.remove(0, 1);
+		n = n.left(54);
+		while (n.endsWith('-'))
+			n.chop(1);
+		return n;
+	}
+
+	QString instanceNameFor(const ProjectDocument& doc)
+	{
+		const QString n = normalizeInstanceName(doc.serverInstance);
+		return !n.isEmpty() ? n : normalizeInstanceName(doc.name);
+	}
+
+	bool isScriptsFolder(const QString& dir)
+	{
+		if (dir.isEmpty() || !QFileInfo(dir).isAbsolute())
+			return false;
+		return QFileInfo(dir + "/scripts/license.mjs").isFile() && QFileInfo(dir + "/scripts/setup.mjs").isFile() &&
+			   QFileInfo(dir + "/package.json").isFile();
 	}
 
 	OnlineCall callSnapshot()

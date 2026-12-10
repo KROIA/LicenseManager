@@ -66,4 +66,43 @@ namespace PageUtil
 	}
 
 	inline QString dateOnly(const QString& iso) { return iso.left(10); }
+
+	// Property values of a license (non-retired properties; unset ones show the default).
+	inline QTableWidget* valuesTable(const LicenseTool::ProjectDocument& doc, const QMap<QString, QString>& values)
+	{
+		QTableWidget* props = makeTable({"Key", "Label", "Value"}, 1);
+		props->setSelectionMode(QAbstractItemView::NoSelection);
+		props->setAccessibleName("Property values");
+		for (const LicenseTool::Property& p : doc.properties)
+		{
+			if (p.retired)
+				continue;
+			const int row = props->rowCount();
+			props->insertRow(row);
+			const bool set = values.contains(p.key);
+			props->setItem(row, 0, new QTableWidgetItem(p.key));
+			props->setItem(row, 1, new QTableWidgetItem(p.label));
+			props->setItem(row, 2, new QTableWidgetItem(displayValue(p, set ? values.value(p.key) : p.defaultValue) + (set ? QString() : "  (default)")));
+		}
+		props->setFixedHeight(36 + 30 * qMin(qMax(1, props->rowCount()), 8));
+		return props;
+	}
+
+	// History of a record, newest first.
+	inline QTableWidget* historyTable(const LicenseTool::LicenseRecord& l)
+	{
+		QTableWidget* hist = makeTable({"When", "Action", "Detail"}, 2);
+		hist->setSelectionMode(QAbstractItemView::NoSelection);
+		hist->setAccessibleName("History");
+		for (int i = l.history.size() - 1; i >= 0; --i)
+		{
+			const int row = hist->rowCount();
+			hist->insertRow(row);
+			hist->setItem(row, 0, new QTableWidgetItem(QString(l.history.at(i).at).replace('T', ' ')));
+			hist->setItem(row, 1, new QTableWidgetItem(l.history.at(i).action));
+			hist->setItem(row, 2, new QTableWidgetItem(l.history.at(i).detail));
+		}
+		hist->setFixedHeight(36 + 30 * qMin(qMax(1, hist->rowCount()), 6));
+		return hist;
+	}
 }

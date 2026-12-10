@@ -23,11 +23,13 @@ public:
 			addSetting(recentProjects);
 			addSetting(darkTheme);
 			addSetting(lastFolder);
+			addSetting(scriptsRoot);
 		}
 
 		AppSettings::Setting recentProjects = AppSettings::Setting("recentProjects", "");   // paths, one per line
 		AppSettings::Setting darkTheme = AppSettings::Setting("darkTheme", false);
 		AppSettings::Setting lastFolder = AppSettings::Setting("lastFolder", "");
+		AppSettings::Setting scriptsRoot = AppSettings::Setting("scriptsRoot", "");   // confirmed folder server/cloudflare ("" = not confirmed)
 	};
 
 	static AppSettingsImpl& instance();
@@ -45,6 +47,7 @@ struct Preferences
 	QStringList recent;
 	bool dark = false;
 	QString lastFolder;
+	QString scriptsRoot;   // the user confirmed this folder to run the Node scripts from
 	bool persistent = true;
 
 	void load();

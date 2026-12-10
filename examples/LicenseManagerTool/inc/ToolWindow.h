@@ -13,6 +13,7 @@ class QLineEdit;
 class QListWidget;
 class QPushButton;
 class QStackedWidget;
+class OnlineAdmin;
 class WelcomePage;
 class CustomersPage;
 class LicensesPage;
@@ -33,6 +34,7 @@ public:
 	CustomersPage* customersPage() { return m_customers; }
 	LicensesPage* licensesPage() { return m_licenses; }
 	PropertiesPage* propertiesPage() { return m_properties; }
+	OnlineAdmin* online() { return m_online; }
 
 protected:
 	void closeEvent(QCloseEvent* event) override;
@@ -45,6 +47,7 @@ private:
 	void refreshRecent();
 	void rememberOpened();
 	void runSearch();
+	void updateCloudChip();
 	void jumpToResult(const QString& code);
 
 	// Each returns without a message box when the user cancels.
@@ -60,6 +63,8 @@ private:
 	void importProject(bool oldProject);
 	bool createWith(const LicenseTool::ProjectDocument* imported);
 
+	// True (with a message) while a server call runs: the project must not change or close under it.
+	bool serverCallRunning();
 	bool confirmLeave();   // Save / Discard / Cancel when there are unsaved changes; false = stay
 	void showError(const QString& title, const QString& text);
 
@@ -75,6 +80,8 @@ private:
 	PropertiesPage* m_properties = nullptr;
 	QLineEdit* m_search = nullptr;
 	QListWidget* m_results = nullptr;
+	OnlineAdmin* m_online = nullptr;
+	QPushButton* m_cloud = nullptr;
 	QLabel *m_projectName, *m_dirtyMarker, *m_status;
 	QPushButton* m_themeButton;
 	QAction *m_actNew, *m_actOpen, *m_actSave, *m_actLock, *m_actClose, *m_actPassword, *m_actBackup, *m_actDark;

@@ -96,6 +96,16 @@ namespace LicenseTool
 	// Date-only end -> <date>T23:59:59 (same rule as the offline licenses).
 	QString serverEnd(const QString& until);
 
+	// Instance name rule of the scripts (instance.mjs normalizeName): lowercase letters, digits and dashes, at most 54
+	// characters, no dash at either end; "" when nothing is left.
+	QString normalizeInstanceName(const QString& text);
+	// The project's server instance, else the normalized project name ("" when neither gives a valid name).
+	QString instanceNameFor(const ProjectDocument& doc);
+
+	// The confirmed scripts folder: an absolute path holding scripts/license.mjs, scripts/setup.mjs and package.json.
+	// A relative path is refused: it would be resolved against whatever the working directory is later.
+	bool isScriptsFolder(const QString& dir);
+
 	OnlineCall callSnapshot();
 	OnlineCall callActivations(const QString& hash);
 	// Seats >= 1, validity dates valid and ordered, values valid for the defined properties (no `lm.`), at most 64 keys.

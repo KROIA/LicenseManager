@@ -14,6 +14,7 @@
 #include <QRadioButton>
 #include <QRegularExpressionValidator>
 #include <QScrollArea>
+#include <QSpinBox>
 #include <QStyle>
 #include <QVBoxLayout>
 
@@ -92,8 +93,18 @@ QMap<QString, QString> ValuesEditor::values() const
 NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& customerId, const QString& templateName, QWidget* parent)
 	: QDialog(parent), m_doc(doc)
 {
-	setWindowTitle("New offline license");
 	setMinimumWidth(640);
+
+	m_kind = new QComboBox;
+	m_kind->setAccessibleName("Kind");
+	if (doc.offlineMode)
+		m_kind->addItem("Offline (license file)", "offline");
+	if (doc.onlineMode)
+		m_kind->addItem("Online (server)", "online");
+	// A named template decides the kind; else offline when the project has it.
+	for (const Template& t : doc.templates)
+		if (t.name == templateName)
+			m_kind->setCurrentIndex(qMax(0, m_kind->findData(t.kind)));
 
 	m_customer = new QComboBox;
 	m_customer->addItem("(unassigned)", QString());
@@ -102,14 +113,13 @@ NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& cu
 	m_customer->setCurrentIndex(qMax(0, m_customer->findData(customerId)));
 
 	m_template = new QComboBox;
-	m_template->addItem("(no template)", QString());
-	for (const Template& t : doc.templates)
-		if (t.kind == "offline")
-			m_template->addItem(t.name, t.name);
-	m_template->setCurrentIndex(qMax(0, m_template->findData(templateName)));
+	m_template->setProperty("initial", templateName);
 
 	m_name = new QLineEdit;
 	m_name->setPlaceholderText("Default: the customer's name or company");
+	m_seats = new QSpinBox;
+	m_seats->setRange(1, 1000000);
+	m_seats->setAccessibleName("Seats");
 	m_from = new QLineEdit;
 	m_from->setPlaceholderText("YYYY-MM-DD, empty = from now on");
 	m_until = new QLineEdit;
@@ -136,43 +146,82 @@ NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& cu
 							 "and keeps working until its end date.", "warn");
 
 	QFormLayout* form = new QFormLayout;
+	form->addRow("Kind", m_kind);
 	form->addRow("Customer", m_customer);
 	form->addRow("Template", m_template);
 	form->addRow("License name", m_name);
+	form->addRow("Seats", m_seats);
 	form->addRow("Valid from", m_from);
 	form->addRow("Valid until (through the end of that day, UTC)", m_until);
+	m_nameLabel = qobject_cast<QLabel*>(form->labelForField(m_name));
+	m_seatsLabel = qobject_cast<QLabel*>(form->labelForField(m_seats));
+	m_kind->setVisible(m_kind->count() > 1);
+	form->labelForField(m_kind)->setVisible(m_kind->count() > 1);
 
 	m_buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
 	m_buttons->button(QDialogButtonBox::Ok)->setText("Create license");
 	m_buttons->button(QDialogButtonBox::Ok)->setObjectName("primary");
 
+	m_offlineOnly = new QWidget;
+	QVBoxLayout* ol = new QVBoxLayout(m_offlineOnly);
+	ol->setContentsMargins(0, 0, 0, 0);
+	ol->setSpacing(8);
+	ol->addWidget(label("Machine binding", "h2"));
+	ol->addWidget(m_bind);
+	ol->addWidget(m_request);
+	ol->addWidget(m_requestInfo);
+	ol->addWidget(m_unbound);
+	ol->addWidget(m_unboundWarning);
+
+	m_title = label(QString(), "h1");
 	QVBoxLayout* top = new QVBoxLayout(this);
 	top->setContentsMargins(18, 16, 18, 14);
 	top->setSpacing(8);
-	top->addWidget(label("New offline license", "h1"));
+	top->addWidget(m_title);
 	top->addLayout(form);
 	top->addWidget(label("Property values", "h2"));
 	top->addWidget(valuesArea);
-	top->addWidget(label("Machine binding", "h2"));
-	top->addWidget(m_bind);
-	top->addWidget(m_request);
-	top->addWidget(m_requestInfo);
-	top->addWidget(m_unbound);
-	top->addWidget(m_unboundWarning);
+	top->addWidget(m_offlineOnly);
 	top->addWidget(m_buttons);
 
+	connect(m_kind, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &NewLicenseDialog::applyKind);
 	connect(m_template, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &NewLicenseDialog::applyTemplate);
 	connect(m_request, &QPlainTextEdit::textChanged, this, &NewLicenseDialog::refreshRequest);
 	connect(m_bind, &QRadioButton::toggled, this, &NewLicenseDialog::refreshRequest);
 	connect(m_buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
 	connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-	applyTemplate();
-	refreshRequest();
+	applyKind();
 }
 
 NewLicenseDialog::~NewLicenseDialog()
 {
 	m_request->setPlainText(QString());   // best effort: the pasted code holds a machine key
+}
+
+bool NewLicenseDialog::isOnline() const { return m_kind->currentData().toString() == "online"; }
+
+void NewLicenseDialog::applyKind()
+{
+	const bool online = isOnline();
+	setWindowTitle(online ? "New online license" : "New offline license");
+	m_title->setText(windowTitle());
+	m_name->setVisible(!online);
+	m_nameLabel->setVisible(!online);
+	m_seats->setVisible(online);
+	m_seatsLabel->setVisible(online);
+	m_offlineOnly->setVisible(!online);
+	// Only templates of this kind are offered; the named one is chosen when it fits.
+	const QString wanted = m_template->count() == 0 ? m_template->property("initial").toString() : m_template->currentData().toString();
+	m_template->blockSignals(true);
+	m_template->clear();
+	m_template->addItem("(no template)", QString());
+	for (const Template& t : m_doc.templates)
+		if (t.kind == (online ? "online" : "offline"))
+			m_template->addItem(t.name, t.name);
+	m_template->setCurrentIndex(qMax(0, m_template->findData(wanted)));
+	m_template->blockSignals(false);
+	applyTemplate();
+	refreshRequest();
 }
 
 void NewLicenseDialog::applyTemplate()
@@ -184,17 +233,24 @@ void NewLicenseDialog::applyTemplate()
 		m_values->setup(m_doc, draft.values);
 		m_from->setText(draft.validFrom);
 		m_until->setText(draft.validUntil);
+		m_seats->setValue(qMax(1, draft.seats));
 	}
 	else
 	{
 		m_values->setup(m_doc, {});
 		m_from->clear();
 		m_until->clear();
+		m_seats->setValue(1);
 	}
 }
 
 void NewLicenseDialog::refreshRequest()
 {
+	if (isOnline())
+	{
+		m_buttons->button(QDialogButtonBox::Ok)->setEnabled(true);
+		return;
+	}
 	const bool bind = m_bind->isChecked();
 	m_request->setVisible(bind);
 	m_unboundWarning->setVisible(!bind);
@@ -234,6 +290,18 @@ OfflineIssue NewLicenseDialog::issue() const
 	i.validUntil = m_until->text().trimmed();
 	i.templateName = m_template->currentData().toString();
 	i.values = m_values->values();
+	return i;
+}
+
+OnlineIssue NewLicenseDialog::onlineIssue() const
+{
+	OnlineIssue i;
+	i.customerId = m_customer->currentData().toString();
+	i.templateName = m_template->currentData().toString();
+	i.values = m_values->values();
+	i.seats = m_seats->value();
+	i.validFrom = m_from->text().trimmed();
+	i.validUntil = m_until->text().trimmed();
 	return i;
 }
 

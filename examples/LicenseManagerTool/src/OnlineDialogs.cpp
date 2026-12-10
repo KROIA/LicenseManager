@@ -1,0 +1,236 @@
+#include "OnlineDialogs.h"
+
+#include "OnlineAdmin.h"
+#include "PageUtil.h"
+#include "ProjectOps.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QRegularExpressionValidator>
+#include <QSpinBox>
+#include <QStyle>
+#include <QVBoxLayout>
+
+using namespace LicenseTool;
+using PageUtil::label;
+
+namespace OnlineTexts
+{
+	QString offlinePc(int leaseDays)
+	{
+		return QString("A PC that stays offline keeps its current state until its lease ends (default up to %1 days). "
+					   "This applies to a block, to a removed feature and to a freed seat.").arg(leaseDays);
+	}
+	QString lowerSeats()
+	{
+		return "Lowering the seat count below the number of machines already activated removes nobody. "
+			   "No further machine gets in until enough seats are freed.";
+	}
+	QString freeSeat() { return "Freeing a seat in the tool does not count against the customer's release limit."; }
+}
+
+static QDialogButtonBox* okCancel(QDialog* d, const QString& okText)
+{
+	QDialogButtonBox* b = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+	b->button(QDialogButtonBox::Ok)->setText(okText);
+	b->button(QDialogButtonBox::Ok)->setObjectName("primary");
+	QObject::connect(b, &QDialogButtonBox::accepted, d, &QDialog::accept);
+	QObject::connect(b, &QDialogButtonBox::rejected, d, &QDialog::reject);
+	return b;
+}
+
+// ---------------------------------------------------------------- ScriptsFolderDialog
+
+ScriptsFolderDialog::ScriptsFolderDialog(const QString& candidate, QWidget* parent)
+	: QDialog(parent)
+{
+	setWindowTitle("Scripts folder");
+	setMinimumWidth(620);
+	m_path = new QLineEdit(candidate);
+	m_path->setAccessibleName("Scripts folder");
+	m_path->setPlaceholderText("Folder server/cloudflare of the License Manager repository");
+	QPushButton* browse = new QPushButton("Browse...");
+	m_state = label(QString(), "muted");
+	m_buttons = okCancel(this, "Use this folder");
+
+	QHBoxLayout* row = new QHBoxLayout;
+	row->addWidget(m_path, 1);
+	row->addWidget(browse);
+	QVBoxLayout* v = new QVBoxLayout(this);
+	v->setContentsMargins(18, 16, 18, 14);
+	v->setSpacing(8);
+	v->addWidget(label("Scripts folder", "h1"));
+	v->addWidget(label("The online functions run the Node.js scripts of the Cloudflare server from one folder (server/cloudflare). "
+					   "They run with your user rights and use your Cloudflare login. Confirm only a folder you trust. "
+					   "Nothing is run before you confirm.", "muted"));
+	v->addWidget(label(candidate.isEmpty() ? "No folder was found automatically. Choose it." : "Found automatically:", "h2"));
+	v->addLayout(row);
+	v->addWidget(m_state);
+	v->addWidget(m_buttons);
+	connect(m_path, &QLineEdit::textChanged, this, &ScriptsFolderDialog::refresh);
+	connect(browse, &QPushButton::clicked, this, &ScriptsFolderDialog::browse);
+	refresh();
+}
+
+QString ScriptsFolderDialog::path() const { return QDir::cleanPath(m_path->text().trimmed()); }
+
+void ScriptsFolderDialog::refresh()
+{
+	const bool ok = OnlineAdmin::validScriptsFolder(path());
+	m_state->setText(ok ? "The folder holds scripts/license.mjs, scripts/setup.mjs and package.json."
+						: "Not a scripts folder: give the full path of a folder that contains scripts/license.mjs, scripts/setup.mjs and package.json.");
+	m_state->setObjectName(ok ? "muted" : "crit");
+	m_state->style()->unpolish(m_state);
+	m_state->style()->polish(m_state);
+	m_buttons->button(QDialogButtonBox::Ok)->setEnabled(ok);
+}
+
+void ScriptsFolderDialog::browse()
+{
+	const QString dir = QFileDialog::getExistingDirectory(this, "Scripts folder (server/cloudflare)", path());
+	if (!dir.isEmpty())
+		m_path->setText(dir);
+}
+
+// ---------------------------------------------------------------- SeatsDialog
+
+SeatsDialog::SeatsDialog(int current, int inUse, QWidget* parent)
+	: QDialog(parent)
+{
+	setWindowTitle("Change seat count");
+	setMinimumWidth(460);
+	m_seats = new QSpinBox;
+	m_seats->setRange(1, 1000000);
+	m_seats->setValue(qMax(1, current));
+	m_seats->setAccessibleName("Seats");
+	QFormLayout* form = new QFormLayout;
+	form->addRow("Seats", m_seats);
+	QVBoxLayout* v = new QVBoxLayout(this);
+	v->setContentsMargins(18, 16, 18, 14);
+	v->setSpacing(8);
+	v->addWidget(label("Change seat count", "h1"));
+	v->addWidget(label(QString("Now %1 seats, %2 machines in use. Takes effect at once for new machines.").arg(current).arg(inUse)));
+	v->addLayout(form);
+	v->addWidget(label(OnlineTexts::lowerSeats(), "muted"));
+	v->addWidget(okCancel(this, "Change seats"));
+}
+
+int SeatsDialog::seats() const { return m_seats->value(); }
+
+// ---------------------------------------------------------------- ValidityDialog
+
+ValidityDialog::ValidityDialog(const QString& from, const QString& until, int leaseDays, QWidget* parent)
+	: QDialog(parent)
+{
+	setWindowTitle("Change validity");
+	setMinimumWidth(500);
+	m_from = new QLineEdit(from);
+	m_from->setPlaceholderText("YYYY-MM-DD, empty = no start");
+	m_from->setAccessibleName("Valid from");
+	m_until = new QLineEdit(until);
+	m_until->setPlaceholderText("YYYY-MM-DD, empty = no end");
+	m_until->setAccessibleName("Valid until");
+	QFormLayout* form = new QFormLayout;
+	form->addRow("Valid from", m_from);
+	form->addRow("Valid until (through the end of that day, UTC)", m_until);
+	QVBoxLayout* v = new QVBoxLayout(this);
+	v->setContentsMargins(18, 16, 18, 14);
+	v->setSpacing(8);
+	v->addWidget(label("Change validity", "h1"));
+	v->addLayout(form);
+	v->addWidget(label(QString("Takes effect with the next lease: a running application sees it at its next start or lease renewal (up to %1 days offline).").arg(leaseDays), "muted"));
+	v->addWidget(okCancel(this, "Change validity"));
+}
+
+QString ValidityDialog::from() const { return m_from->text().trimmed(); }
+QString ValidityDialog::until() const { return m_until->text().trimmed(); }
+
+// ---------------------------------------------------------------- ApplyPropertyDialog
+
+ApplyPropertyDialog::ApplyPropertyDialog(const ProjectDocument& doc, int licenseCount, QWidget* parent)
+	: QDialog(parent), m_doc(doc)
+{
+	setWindowTitle("Apply a property to all online licenses");
+	setMinimumWidth(520);
+	m_prop = new QComboBox;
+	m_prop->setAccessibleName("Property");
+	for (const Property& p : doc.properties)
+		if (!p.retired)
+			m_prop->addItem((p.label.isEmpty() ? p.key : p.label) + "  [" + p.key + "]", p.key);
+	m_box = new QCheckBox("On");
+	m_edit = new QLineEdit;
+	m_edit->setAccessibleName("Value");
+	m_remove = new QCheckBox("Remove the key from the licenses (they use the default)");
+	QFormLayout* form = new QFormLayout;
+	form->addRow("Property", m_prop);
+	form->addRow("Value", m_box);
+	form->addRow(QString(), m_edit);
+	form->addRow(QString(), m_remove);
+	QDialogButtonBox* b = okCancel(this, "Continue...");
+	b->button(QDialogButtonBox::Ok)->setEnabled(m_prop->count() > 0);
+	QVBoxLayout* v = new QVBoxLayout(this);
+	v->setContentsMargins(18, 16, 18, 14);
+	v->setSpacing(8);
+	v->addWidget(label("Apply a property to all online licenses", "h1"));
+	v->addWidget(label(QString("Sets one property on all %1 licenses of the server, also those of customers you did not think of. "
+							   "A confirmation lists what changes. Takes effect with the next lease.").arg(licenseCount), "muted"));
+	v->addLayout(form);
+	v->addWidget(b);
+	connect(m_prop, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &ApplyPropertyDialog::refresh);
+	connect(m_remove, &QCheckBox::toggled, this, &ApplyPropertyDialog::refresh);
+	refresh();
+}
+
+void ApplyPropertyDialog::refresh()
+{
+	const QString key = m_prop->currentData().toString();
+	const Property* prop = nullptr;
+	for (const Property& p : m_doc.properties)
+		if (p.key == key)
+			prop = &p;
+	const bool isBool = prop && prop->type == "bool";
+	const bool remove = m_remove->isChecked();
+	m_box->setVisible(isBool);
+	m_edit->setVisible(!isBool);
+	m_box->setEnabled(!remove);
+	m_edit->setEnabled(!remove);
+	if (prop && !isBool)
+	{
+		m_edit->setValidator(prop->type == "int" ? new QRegularExpressionValidator(QRegularExpression("-?[0-9]{0,19}"), m_edit) : nullptr);
+		m_edit->setMaxLength(kMaxTextValue);
+	}
+}
+
+QMap<QString, QString> ApplyPropertyDialog::merge() const
+{
+	if (m_remove->isChecked())
+		return {};
+	const QString key = m_prop->currentData().toString();
+	for (const Property& p : m_doc.properties)
+		if (p.key == key)
+			return { { key, p.type == "bool" ? (m_box->isChecked() ? "1" : "0") : m_edit->text() } };
+	return {};
+}
+
+QStringList ApplyPropertyDialog::remove() const
+{
+	return m_remove->isChecked() ? QStringList{ m_prop->currentData().toString() } : QStringList();
+}
+
+QString ApplyPropertyDialog::summary() const
+{
+	const QString key = m_prop->currentData().toString();
+	if (m_remove->isChecked())
+		return "remove " + key;
+	for (const Property& p : m_doc.properties)
+		if (p.key == key)
+			return key + " = " + PageUtil::displayValue(p, merge().value(key));
+	return key;
+}

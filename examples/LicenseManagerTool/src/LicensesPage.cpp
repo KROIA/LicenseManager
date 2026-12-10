@@ -2,6 +2,7 @@
 
 #include "AppSettingsImpl.h"
 #include "LicenseDialogs.h"
+#include "OnlineAdmin.h"
 #include "PageUtil.h"
 #include "ProjectOps.h"
 #include "Session.h"
@@ -19,6 +20,7 @@
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -55,8 +57,10 @@ LicensesPage::LicensesPage(Session* session, QWidget* parent)
 	m_filter = new QLineEdit;
 	m_filter->setPlaceholderText("Filter customer, template, hash");
 	m_filter->setAccessibleName("Filter licenses");
-	m_new = new QPushButton("New offline license...");
+	m_new = new QPushButton("New license...");
 	m_new->setObjectName("primary");
+	m_refresh = new QPushButton("Refresh from server");
+	m_refresh->setToolTip("Reads the licenses, machines and releases from the server");
 	m_check = new QPushButton("Check a license file...");
 	m_kind = new QComboBox;
 	m_kind->addItem("All kinds", QString());
@@ -71,17 +75,40 @@ LicensesPage::LicensesPage(Session* session, QWidget* parent)
 	for (const auto& s : states)
 		m_state->addItem(s.t, static_cast<int>(s.s));
 	m_state->setAccessibleName("State");
-	m_table = PageUtil::makeTable({"Customer", "Kind", "Template", "Seats", "Valid until", "State"}, 0);
+	m_link = new QComboBox;
+	m_link->addItem("All links", -1);
+	m_link->addItem("Linked", static_cast<int>(LinkState::linked));
+	m_link->addItem("Server only", static_cast<int>(LinkState::serverOnly));
+	m_link->addItem("Local only", static_cast<int>(LinkState::localOnly));
+	m_link->setAccessibleName("Link to the server");
+	m_table = PageUtil::makeTable({"Customer", "Template", "Seats", "Valid until", "State", "Kind / link"}, 0);
 	m_table->setAccessibleName("License list");
+	// Customer and Template share the free width; neither shrinks to a stub.
+	m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
+	m_table->horizontalHeader()->resizeSection(0, 112);
+	m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+	m_table->horizontalHeader()->setMinimumSectionSize(70);
+	m_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	m_count = label(QString(), "muted", false);
+	m_readAt = label(QString(), "muted", false);
+	m_notice = label(QString(), "muted");
+	m_logToggle = new QPushButton("Show script log");
+	m_logToggle->setCheckable(true);
+	m_log = new QPlainTextEdit;
+	m_log->setReadOnly(true);
+	m_log->setMaximumHeight(110);
+	m_log->setAccessibleName("Script log");
+	m_log->hide();
 	m_detail = PageUtil::makeDetailArea();
 
 	QHBoxLayout* bar1 = new QHBoxLayout;
 	bar1->addWidget(m_filter, 1);
 	bar1->addWidget(m_new);
+	bar1->addWidget(m_refresh);
 	QHBoxLayout* bar2 = new QHBoxLayout;
 	bar2->addWidget(m_kind);
 	bar2->addWidget(m_state);
+	bar2->addWidget(m_link);
 	bar2->addStretch(1);
 	bar2->addWidget(m_check);
 	QWidget* left = new QWidget;
@@ -91,6 +118,10 @@ LicensesPage::LicensesPage(Session* session, QWidget* parent)
 	ll->addLayout(bar2);
 	ll->addWidget(m_table, 1);
 	ll->addWidget(m_count);
+	ll->addWidget(m_readAt);
+	ll->addWidget(m_notice);
+	ll->addWidget(m_logToggle, 0, Qt::AlignLeft);
+	ll->addWidget(m_log);
 
 	QSplitter* split = new QSplitter;
 	split->addWidget(left);
@@ -117,6 +148,15 @@ LicensesPage::LicensesPage(Session* session, QWidget* parent)
 	connect(m_filter, &QLineEdit::textChanged, this, filterChanged);
 	connect(m_kind, QOverload<int>::of(&QComboBox::currentIndexChanged), this, filterChanged);
 	connect(m_state, QOverload<int>::of(&QComboBox::currentIndexChanged), this, filterChanged);
+	connect(m_link, QOverload<int>::of(&QComboBox::currentIndexChanged), this, filterChanged);
+	connect(m_refresh, &QPushButton::clicked, this, [this]() {
+		if (m_online)
+			m_online->refresh(this);
+	});
+	connect(m_logToggle, &QPushButton::toggled, this, [this](bool on) {
+		m_log->setVisible(on);
+		m_logToggle->setText(on ? "Hide script log" : "Show script log");
+	});
 	connect(m_table, &QTableWidget::itemSelectionChanged, this, [this]() {
 		const auto items = m_table->selectedItems();
 		if (items.isEmpty())
@@ -127,15 +167,19 @@ LicensesPage::LicensesPage(Session* session, QWidget* parent)
 	});
 	auto reset = [this]() {
 		// A new project: nothing of the previous one (filters, selection, revealed key) carries over.
-		for (QObject* o : {static_cast<QObject*>(m_filter), static_cast<QObject*>(m_kind), static_cast<QObject*>(m_state)})
+		const QList<QObject*> controls = {m_filter, m_kind, m_state, m_link};
+		for (QObject* o : controls)
 			o->blockSignals(true);
 		m_filter->clear();
 		m_kind->setCurrentIndex(0);
 		m_state->setCurrentIndex(0);
-		for (QObject* o : {static_cast<QObject*>(m_filter), static_cast<QObject*>(m_kind), static_cast<QObject*>(m_state)})
+		m_link->setCurrentIndex(0);
+		for (QObject* o : controls)
 			o->blockSignals(false);
 		m_selected.clear();
 		m_reveal = false;
+		m_autoTried = false;
+		showNotice(QString(), false);
 		refresh();
 	};
 	connect(session, &Session::opened, this, reset);
@@ -151,6 +195,7 @@ void LicensesPage::selectLicense(const QString& hash)
 	m_filter->clear();
 	m_kind->setCurrentIndex(0);
 	m_state->setCurrentIndex(0);
+	m_link->setCurrentIndex(0);
 	m_selected = hash;
 	m_reveal = false;
 	refresh();
@@ -158,11 +203,41 @@ void LicensesPage::selectLicense(const QString& hash)
 
 void LicensesPage::refresh()
 {
-	const bool offline = m_session->isOpen() && m_session->document().offlineMode;
-	m_new->setVisible(offline);   // offline license controls only when the offline mode is on
+	const bool open = m_session->isOpen();
+	const bool offline = open && m_session->document().offlineMode;
+	const bool online = onlineActive();
+	m_new->setVisible(open && (offline || m_session->document().onlineMode));   // only the modes the project uses
 	m_check->setVisible(offline);
+	for (QWidget* w : {static_cast<QWidget*>(m_refresh), static_cast<QWidget*>(m_link), static_cast<QWidget*>(m_readAt),
+					   static_cast<QWidget*>(m_logToggle)})
+		w->setVisible(online);
+	m_log->setVisible(online && m_logToggle->isChecked());
+	m_notice->setVisible(online && !m_notice->text().isEmpty());
+	updateReadAt();
 	fillList();
 	showDetail();
+	updateBusy();
+}
+
+void LicensesPage::setOnline(OnlineAdmin* online)
+{
+	m_online = online;
+	connect(online, &OnlineAdmin::busyChanged, this, &LicensesPage::updateBusy);
+	connect(online, &OnlineAdmin::snapshotChanged, this, &LicensesPage::refresh);
+	connect(online, &OnlineAdmin::notice, this, &LicensesPage::showNotice);
+	connect(online, &OnlineAdmin::logChanged, this, [this]() { m_log->setPlainText(m_online->lastLog()); });
+	refresh();
+}
+
+void LicensesPage::showEvent(QShowEvent* event)
+{
+	QFrame::showEvent(event);
+	// The first time the page opens for an online project the server is read (once: Refresh does it again).
+	if (!m_autoTried && onlineActive() && !m_online->hasSnapshot() && !m_online->busy())
+	{
+		m_autoTried = true;
+		m_online->refresh(this);
+	}
 }
 
 void LicensesPage::fillList()
@@ -179,30 +254,46 @@ void LicensesPage::fillList()
 	const QString q = m_filter->text().trimmed();
 	const QString kind = m_kind->currentData().toString();
 	const int state = m_state->currentData().toInt();
+	const int link = m_link->currentData().toInt();
+	const QList<Row> all = rows();
 	int shown = 0, selectRow = -1;
-	for (const LicenseRecord& l : doc.licenses)
+	for (const Row& r : all)
 	{
-		const StateInfo info = licenseState(l);
-		const QString who = customerLabel(doc, l.customerId);
-		if (!kind.isEmpty() && l.kind != kind)
+		const LicenseRecord* l = r.rec >= 0 ? &doc.licenses.at(r.rec) : nullptr;
+		const ServerLicense* sv = r.srv >= 0 ? &m_online->snapshot().licenses.at(r.srv) : nullptr;
+		const StateInfo info = stateOf(r);
+		const QString rowKind = l ? l->kind : QString("online");
+		const QString who = l ? customerLabel(doc, l->customerId) : QString("(unassigned)");
+		const QString tpl = l ? l->templateName : QString();
+		if (!kind.isEmpty() && rowKind != kind)
 			continue;
 		if (state >= 0 && static_cast<int>(info.state) != state)
 			continue;
-		if (!q.isEmpty() && !(who + "\n" + l.templateName + "\n" + l.hash).contains(q, Qt::CaseInsensitive))
+		if (link >= 0 && r.link != link)
 			continue;
+		if (!q.isEmpty() && !(who + "\n" + tpl + "\n" + r.hash).contains(q, Qt::CaseInsensitive))
+			continue;
+		const QString until = sv ? sv->validUntil : (l ? l->validUntil : QString());
+		QString seats = "-";
+		if (sv)
+			seats = QString("%1 / %2").arg(sv->inUse).arg(sv->seats);
+		else if (l && rowKind == "online")
+			seats = QString::number(l->seats);
+		const QString linkText = r.link == static_cast<int>(LinkState::linked) ? "Linked"
+							   : r.link == static_cast<int>(LinkState::serverOnly) ? "Server only"
+							   : r.link == static_cast<int>(LinkState::localOnly) ? "Local only" : (rowKind == "offline" ? "Offline" : "Online");
 		const int row = m_table->rowCount();
 		m_table->insertRow(row);
-		const QStringList cells = {who, l.kind, l.templateName, l.kind == "online" ? QString::number(l.seats) : QString("-"),
-								   l.validUntil.isEmpty() ? "no end" : PageUtil::dateOnly(l.validUntil), stateText(info)};
+		const QStringList cells = {who, tpl, seats, until.isEmpty() ? "no end" : PageUtil::dateOnly(until), stateText(info), linkText};
 		for (int col = 0; col < cells.size(); ++col)
 		{
 			QTableWidgetItem* it = new QTableWidgetItem(cells.at(col));
-			it->setData(kHashRole, l.hash);
-			if (col == 3)
+			it->setData(kHashRole, r.hash);
+			if (col == 2)
 				it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
 			m_table->setItem(row, col, it);
 		}
-		if (l.hash == m_selected)
+		if (r.hash == m_selected)
 			selectRow = row;
 		++shown;
 	}
@@ -215,7 +306,7 @@ void LicensesPage::fillList()
 		m_table->selectRow(selectRow);
 	else
 		m_selected.clear();
-	m_count->setText(QString("%1 of %2 licenses").arg(shown).arg(doc.licenses.size()));
+	m_count->setText(QString("%1 of %2 licenses").arg(shown).arg(all.size()));
 	m_table->blockSignals(false);
 }
 
@@ -227,20 +318,28 @@ void LicensesPage::showDetail()
 		return;
 	}
 	const ProjectDocument& doc = m_session->document();
-	const LicenseRecord* rec = nullptr;
-	for (const LicenseRecord& l : doc.licenses)
-		if (l.hash == m_selected)
-			rec = &l;
-	if (!rec)
+	const QList<Row> all = rows();
+	const Row* row = nullptr;
+	for (const Row& r : all)
+		if (r.hash == m_selected)
+			row = &r;
+	if (!row)
 	{
 		QWidget* empty = new QWidget;
 		QVBoxLayout* ev = new QVBoxLayout(empty);
 		ev->setContentsMargins(16, 14, 16, 14);
-		ev->addWidget(label(doc.licenses.isEmpty() ? "No licenses yet." : "No license selected.", "muted"));
+		ev->addWidget(label(all.isEmpty() ? "No licenses yet." : "No license selected.", "muted"));
 		ev->addStretch(1);
 		PageUtil::setDetail(m_detail, empty);
 		return;
 	}
+	m_actions.clear();
+	if (row->rec < 0 || doc.licenses.at(row->rec).kind == "online")
+	{
+		showOnlineDetail(*row);
+		return;
+	}
+	const LicenseRecord* rec = &doc.licenses.at(row->rec);
 	const LicenseRecord l = *rec;
 	const StateInfo info = licenseState(l);
 	const Customer* customer = findCustomer(doc, l.customerId);
@@ -257,8 +356,6 @@ void LicensesPage::showDetail()
 					   (customer ? "  |  " + customer->name + (customer->email.isEmpty() ? QString() : ", " + customer->email) : "  |  No customer assigned")));
 	if (l.legacy)
 		v->addWidget(label("Legacy record imported from the old generator: it has no product key and cannot be re-issued. The stored file stays as it is.", "warn"));
-	if (!offline)
-		v->addWidget(label("Online licenses are managed in a later stage. This record is shown read-only.", "muted"));
 
 	v->addWidget(label("LICENSE", "h2"));
 	QFormLayout* form = new QFormLayout;
@@ -287,23 +384,7 @@ void LicensesPage::showDetail()
 	v->addLayout(form);
 
 	v->addWidget(label("PROPERTY VALUES", "h2"));
-	QTableWidget* props = PageUtil::makeTable({"Key", "Label", "Value"}, 1);
-	props->setSelectionMode(QAbstractItemView::NoSelection);
-	props->setAccessibleName("Property values");
-	for (const Property& p : doc.properties)
-	{
-		if (p.retired)
-			continue;
-		const int row = props->rowCount();
-		props->insertRow(row);
-		const bool set = l.values.contains(p.key);
-		props->setItem(row, 0, new QTableWidgetItem(p.key));
-		props->setItem(row, 1, new QTableWidgetItem(p.label));
-		props->setItem(row, 2, new QTableWidgetItem(PageUtil::displayValue(p, set ? l.values.value(p.key) : p.defaultValue) + (set ? QString() : "  (default)")));
-	}
-	const int propRows = qMax(1, props->rowCount());
-	props->setFixedHeight(36 + 30 * qMin(propRows, 8));
-	v->addWidget(props);
+	v->addWidget(PageUtil::valuesTable(doc, l.values));
 
 	v->addWidget(label("ACTIONS", "h2"));
 	QLabel* note = label(QString(), "muted");
@@ -314,7 +395,7 @@ void LicensesPage::showDetail()
 	QPushButton* customerBtn = new QPushButton("Open customer");
 	QPushButton* assignBtn = new QPushButton("Assign to customer...");
 	QPushButton* deleteBtn = new QPushButton("Delete license...");
-	deleteBtn->setVisible(offline && !l.onServer);   // online records are removed with the server workflow (later stage)
+	deleteBtn->setVisible(offline && !l.onServer);
 	reissueBtn->setVisible(offline && doc.offlineMode);
 	reissueBtn->setEnabled(!l.legacy && !l.licenseId.isEmpty());
 	saveBtn->setVisible(offline);
@@ -339,19 +420,7 @@ void LicensesPage::showDetail()
 	v->addWidget(label("Only the product key and the delivery text are copied to the clipboard. The tool sends nothing itself.", "muted"));
 
 	v->addWidget(label("HISTORY", "h2"));
-	QTableWidget* hist = PageUtil::makeTable({"When", "Action", "Detail"}, 2);
-	hist->setSelectionMode(QAbstractItemView::NoSelection);
-	hist->setAccessibleName("History");
-	for (int i = l.history.size() - 1; i >= 0; --i)
-	{
-		const int row = hist->rowCount();
-		hist->insertRow(row);
-		hist->setItem(row, 0, new QTableWidgetItem(QString(l.history.at(i).at).replace('T', ' ')));
-		hist->setItem(row, 1, new QTableWidgetItem(l.history.at(i).action));
-		hist->setItem(row, 2, new QTableWidgetItem(l.history.at(i).detail));
-	}
-	hist->setFixedHeight(36 + 30 * qMin(qMax(1, hist->rowCount()), 6));
-	v->addWidget(hist);
+	v->addWidget(PageUtil::historyTable(l));
 	v->addStretch(1);
 
 	connect(reveal, &QPushButton::clicked, this, [this]() { m_reveal = !m_reveal; showDetail(); });
@@ -379,11 +448,28 @@ void LicensesPage::showDetail()
 
 void LicensesPage::newLicense(const QString& customerId, const QString& templateName)
 {
-	if (!m_session->isOpen() || !m_session->document().offlineMode)
+	if (!m_session->isOpen() || !(m_session->document().offlineMode || m_session->document().onlineMode))
 		return;
+	if (m_online && m_online->busy() && m_session->document().onlineMode)   // an online license could not be sent now: do not collect input first
+	{
+		QMessageBox::information(this, "Server call running", "A server call is running; wait for it to finish.");
+		return;
+	}
 	NewLicenseDialog dlg(m_session->document(), customerId, templateName, this);
 	while (dlg.exec() == QDialog::Accepted)
 	{
+		if (dlg.isOnline())
+		{
+			const OnlineIssue issue = dlg.onlineIssue();
+			const OnlineCall call = callAdd(m_session->document(), issue);
+			if (!call.ok)
+			{
+				QMessageBox::warning(this, "License not created", call.error);
+				continue;
+			}
+			newOnlineLicense(issue);
+			return;
+		}
 		const IssueResult r = issueOfflineLicense(m_session->document(), dlg.issue());
 		if (r.ok)
 		{
@@ -408,13 +494,9 @@ void LicensesPage::rememberFolder(const QString& path)
 	m_prefs->save();
 }
 
-void LicensesPage::assign(const QString& hash)
+bool LicensesPage::pickCustomer(const QString& current, QString& out)
 {
 	const ProjectDocument& doc = m_session->document();
-	QString current;
-	for (const LicenseRecord& l : doc.licenses)
-		if (l.hash == hash)
-			current = l.customerId;
 	// The combo carries the customer id as item data, so equal display names cannot be confused.
 	QDialog dlg(this);
 	dlg.setWindowTitle("Assign to customer");
@@ -436,11 +518,23 @@ void LicensesPage::assign(const QString& hash)
 	connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
 	if (dlg.exec() != QDialog::Accepted)
+		return false;
+	out = combo->currentData().toString();
+	return true;
+}
+
+void LicensesPage::assign(const QString& hash)
+{
+	const LicenseRecord* rec = record(hash);
+	QString chosen, error;
+	if (!pickCustomer(rec ? rec->customerId : QString(), chosen))
 		return;
-	QString error;
-	if (!assignLicense(m_session->document(), hash, combo->currentData().toString(), &error))
+	const ServerLicense* sv = rec ? nullptr : serverRow(hash);
+	const bool done = rec ? assignLicense(m_session->document(), hash, chosen, &error)
+						  : (sv && assignServerOnly(m_session->document(), *sv, chosen, &error));   // server only: creates the local record
+	if (!done)
 	{
-		QMessageBox::warning(this, "Not assigned", error);
+		QMessageBox::warning(this, "Not assigned", error.isEmpty() ? QString("The license is not on the server view any more.") : error);
 		return;
 	}
 	m_session->markChanged();

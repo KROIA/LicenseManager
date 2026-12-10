@@ -5,6 +5,10 @@
 #include "ProjectOps.h"
 #include <QCryptographicHash>
 #include <QJsonArray>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
 
 /* Pure functions of the online administration: server view parsing, join, call builders, applying results, lookup. */
 
@@ -26,6 +30,8 @@ public:
 		ADD_TEST(TST_OnlineOps::pendingRoundTrip);
 		ADD_TEST(TST_OnlineOps::pendingAndOlderSnapshot);
 		ADD_TEST(TST_OnlineOps::longCommandLine);
+		ADD_TEST(TST_OnlineOps::instanceNames);
+		ADD_TEST(TST_OnlineOps::scriptsFolder);
 	}
 
 private:
@@ -528,6 +534,46 @@ private:
 		// duplicate: the id is handed back
 		AddOutcome dup = applyAdd(dd, odd, okResult(QJsonObject{ { "ok", true }, { "id", id1() }, { "hash", hash } }));
 		TEST_ASSERT(!dup.ok && dup.licenseId == id1() && dup.hash == hash);
+	}
+
+	TEST_FUNCTION(scriptsFolder)
+	{
+		TEST_START;
+		using namespace LicenseTool;
+		QTemporaryDir dir;
+		TEST_ASSERT(dir.isValid());
+		TEST_ASSERT(!isScriptsFolder(dir.path()));   // empty folder
+		QDir().mkpath(dir.filePath("scripts"));
+		for (const char* f : { "scripts/license.mjs", "scripts/setup.mjs", "package.json" })
+		{
+			QFile file(dir.filePath(f));
+			TEST_ASSERT(file.open(QIODevice::WriteOnly));
+		}
+		TEST_ASSERT(isScriptsFolder(dir.path()));
+		TEST_ASSERT(!isScriptsFolder(""));
+		// a relative path is refused even when it resolves to a valid folder from the current directory
+		const QString before = QDir::currentPath();
+		TEST_ASSERT(QDir::setCurrent(dir.path()));
+		const bool relativeRefused = !isScriptsFolder(".");
+		QDir::setCurrent(before);
+		TEST_ASSERT(relativeRefused);
+	}
+
+	TEST_FUNCTION(instanceNames)
+	{
+		TEST_START;
+		using namespace LicenseTool;
+		TEST_ASSERT(normalizeInstanceName("My App 2!") == "my-app-2");
+		TEST_ASSERT(normalizeInstanceName("--a__b--") == "a-b");
+		TEST_ASSERT(normalizeInstanceName("!!!").isEmpty());
+		TEST_ASSERT(normalizeInstanceName(QString(60, 'a')).size() == 54);
+		TEST_ASSERT(normalizeInstanceName(QString(53, 'a') + " b") == QString(53, 'a'));   // cut at 54, trailing dash removed
+		Doc d = baseDoc();
+		d.name = "Sample App";
+		d.serverInstance = "";
+		TEST_ASSERT(instanceNameFor(d) == "sample-app");
+		d.serverInstance = "Prod-One";
+		TEST_ASSERT(instanceNameFor(d) == "prod-one");
 	}
 };
 

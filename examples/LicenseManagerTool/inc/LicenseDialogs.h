@@ -2,6 +2,7 @@
 // Dialogs of the offline license workflow (spec 7.1, 7.4): value editors, new license, re-issue.
 // They collect input; the page calls the ProjectOps functions.
 
+#include "OnlineOps.h"
 #include "ProjectOps.h"
 
 #include <QDialog>
@@ -15,6 +16,7 @@ class QLineEdit;
 class QComboBox;
 class QPlainTextEdit;
 class QRadioButton;
+class QSpinBox;
 
 // One editor per non-retired property, typed (bool checkbox, int and text line edit).
 class ValuesEditor : public QWidget
@@ -51,14 +53,21 @@ public:
 	NewLicenseDialog(const LicenseTool::ProjectDocument& doc, const QString& customerId, const QString& templateName,
 					 QWidget* parent = nullptr);
 	~NewLicenseDialog() override;
+	// The kind is chosen first (spec 7.5); only the modes the project enables are offered.
+	bool isOnline() const;
 	LicenseTool::OfflineIssue issue() const;
+	LicenseTool::OnlineIssue onlineIssue() const;
 
 private:
+	void applyKind();
 	void applyTemplate();
 	void refreshRequest();
 
 	const LicenseTool::ProjectDocument& m_doc;
-	QComboBox *m_customer, *m_template;
+	QComboBox *m_kind, *m_customer, *m_template;
+	QLabel *m_title, *m_nameLabel, *m_seatsLabel;
+	QSpinBox* m_seats;
+	QWidget* m_offlineOnly;
 	QLineEdit *m_name, *m_from, *m_until;
 	ValuesEditor* m_values;
 	QRadioButton *m_bind, *m_unbound;

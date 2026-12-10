@@ -3,6 +3,7 @@
 #include "CustomersPage.h"
 #include "Dialogs.h"
 #include "LicensesPage.h"
+#include "OnlineAdmin.h"
 #include "Pages.h"
 #include "CodePage.h"
 #include "PropertiesPage.h"
@@ -65,6 +66,8 @@ ToolWindow::ToolWindow(Preferences& prefs, QWidget* parent)
 	connect(&m_session, &Session::closed, this, clearSearch);
 	connect(&m_session, &Session::opened, this, &ToolWindow::refreshState);
 	connect(&m_session, &Session::closed, this, &ToolWindow::refreshState);
+	connect(&m_session, &Session::opened, m_online, &OnlineAdmin::projectChanged);
+	connect(&m_session, &Session::closed, m_online, &OnlineAdmin::projectChanged);
 	connect(&m_session, &Session::changed, this, &ToolWindow::refreshState);
 	connect(m_start, &WelcomePage::newRequested, this, &ToolWindow::newProject);
 	connect(m_start, &WelcomePage::openRequested, this, &ToolWindow::openProject);
@@ -106,8 +109,11 @@ void ToolWindow::buildProjectView(QWidget* view)
 	search->setClearButtonEnabled(true);
 	search->setAccessibleName("Search");
 	search->installEventFilter(this);
-	QLabel* login = new QLabel("Cloudflare: not checked");
-	login->setObjectName("chip");
+	// Login state of Cloudflare; a click reads it again (and asks for the scripts folder the first time).
+	m_online = new OnlineAdmin(&m_session, &m_prefs, this);
+	m_cloud = new QPushButton("Cloudflare: not checked");
+	m_cloud->setAccessibleName("Cloudflare login state");
+	QPushButton* login = m_cloud;
 	m_themeButton = new QPushButton;
 	QPushButton* lock = new QPushButton("Lock");
 	lock->setToolTip("Lock project (Ctrl+L)");
@@ -150,6 +156,13 @@ void ToolWindow::buildProjectView(QWidget* view)
 		m_pages->addWidget(page);
 	}
 	m_licenses->setPreferences(&m_prefs);
+	m_licenses->setOnline(m_online);
+	connect(m_online, &OnlineAdmin::statusChanged, this, &ToolWindow::updateCloudChip);
+	connect(m_cloud, &QPushButton::clicked, this, [this]() {
+		m_online->checkStatus(this, true);
+		if (!m_online->statusDetail().isEmpty() && !m_online->loggedIn() && m_online->statusText() != "Cloudflare: checking...")
+			QMessageBox::information(this, "Cloudflare", m_online->statusDetail());
+	});
 	connect(m_customers, &CustomersPage::openLicenseRequested, this, [this](const QString& hash) { showPage(Licenses); m_licenses->selectLicense(hash); });
 	connect(m_customers, &CustomersPage::newLicenseRequested, this, [this](const QString& id) { showPage(Licenses); m_licenses->newLicense(id, QString()); });
 	connect(m_licenses, &LicensesPage::openCustomerRequested, this, [this](const QString& id) { showPage(Customers); m_customers->selectCustomer(id); });
@@ -237,6 +250,12 @@ void ToolWindow::showPage(int page)
 	m_nav->setCurrentRow(page);
 }
 
+void ToolWindow::updateCloudChip()
+{
+	m_cloud->setText(m_online->statusText());
+	m_cloud->setToolTip(m_online->statusDetail().isEmpty() ? "Click to read the Cloudflare login state" : m_online->statusDetail());
+}
+
 void ToolWindow::refreshRecent()
 {
 	m_start->setRecent(m_prefs.recent);
@@ -257,6 +276,7 @@ void ToolWindow::refreshState()
 						 (LicenseTool::isInsideGitWorkingTree(m_session.path()) ? "   |   WARNING: inside a git working tree, do not commit this file" : ""));
 		// Modes: an offline-only project has no use for the server page.
 		m_nav->item(Server)->setHidden(!d.onlineMode);
+		m_cloud->setVisible(d.onlineMode);
 		if (m_nav->currentItem() && m_nav->currentItem()->isHidden())
 			m_nav->setCurrentRow(Overview);
 	}
@@ -328,6 +348,24 @@ void ToolWindow::runSearch()
 				it->setData(Qt::UserRole, "l:" + hash);
 				m_results->addItem(it);
 			}
+	if (doc.onlineMode)
+	{
+		// Support lookup on the server view as well (hash prefix, hardware id of a machine, request code, product key).
+		const bool snap = m_online->hasSnapshot();
+		for (const LicenseTool::SupportHit& hit : LicenseTool::supportLookup(doc, snap ? &m_online->snapshot() : nullptr, q))
+		{
+			if (r.licenseHashes.contains(hit.hash) || licenses >= 40)
+				continue;
+			bool local = false;
+			for (const LicenseTool::LicenseRecord& l : doc.licenses)
+				local = local || l.hash == hit.hash;
+			QListWidgetItem* it = new QListWidgetItem(QString("License (%1): %2%3").arg(local ? "online" : "server only", hit.hash.left(8) + "...",
+				hit.hardwareId.isEmpty() ? QString() : ", machine " + hit.hardwareId.left(12) + "...") + ", " + hit.reason);
+			it->setData(Qt::UserRole, "l:" + hit.hash);
+			m_results->addItem(it);
+			++licenses;
+		}
+	}
 	if (m_results->count() == 0)
 	{
 		QListWidgetItem* it = new QListWidgetItem("No match.");
@@ -372,8 +410,18 @@ void ToolWindow::showError(const QString& title, const QString& text)
 	QMessageBox::warning(this, title, text);
 }
 
+bool ToolWindow::serverCallRunning()
+{
+	if (!m_online || !m_online->busy())
+		return false;
+	QMessageBox::information(this, "Server call running", "A server call is running; wait for it to finish.");
+	return true;
+}
+
 bool ToolWindow::confirmLeave()
 {
+	if (serverCallRunning())
+		return false;
 	if (!m_session.isOpen())
 		return true;
 	// Edits typed into a form but not applied are not part of the project: saving does not keep them.
@@ -407,7 +455,7 @@ bool ToolWindow::confirmLeave()
 
 void ToolWindow::closeEvent(QCloseEvent* event)
 {
-	if (!confirmLeave())
+	if (!confirmLeave())   // also refuses while a server call runs
 	{
 		event->ignore();
 		return;

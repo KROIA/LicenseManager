@@ -21,6 +21,7 @@ void Preferences::load()
 	recent.removeAll(QString());
 	dark = w.darkTheme.getValue().toBool();
 	lastFolder = w.lastFolder.getValue().toString();
+	scriptsRoot = w.scriptsRoot.getValue().toString();
 }
 
 void Preferences::save() const
@@ -31,5 +32,6 @@ void Preferences::save() const
 	w.recentProjects = recent.join('\n');
 	w.darkTheme = dark;
 	w.lastFolder = lastFolder;
+	w.scriptsRoot = scriptsRoot;
 	AppSettingsImpl::save();
 }
