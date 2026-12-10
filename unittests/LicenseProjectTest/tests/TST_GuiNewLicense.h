@@ -29,6 +29,7 @@ public:
 		ADD_TEST(TST_GuiNewLicense::requestCodeFeedback);
 		ADD_TEST(TST_GuiNewLicense::timeOffHidesDatesForOfflineOnly);
 		ADD_TEST(TST_GuiNewLicense::timeRequiredHint);
+		ADD_TEST(TST_GuiNewLicense::quickEndButtons);
 		ADD_TEST(TST_GuiNewLicense::templateAppliedPerKind);
 		ADD_TEST(TST_GuiNewLicense::templateWithTimeOff);
 		ADD_TEST(TST_GuiNewLicense::issueCollectsTheInput);
@@ -226,6 +227,24 @@ private:
 		TEST_ASSERT(shown(dlg, "newUntil") && get<QLineEdit>(dlg, "newUntil")->placeholderText().contains("(required)"));
 		TEST_ASSERT(G::selectComboText(get<QComboBox>(dlg, "newKind"), "Online (server)"));
 		TEST_ASSERT(!get<QLineEdit>(dlg, "newUntil")->placeholderText().contains("(required)"));   // leases always have an end anyway
+	}
+
+	TEST_FUNCTION(quickEndButtons)
+	{
+		TEST_START;
+		using namespace GuiTest;
+		Doc d = baseDoc(true);
+		NewLicenseDialog dlg(d, QString(), QString());
+		TEST_ASSERT(present(dlg));
+		QLineEdit* from = get<QLineEdit>(dlg, "newFrom");
+		QLineEdit* until = get<QLineEdit>(dlg, "newUntil");
+		from->clear();
+		get<QPushButton>(dlg, "newUntilPlus30")->click();
+		TEST_ASSERT(until->text() == QDate::currentDate().addDays(30).toString(Qt::ISODate));
+		from->setText("2030-01-01");
+		get<QPushButton>(dlg, "newUntilPlus365")->click();
+		TEST_ASSERT(until->text() == "2031-01-01");
+		TEST_ASSERT(shown(dlg, "newFromPick") && shown(dlg, "newUntilPick"));
 	}
 
 	TEST_FUNCTION(templateAppliedPerKind)

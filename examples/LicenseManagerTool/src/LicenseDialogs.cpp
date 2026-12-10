@@ -5,8 +5,13 @@
 #include "ProjectOps.h"
 #include "RequestInfo.h"
 
+#include <QCalendarWidget>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDate>
+#include <QMenu>
+#include <QToolButton>
+#include <QWidgetAction>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -27,6 +32,49 @@
 
 using namespace LicenseTool;
 using PageUtil::label;
+
+// A YYYY-MM-DD line edit with a calendar button; with `from`, also "+30 days" / "+365 days" counted from that
+// field's date (today when it is empty). The edit stays free text: empty keeps meaning "no date".
+static QWidget* dateRow(QLineEdit* edit, QLineEdit* from = nullptr)
+{
+	QWidget* row = new QWidget;
+	QHBoxLayout* h = new QHBoxLayout(row);
+	h->setContentsMargins(0, 0, 0, 0);
+	h->addWidget(edit, 1);
+	QToolButton* pick = new QToolButton;
+	pick->setText("...");
+	pick->setToolTip("Pick a date");
+	pick->setObjectName(edit->objectName() + "Pick");
+	QMenu* menu = new QMenu(pick);
+	QCalendarWidget* cal = new QCalendarWidget;
+	QWidgetAction* act = new QWidgetAction(menu);
+	act->setDefaultWidget(cal);
+	menu->addAction(act);
+	QObject::connect(menu, &QMenu::aboutToShow, cal, [edit, cal] {
+		const QDate d = QDate::fromString(edit->text().trimmed().left(10), Qt::ISODate);
+		cal->setSelectedDate(d.isValid() ? d : QDate::currentDate());
+	});
+	QObject::connect(cal, &QCalendarWidget::clicked, menu, [edit, menu](const QDate& d) {
+		edit->setText(d.toString(Qt::ISODate));
+		menu->close();
+	});
+	pick->setMenu(menu);
+	pick->setPopupMode(QToolButton::InstantPopup);
+	h->addWidget(pick);
+	if (from)
+		for (int days : {30, 365})
+		{
+			QPushButton* b = new QPushButton(QString("+%1 days").arg(days));
+			b->setObjectName(edit->objectName() + "Plus" + QString::number(days));
+			b->setToolTip("Valid from date (today when empty) plus " + QString::number(days) + " days");
+			QObject::connect(b, &QPushButton::clicked, edit, [edit, from, days] {
+				const QDate f = QDate::fromString(from->text().trimmed().left(10), Qt::ISODate);
+				edit->setText((f.isValid() ? f : QDate::currentDate()).addDays(days).toString(Qt::ISODate));
+			});
+			h->addWidget(b);
+		}
+	return row;
+}
 
 // ---------------------------------------------------------------- ValuesEditor
 
@@ -485,8 +533,10 @@ NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& cu
 	form->addRow("Template", m_template);
 	form->addRow("License name", m_name);
 	form->addRow("Seats", m_seats);
-	form->addRow("Valid from", m_from);
-	form->addRow("Valid until (through the end of that day, UTC)", m_until);
+	m_from->setObjectName("newFrom");
+	m_until->setObjectName("newUntil");
+	form->addRow("Valid from", dateRow(m_from));
+	form->addRow("Valid until (through the end of that day, UTC)", dateRow(m_until, m_from));
 	m_nameLabel = qobject_cast<QLabel*>(form->labelForField(m_name));
 	m_seatsLabel = qobject_cast<QLabel*>(form->labelForField(m_seats));
 	m_kind->setVisible(m_kind->count() > 1);
@@ -535,8 +585,8 @@ NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& cu
 		m_unbound->setEnabled(false);
 		m_unbound->setVisible(false);
 	}
-	m_fromLabel = qobject_cast<QLabel*>(form->labelForField(m_from));
-	m_untilLabel = qobject_cast<QLabel*>(form->labelForField(m_until));
+	m_fromLabel = qobject_cast<QLabel*>(form->labelForField(m_from->parentWidget()));
+	m_untilLabel = qobject_cast<QLabel*>(form->labelForField(m_until->parentWidget()));
 
 	// Stable names for the GUI tests (labels keep their style name in objectName, so they get a testId property).
 	m_kind->setObjectName("newKind");
@@ -544,8 +594,6 @@ NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& cu
 	m_template->setObjectName("newTemplate");
 	m_name->setObjectName("newName");
 	m_seats->setObjectName("newSeats");
-	m_from->setObjectName("newFrom");
-	m_until->setObjectName("newUntil");
 	m_bind->setObjectName("newBind");
 	m_unbound->setObjectName("newUnbound");
 	m_request->setObjectName("newRequest");
@@ -602,7 +650,7 @@ void NewLicenseDialog::applyProfile()
 {
 	// time off: offline licenses have no dates. Online licenses always do (a lease is time-limited), so they keep the fields.
 	const bool noDates = m_doc.checks.time == "off" && !isOnline();
-	for (QWidget* w : {static_cast<QWidget*>(m_from), static_cast<QWidget*>(m_until), static_cast<QWidget*>(m_fromLabel), static_cast<QWidget*>(m_untilLabel)})
+	for (QWidget* w : {m_from->parentWidget(), m_until->parentWidget(), static_cast<QWidget*>(m_fromLabel), static_cast<QWidget*>(m_untilLabel)})
 		w->setVisible(!noDates);
 	m_from->setEnabled(!noDates);
 	m_until->setEnabled(!noDates);
