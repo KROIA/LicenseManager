@@ -2,6 +2,7 @@
 #include "LicenseManager_base.h"
 #include <string>
 #include <map>
+#include <vector>
 #include "EncryptedConstant.h"
 #include "AntiTamper.h"
 
@@ -78,13 +79,34 @@ namespace LicenseManager
 			m_signedPayload.clear();
 			m_hardwareId = hardwareId;
 		}
-		const std::string& getHardwareId() const
-		{
-			return m_hardwareId;
-		}
+		// "" for schema 4 (see getSeats()).
+		const std::string& getHardwareId() const;
+		// Schema 4: true when seats exist.
 		bool isNodeLocked() const
 		{
-			return !m_hardwareId.empty();
+			return m_schema == 4 ? !m_seats.empty() : !m_hardwareId.empty();
+		}
+
+		// --- Schema 4: seats bound to PCs (LM-53) -----------------------------
+		// One entry per allowed PC. hardwareId is 64 lowercase hex; wrappedKey is "" or the 60 byte
+		// AES-GCM wrap (base64) of the application key under that PC's machine key.
+		struct SeatEntry
+		{
+			std::string hardwareId;
+			std::string wrappedKey;
+			bool operator==(const SeatEntry& o) const { return hardwareId == o.hardwareId && wrappedKey == o.wrappedKey; }
+		};
+		static constexpr size_t kMaxSeatEntries = 1000;
+		// Adds a PC (schema 4 only; keeps the list sorted by hardwareId, an existing entry is replaced).
+		// appKeyHex (64 hex) and machineKeyHex (64 hex) are both given (the entry gets a wrapped key) or both empty.
+		// false on invalid input, other schema, or more than kMaxSeatEntries entries (nothing changes).
+		bool addSeat(const std::string& hardwareId, const std::string& appKeyHex = std::string(),
+					 const std::string& machineKeyHex = std::string());
+		// false if the PC is not in the list.
+		bool removeSeat(const std::string& hardwareId);
+		const std::vector<SeatEntry>& getSeats() const
+		{
+			return m_seats;
 		}
 
 		// --- Validity window --------------------------------------------------
@@ -140,20 +162,19 @@ namespace LicenseManager
 		}
 		// Application key encrypted for one machine, base64(IV | ciphertext | tag).
 		// Set it through wrapAppKey().
-		const std::string& getWrappedKey() const
-		{
-			return m_wrappedKey;
-		}
+		// "" for schema 4 (the wrapped keys are in getSeats()).
+		const std::string& getWrappedKey() const;
 
-		// File format: 3 (default, opaque signed payload) or 2 (legacy canonical
-		// JSON). Other values are ignored. 0 after loading an unusable file.
+		// File format: 3 (default, opaque signed payload), 4 (seats bound to PCs, same envelope) or 2
+		// (legacy canonical JSON). Other values are ignored. 0 after loading an unusable file.
+		// Schema 4 never carries hardwareId, wrappedKey or TPM fields; schema 4 is never a lease.
 		int getSchema() const
 		{
 			return m_schema;
 		}
 		void setSchema(int schema)
 		{
-			if (schema != 2 && schema != 3)
+			if (schema < 2 || schema > 4)
 				return;
 			m_signedPayload.clear();
 			m_schema = schema;
@@ -245,12 +266,13 @@ namespace LicenseManager
 		// Encrypts the application key (hex) for a machine (64 hex chars) with
 		// AES-256-GCM and stores it as the wrapped key. false on malformed input.
 		// Refused (false) while the TPM policy is required: such licenses never carry a machine-wrapped key.
+		// Refused for schema 4 (use addSeat).
 		bool wrapAppKey(const std::string& appKeyHex, const std::string& machineKeyHex);
 
 		// Vendor side, OpenSSL only (no TPM needed). Wraps the application key with OAEP-SHA256 for the TPM
 		// key of a customer (name + DER public key from HardwareId::parseLicenseRequest) and sets
 		// the TPM fields (they become part of the signed payload). policy must be preferred or required;
-		// required also clears the machine-wrapped key. false on invalid input (nothing changes).
+		// required also clears the machine-wrapped key. false on invalid input or schema 4 (nothing changes).
 		bool wrapAppKeyTpm(const std::string& appKeyHex, const std::string& tpmKeyName,
 						   const std::string& tpmPublicKeyDer, TpmPolicy policy);
 		TpmPolicy getTpmPolicy() const
@@ -267,11 +289,12 @@ namespace LicenseManager
 			return m_tpmPub;
 		}
 		// Application key as lowercase hex, "" if missing / wrong key / malformed.
+		// Schema 4: tries each seat that has a wrapped key; the first that authenticates wins.
 		std::string unwrapAppKey(const std::string& machineKeyHex) const;
 
 		// Signs the license with a PEM RSA private key. Schema 3: sets issuedAt to now if empty and
 		// freezes the signed payload. false if the schema is unset, a TPM policy is set without a
-		// hardware id, the key cannot be loaded, or signing fails.
+		// hardware id (schema 4: a TPM policy at all, or no seats), the key cannot be loaded, or signing fails.
 		bool signLicense(const std::string& privateKey);
 		// Reads the PEM from privateKeyFile, then signLicense(). false if the file cannot be read.
 		bool signLicenseFromFile(const std::string& privateKeyFile);
@@ -316,9 +339,10 @@ namespace LicenseManager
 		std::string m_tpmWrapped;    // base64 OAEP-SHA256(appKey)
 		std::string m_tpmCommit;     // sha256 hex of "LMTPM1\x1e" + appKey
 		bool m_tpmMalformed = false; // loaded TPM fields unusable: check() fails closed
-		std::string m_signedPayload; // exact bytes signed / loaded (schema 3)
+		std::vector<SeatEntry> m_seats; // schema 4, sorted strictly ascending by hardwareId
+		std::string m_signedPayload; // exact bytes signed / loaded (schema 3, 4)
 		bool tpmDecrypt(std::string& appKey) const;
-		std::string buildPayload3() const;
+		std::string buildPayload() const;
 		VerificationResult checkImpl(const std::string& publicKey, const std::string& currentHardwareId,
 									 const AntiTamper::ClockState& clockState, const std::string& nowIso) const;
 
@@ -355,6 +379,7 @@ namespace LicenseManager
 				std::string tpmPub;
 				std::string tpmWrapped;
 				std::string tpmCommit;
+					std::string seats;
 			};
 			struct Messages
 			{

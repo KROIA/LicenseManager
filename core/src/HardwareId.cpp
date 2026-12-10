@@ -415,12 +415,30 @@ namespace LicenseManager
         return sha256Hex("LMREQCHK1\x1e" + code).substr(0, 8);
     }
 
+    // ",\"o\":..,\"om\":.." for the online hardware id, "" unless it differs from the offline one.
+    static std::string onlineJson(std::uint32_t components, const std::string& salt, std::uint32_t onlineComponents)
+    {
+        if (onlineComponents == 0 || onlineComponents == components)
+            return std::string();
+        const std::string o = HardwareId::generate(onlineComponents, salt);
+        if (o.empty())
+            return std::string("!");   // marker: online id not available
+        return ",\"o\":\"" + o + "\",\"om\":" + std::to_string(onlineComponents);
+    }
+
     std::string HardwareId::makeLicenseRequest(std::uint32_t components, const std::string& salt)
     {
+        return makeLicenseRequest(components, salt, 0);
+    }
+
+    std::string HardwareId::makeLicenseRequest(std::uint32_t components, const std::string& salt,
+                                               std::uint32_t onlineComponents)
+    {
         std::string h = generate(components, salt), k = generateMachineKey(components, salt);
-        if (h.empty() || k.empty())
+        const std::string on = onlineJson(components, salt, onlineComponents);
+        if (h.empty() || k.empty() || on == "!")
             return std::string();
-        std::string json = "{\"h\":\"" + h + "\",\"k\":\"" + k + "\",\"m\":" + std::to_string(components) + "}";
+        std::string json = "{\"h\":\"" + h + "\",\"k\":\"" + k + "\",\"m\":" + std::to_string(components) + on + "}";
         QByteArray b = QByteArray::fromRawData(json.data(), (int)json.size())
                            .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
         const std::string code = "LMREQ1:" + std::string(b.constData(), (size_t)b.size());
@@ -429,18 +447,25 @@ namespace LicenseManager
 
     std::string HardwareId::makeLicenseRequestTpm(std::uint32_t components, const std::string& salt)
     {
+        return makeLicenseRequestTpm(components, salt, 0);
+    }
+
+    std::string HardwareId::makeLicenseRequestTpm(std::uint32_t components, const std::string& salt,
+                                                  std::uint32_t onlineComponents)
+    {
         std::string h = generate(components, salt), k = generateMachineKey(components, salt);
-        if (h.empty() || k.empty())
+        const std::string on = onlineJson(components, salt, onlineComponents);
+        if (h.empty() || k.empty() || on == "!")
             return std::string();
         const std::string name = "LM-" + sha256Hex("LMTPMKEY1\x1e" + salt).substr(0, 32);
         const std::string der = Tpm::ensureKey(name);
         if (der.empty())
-            return makeLicenseRequest(components, salt);
+            return makeLicenseRequest(components, salt, onlineComponents);
         QByteArray t = QByteArray::fromRawData(der.data(), (int)der.size())
                            .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
         std::string json = "{\"h\":\"" + h + "\",\"k\":\"" + k + "\",\"n\":\"" + name + "\",\"t\":\"" +
                            std::string(t.constData(), (size_t)t.size()) + "\",\"m\":" +
-                           std::to_string(components) + "}";
+                           std::to_string(components) + on + "}";
         QByteArray b = QByteArray::fromRawData(json.data(), (int)json.size())
                            .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
         const std::string code = "LMREQ2:" + std::string(b.constData(), (size_t)b.size());
@@ -474,14 +499,23 @@ namespace LicenseManager
                                          std::string& tpmPublicKeyDer, RequestError* err,
                                          std::uint32_t* components)
     {
+        LicenseRequest r;
+        const bool ok = parseLicenseRequest(text, r, err);
+        hardwareId = r.hardwareId;
+        machineKey = r.machineKey;
+        tpmKeyName = r.tpmKeyName;
+        tpmPublicKeyDer = r.tpmPublicKeyDer;
+        if (components)
+            *components = r.components;
+        return ok;
+    }
+
+    bool HardwareId::parseLicenseRequest(const std::string& text, LicenseRequest& out, RequestError* err)
+    {
         if (err)
             *err = RequestError::Malformed;
-        if (components)
-            *components = 0;
-        hardwareId.clear();
-        machineKey.clear();
-        tpmKeyName.clear();
-        tpmPublicKeyDer.clear();
+        out = LicenseRequest();
+        std::string& hardwareId = out.hardwareId;
         auto isWs = [](char c) { return c == ' ' || (c >= 9 && c <= 13); };
         size_t b = 0, e = text.size();
         while (b < e && isWs(text[b])) ++b;
@@ -492,6 +526,7 @@ namespace LicenseManager
         if (isHex64(t))
         {
             hardwareId = t;
+            out.onlineHardwareId = t;
             if (err)
                 *err = RequestError::None;
             return true;
@@ -549,16 +584,33 @@ namespace LicenseManager
             if (!Tpm::isValidPublicKey(der))
                 return false;
         }
-        hardwareId = hs;
-        machineKey = ks;
-        tpmKeyName = name;
-        tpmPublicKeyDer = der;
-        if (components)
+        // Online identity: both keys or neither.
+        const QJsonValue ov = doc.object().value("o"), omv = doc.object().value("om");
+        std::string os;
+        double od = 0;
+        const bool hasO = !ov.isUndefined(), hasOm = !omv.isUndefined();
+        if (hasO != hasOm)
+            return false;
+        if (hasO)
+        {
+            od = omv.toDouble(-1);
+            if (!ov.isString() || !omv.isDouble() || od < 0 || od > 4294967295.0 || od != std::floor(od))
+                return false;
+            os = ov.toString().toStdString();
+            if (!isHex64(os))
+                return false;
+        }
+        out.hardwareId = hs;
+        out.machineKey = ks;
+        out.tpmKeyName = name;
+        out.tpmPublicKeyDer = der;
         {
             const QJsonValue m = doc.object().value("m");
             const double d = m.toDouble(-1);
-            *components = (m.isDouble() && d >= 0 && d <= 4294967295.0 && d == std::floor(d)) ? (std::uint32_t)d : 0;
+            out.components = (m.isDouble() && d >= 0 && d <= 4294967295.0 && d == std::floor(d)) ? (std::uint32_t)d : 0;
         }
+        out.onlineHardwareId = hasO ? os : hs;
+        out.onlineComponents = hasO ? (std::uint32_t)od : out.components;
         if (err)
             *err = RequestError::None;
         return true;

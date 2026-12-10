@@ -1,6 +1,7 @@
 #include "License.h"
 #include "Tpm.h"
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QFile>
 #include <QFileInfo>
@@ -20,6 +21,7 @@
 #include <vector>
 #include <cstring>
 #include <charconv>
+#include <algorithm>
 
 
 #define ENCRYPTED_STRING(x) EncryptedConstant::decrypt_string(EncryptedConstant::encrypt_string(x))
@@ -52,6 +54,7 @@ namespace LicenseManager
 	static bool hex_to_bytes(const std::string& hex, std::string& out);
 	static bool isHex64(const std::string& s);
 	static std::string bytes_to_hex(const std::string& bytes);
+	static bool parseSeats(const QJsonObject& src, std::vector<License::SeatEntry>& out);
 
 	
 	// LM-25: encrypted with __TIME__, so these must live in this translation unit only
@@ -81,7 +84,8 @@ namespace LicenseManager
 				static constexpr auto tpmPub = EncryptedConstant::encrypt_string("tpmPub");
 				static constexpr auto tpmWrapped = EncryptedConstant::encrypt_string("tpmWrapped");
 				static constexpr auto tpmCommit = EncryptedConstant::encrypt_string("tpmCommit");
-			};
+				static constexpr auto seats = EncryptedConstant::encrypt_string("seats");
+};
 			struct Messages
 			{
 				static constexpr auto errReadingFromFile = EncryptedConstant::encrypt_string("Error reading from file: ");
@@ -124,6 +128,7 @@ namespace LicenseManager
 		jsonKeys.tpmPub = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::tpmPub);
 		jsonKeys.tpmWrapped = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::tpmWrapped);
 		jsonKeys.tpmCommit = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::tpmCommit);
+		jsonKeys.seats = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::seats);
 
 		messages.errReadingFromFile = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errReadingFromFile);
 		messages.errOpenSSL = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errOpenSSL);
@@ -202,6 +207,7 @@ namespace LicenseManager
 		m_tpmWrapped = other.m_tpmWrapped;
 		m_tpmCommit = other.m_tpmCommit;
 		m_tpmMalformed = other.m_tpmMalformed;
+		m_seats = other.m_seats;
 		m_signedPayload = other.m_signedPayload;
 		return *this;
 	}
@@ -231,9 +237,21 @@ namespace LicenseManager
 			return false;
 		if(m_tpmPolicy != other.m_tpmPolicy || m_tpmKey != other.m_tpmKey || m_tpmPub != other.m_tpmPub ||
 		   m_tpmWrapped != other.m_tpmWrapped || m_tpmCommit != other.m_tpmCommit ||
-		   m_tpmMalformed != other.m_tpmMalformed)
+			   m_tpmMalformed != other.m_tpmMalformed)
+			return false;
+		if (m_seats != other.m_seats)
 			return false;
 		return true;
+	}
+	const std::string& License::getHardwareId() const
+	{
+		static const std::string empty;
+		return m_schema == 4 ? empty : m_hardwareId;
+	}
+	const std::string& License::getWrappedKey() const
+	{
+		static const std::string empty;
+		return m_schema == 4 ? empty : m_wrappedKey;
 	}
 	bool License::operator!=(const License& other) const
 	{
@@ -273,10 +291,10 @@ namespace LicenseManager
 		json[decryptedStrings().jsonKeys.libraryInfo.c_str()] = libInfo;
 		json[decryptedStrings().jsonKeys.signature.c_str()] = m_signature.c_str();
 
-		if (m_schema == 3)
+		if (m_schema >= 3)
 		{
 			json[decryptedStrings().jsonKeys.payload.c_str()] =
-				qs(base64_encode(m_signedPayload.empty() ? buildPayload3() : m_signedPayload));
+				qs(base64_encode(m_signedPayload.empty() ? buildPayload() : m_signedPayload));
 		}
 		else
 		{
@@ -330,6 +348,7 @@ namespace LicenseManager
 		m_tpmWrapped.clear();
 		m_tpmCommit.clear();
 		m_tpmMalformed = false;
+		m_seats.clear();
 		m_signedPayload.clear();
 		m_schema = 0;
 		if (!doc.isObject())
@@ -342,12 +361,19 @@ namespace LicenseManager
 		int schema = 2;
 		if (json.contains(qs(keys.payload)))
 		{
-			schema = 3;
 			std::string bytes = base64_decode(ss(json[qs(keys.payload)].toString()));
 			QJsonDocument pdoc = QJsonDocument::fromJson(QByteArray(bytes.data(), (int)bytes.size()));
-			if (!pdoc.isObject() || pdoc.object()[qs(keys.schema)].toInt(0) != 3)
+			if (!pdoc.isObject())
+				return false;
+			schema = pdoc.object()[qs(keys.schema)].toInt(0);
+			if (schema != 3 && schema != 4)
 				return false;
 			src = pdoc.object();
+			if (schema == 4 && !parseSeats(src, m_seats))
+			{
+				m_seats.clear();
+				return false;   // strict: the license stays empty
+			}
 			m_signedPayload = bytes;
 		}
 		m_schema = schema;
@@ -362,7 +388,7 @@ namespace LicenseManager
 		m_hardwareId = ss(src[qs(keys.hardwareId)].toString());
 		m_validFrom = ss(src[qs(keys.validFrom)].toString());
 		m_validUntil = ss(src[qs(keys.validUntil)].toString());
-		if (schema == 3)
+		if (schema >= 3)
 		{
 			m_licenseId = ss(src[qs(keys.licenseId)].toString());
 			m_issuedAt = ss(src[qs(keys.issuedAt)].toString());
@@ -399,7 +425,7 @@ namespace LicenseManager
 	}
 	bool License::isVerified(const std::string& publicKey) const
 	{
-		if(m_schema != 2 && m_schema != 3)
+		if(m_schema < 2 || m_schema > 4)
 			return false;
 		EVP_PKEY* pubKey = load_public_key_from_string(publicKey);
 		if(!pubKey)
@@ -430,7 +456,7 @@ namespace LicenseManager
 												   const AntiTamper::ClockState& clockState,
 												   const std::string& nowIso) const
 	{
-		if (m_schema != 2 && m_schema != 3)
+		if (m_schema < 2 || m_schema > 4)
 			return VerificationResult::malformed;
 
 		// 1) Signature must match the whole signed payload first. Everything else
@@ -455,7 +481,16 @@ namespace LicenseManager
 		}
 		// Node-lock: if the license is bound to a machine it must match the one we are running on.
 		// Fail closed when no fingerprint was supplied.
-		if (isNodeLocked())
+		if (m_schema == 4)
+		{
+			if (m_seats.empty() || m_seats.size() > kMaxSeatEntries)
+				return VerificationResult::malformed;
+			if (currentHardwareId.empty() ||
+				!std::binary_search(m_seats.begin(), m_seats.end(), SeatEntry{ currentHardwareId, std::string() },
+									[](const SeatEntry& a, const SeatEntry& b) { return a.hardwareId < b.hardwareId; }))
+				return VerificationResult::wrongMachine;
+		}
+		else if (isNodeLocked())
 		{
 			if (currentHardwareId.empty() || currentHardwareId != m_hardwareId)
 				return VerificationResult::wrongMachine;
@@ -482,7 +517,7 @@ namespace LicenseManager
 			return VerificationResult::malformed;
 
 		std::int64_t floorUnix = 0;
-		if (m_schema == 3 && !m_issuedAt.empty() && !iso_to_unix(m_issuedAt, floorUnix))
+		if (m_schema >= 3 && !m_issuedAt.empty() && !iso_to_unix(m_issuedAt, floorUnix))
 			floorUnix = 0;
 		if (nowIso.empty())
 		{
@@ -698,11 +733,9 @@ namespace LicenseManager
 	}
 
 	// AES-256-GCM, key = machine key bytes, wrapped = base64(IV(12) | ct | tag(16)).
-	bool License::wrapAppKey(const std::string& appKeyHex, const std::string& machineKeyHex)
+	static bool gcm_wrap(const std::string& appKeyHex, const std::string& machineKeyHex, std::string& wrappedB64)
 	{
 		std::string appKey, key;
-		if (m_tpmPolicy == TpmPolicy::required)
-			return false;   // required licenses never carry the machine-wrapped key
 		if (!hex_to_bytes(appKeyHex, appKey) || appKey.empty() ||
 			machineKeyHex.size() != 64 || !hex_to_bytes(machineKeyHex, key))
 			return false;
@@ -733,9 +766,86 @@ namespace LicenseManager
 			return false;
 		}
 		ct.resize(total);
+		wrappedB64 = base64_encode(std::string((const char*)iv, sizeof(iv)) + ct +
+								   std::string((const char*)tag, sizeof(tag)));
+		return true;
+	}
+
+	// Inverse of gcm_wrap: application key as lowercase hex, "" if the wrap does not authenticate under this key.
+	static std::string gcm_unwrap(const std::string& wrappedB64, const std::string& machineKeyHex)
+	{
+		std::string key;
+		if (wrappedB64.empty() || machineKeyHex.size() != 64 || !hex_to_bytes(machineKeyHex, key))
+			return std::string();
+		std::string raw = base64_decode(wrappedB64);
+		if (raw.size() <= 12 + 16)
+			return std::string();
+
+		const unsigned char* iv = (const unsigned char*)raw.data();
+		size_t ctLen = raw.size() - 12 - 16;
+		const unsigned char* ct = iv + 12;
+		unsigned char tag[16];
+		std::memcpy(tag, ct + ctLen, 16);
+
+		EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+		if (!ctx)
+			return std::string();
+		std::string pt(ctLen, '\0');
+		int len = 0, total = 0;
+		bool ok = EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, NULL, NULL) == 1 &&
+			EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, NULL) == 1 &&
+			EVP_DecryptInit_ex(ctx, NULL, NULL, (const unsigned char*)key.data(), iv) == 1 &&
+			EVP_DecryptUpdate(ctx, (unsigned char*)pt.data(), &len, ct, (int)ctLen) == 1;
+		total = len;
+		ok = ok && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, sizeof(tag), tag) == 1 &&
+			EVP_DecryptFinal_ex(ctx, (unsigned char*)pt.data() + total, &len) == 1;
+		EVP_CIPHER_CTX_free(ctx);
+		if (!ok)
+		{
+			ERR_clear_error();
+			return std::string();
+		}
+		return bytes_to_hex(pt);
+	}
+
+	bool License::wrapAppKey(const std::string& appKeyHex, const std::string& machineKeyHex)
+	{
+		if (m_schema == 4 || m_tpmPolicy == TpmPolicy::required)
+			return false;   // schema 4: use addSeat; required licenses never carry the machine-wrapped key
+		std::string wrapped;
+		if (!gcm_wrap(appKeyHex, machineKeyHex, wrapped))
+			return false;
 		m_signedPayload.clear();
-		m_wrappedKey = base64_encode(std::string((const char*)iv, sizeof(iv)) + ct +
-									 std::string((const char*)tag, sizeof(tag)));
+		m_wrappedKey = wrapped;
+		return true;
+	}
+
+	bool License::addSeat(const std::string& hardwareId, const std::string& appKeyHex, const std::string& machineKeyHex)
+	{
+		if (m_schema != 4 || !isHex64(hardwareId) || appKeyHex.empty() != machineKeyHex.empty())
+			return false;
+		SeatEntry e{ hardwareId, std::string() };
+		if (!appKeyHex.empty() && (appKeyHex.size() != 64 || !gcm_wrap(appKeyHex, machineKeyHex, e.wrappedKey)))
+			return false;
+		auto it = std::lower_bound(m_seats.begin(), m_seats.end(), e,
+								   [](const SeatEntry& a, const SeatEntry& b) { return a.hardwareId < b.hardwareId; });
+		if (it != m_seats.end() && it->hardwareId == hardwareId)
+			*it = e;
+		else if (m_seats.size() >= kMaxSeatEntries)
+			return false;
+		else
+			m_seats.insert(it, e);
+		m_signedPayload.clear();
+		return true;
+	}
+
+	bool License::removeSeat(const std::string& hardwareId)
+	{
+		auto it = std::find_if(m_seats.begin(), m_seats.end(), [&](const SeatEntry& s) { return s.hardwareId == hardwareId; });
+		if (it == m_seats.end())
+			return false;
+		m_seats.erase(it);
+		m_signedPayload.clear();
 		return true;
 	}
 
@@ -744,7 +854,7 @@ namespace LicenseManager
 								const std::string& tpmPublicKeyDer, TpmPolicy policy)
 	{
 		std::string appKey;
-		if (policy == TpmPolicy::none || !Tpm::isValidKeyName(tpmKeyName) || !Tpm::isValidPublicKey(tpmPublicKeyDer) ||
+		if (m_schema == 4 || policy == TpmPolicy::none || !Tpm::isValidKeyName(tpmKeyName) || !Tpm::isValidPublicKey(tpmPublicKeyDer) ||
 			m_hardwareId.empty() || !hex_to_bytes(appKeyHex, appKey) || appKey.empty() || appKey.size() > 190 - 16)
 			return false;
 		// Plaintext = appKey || r. r is random per license: a hooked decrypt that returns an extracted
@@ -809,54 +919,40 @@ namespace LicenseManager
 
 	std::string License::unwrapAppKey(const std::string& machineKeyHex) const
 	{
-		std::string key;
-		if (m_wrappedKey.empty() || machineKeyHex.size() != 64 || !hex_to_bytes(machineKeyHex, key))
-			return std::string();
-		std::string raw = base64_decode(m_wrappedKey);
-		if (raw.size() <= 12 + 16)
-			return std::string();
-
-		const unsigned char* iv = (const unsigned char*)raw.data();
-		size_t ctLen = raw.size() - 12 - 16;
-		const unsigned char* ct = iv + 12;
-		unsigned char tag[16];
-		std::memcpy(tag, ct + ctLen, 16);
-
-		EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-		if (!ctx)
-			return std::string();
-		std::string pt(ctLen, '\0');
-		int len = 0, total = 0;
-		bool ok = EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, NULL, NULL) == 1 &&
-			EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, NULL) == 1 &&
-			EVP_DecryptInit_ex(ctx, NULL, NULL, (const unsigned char*)key.data(), iv) == 1 &&
-			EVP_DecryptUpdate(ctx, (unsigned char*)pt.data(), &len, ct, (int)ctLen) == 1;
-		total = len;
-		ok = ok && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, sizeof(tag), tag) == 1 &&
-			EVP_DecryptFinal_ex(ctx, (unsigned char*)pt.data() + total, &len) == 1;
-		EVP_CIPHER_CTX_free(ctx);
-		if (!ok)
+		if (m_schema != 4)
+			return gcm_unwrap(m_wrappedKey, machineKeyHex);
+		// Entry i can only be unwrapped by PC i: the GCM tag tells which one is ours.
+		for (const SeatEntry& e : m_seats)
 		{
-			ERR_clear_error();
-			return std::string();
+			if (e.wrappedKey.empty())
+				continue;
+			std::string k = gcm_unwrap(e.wrappedKey, machineKeyHex);
+			if (!k.empty())
+				return k;
 		}
-		return bytes_to_hex(pt);
+		return std::string();
 	}
 
 	bool License::signLicense(const std::string& privateKey)
 	{
-		if(m_schema != 2 && m_schema != 3)
+		if(m_schema < 2 || m_schema > 4)
 			return false;
-		if(m_tpmPolicy != TpmPolicy::none && m_hardwareId.empty())
+		if(m_schema == 4)
+		{
+			// No TPM in schema 4, and a list that load would reject is never signed.
+			if(m_tpmPolicy != TpmPolicy::none || m_seats.empty() || m_seats.size() > kMaxSeatEntries)
+				return false;
+		}
+		else if(m_tpmPolicy != TpmPolicy::none && m_hardwareId.empty())
 			return false;   // a TPM binding needs the node lock (it would load as malformed)
 		EVP_PKEY* privKey = load_private_key_from_string(privateKey);
 		if(!privKey)
 			return false;
-		if(m_schema == 3)
+		if(m_schema >= 3)
 		{
 			if (m_issuedAt.empty())
 				m_issuedAt = current_iso_datetime();
-			m_signedPayload = buildPayload3();
+			m_signedPayload = buildPayload();
 		}
 		m_signature = sign_message(privKey, getDataString());
 		EVP_PKEY_free(privKey);
@@ -945,7 +1041,45 @@ namespace LicenseManager
 	}
 
 
-	std::string License::buildPayload3() const
+	// Strict schema 4 reader: 1..kMaxSeatEntries objects {h, k}, h hex64 strictly ascending, k "" or 60 byte
+	// canonical base64; hardwareId, wrappedKey and tpm* must be absent.
+	bool parseSeats(const QJsonObject& src, std::vector<License::SeatEntry>& out)
+	{
+		const auto& keys = License::decryptedStrings().jsonKeys;
+		out.clear();
+		for (const std::string* k : { &keys.hardwareId, &keys.wrappedKey, &keys.tpmPolicy, &keys.tpmKey,
+									  &keys.tpmPub, &keys.tpmWrapped, &keys.tpmCommit })
+			if (src.contains(qs(*k)))
+				return false;
+		const QJsonValue sv = src.value(qs(keys.seats));
+		if (!sv.isArray())
+			return false;
+		const QJsonArray arr = sv.toArray();
+		if (arr.isEmpty() || (size_t)arr.size() > License::kMaxSeatEntries)
+			return false;
+		for (const QJsonValue& v : arr)
+		{
+			if (!v.isObject())
+				return false;
+			const QJsonObject o = v.toObject();
+			const QJsonValue h = o.value(QStringLiteral("h")), k = o.value(QStringLiteral("k"));
+			if (o.size() != 2 || !h.isString() || !k.isString())
+				return false;
+			License::SeatEntry e{ ss(h.toString()), ss(k.toString()) };
+			if (!isHex64(e.hardwareId) || (!out.empty() && !(out.back().hardwareId < e.hardwareId)))
+				return false;
+			if (!e.wrappedKey.empty())
+			{
+				const std::string raw = base64_decode(e.wrappedKey);
+				if (raw.size() != 60 || base64_encode(raw) != e.wrappedKey)
+					return false;
+			}
+			out.push_back(std::move(e));
+		}
+		return true;
+	}
+
+	std::string License::buildPayload() const
 	{
 		const auto& keys = decryptedStrings().jsonKeys;
 		QJsonObject licenseData;
@@ -953,15 +1087,28 @@ namespace LicenseManager
 			licenseData[qs(it->first)] = qs(it->second);
 
 		QJsonObject payload;
-		payload[qs(keys.schema)]      = 3;
+		payload[qs(keys.schema)]      = m_schema == 4 ? 4 : 3;
 		payload[qs(keys.licenseId)]   = qs(m_licenseId);
 		payload[qs(keys.name)]        = qs(m_name);
 		payload[qs(keys.licenseData)] = licenseData;
-		payload[qs(keys.hardwareId)]  = qs(m_hardwareId);
 		payload[qs(keys.validFrom)]   = qs(m_validFrom);
 		payload[qs(keys.validUntil)]  = qs(m_validUntil);
 		payload[qs(keys.issuedAt)]    = qs(m_issuedAt);
 		payload[qs(keys.nonce)]       = qs(m_nonce);
+		if (m_schema == 4)
+		{
+			QJsonArray seats;
+			for (const SeatEntry& e : m_seats)
+			{
+				QJsonObject o;
+				o[QStringLiteral("h")] = qs(e.hardwareId);
+				o[QStringLiteral("k")] = qs(e.wrappedKey);
+				seats.append(o);
+			}
+			payload[qs(keys.seats)] = seats;
+			return QJsonDocument(payload).toJson(QJsonDocument::Compact).toStdString();
+		}
+		payload[qs(keys.hardwareId)]  = qs(m_hardwareId);
 		payload[qs(keys.wrappedKey)]  = qs(m_wrappedKey);
 		if (m_tpmPolicy != TpmPolicy::none)   // opt-in: payloads without TPM binding stay byte-identical
 		{
@@ -976,9 +1123,9 @@ namespace LicenseManager
 
 	std::string License::getDataString() const
 	{
-		// Schema 3: the signature covers the opaque payload bytes stored in the file.
-		if (m_schema == 3)
-			return m_signedPayload.empty() ? buildPayload3() : m_signedPayload;
+		// Schema 3, 4: the signature covers the opaque payload bytes stored in the file.
+		if (m_schema >= 3)
+			return m_signedPayload.empty() ? buildPayload() : m_signedPayload;
 
 		// Canonical, deterministic representation of everything that must be
 		// tamper-protected. QJsonObject serializes its keys in sorted order and

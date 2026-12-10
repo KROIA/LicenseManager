@@ -13,6 +13,9 @@
 |---:|---|
 | ![breaking] | <details open><summary>A license stores only enabled property values; a missing value means off, 0 or empty (LM-51)</summary><br>A bool is stored only when on, a text when not empty, an int when not 0. The property default now only prefills the editor for new licenses and templates; it no longer decides what is stored. The generated accessors return `false`, `0` or `""` when the key is missing.<br><br>**Migration:** licenses issued before this change left out a value equal to a non-zero default. In an app built with the newly generated code such a value reads as off or 0. Re-issue those licenses (the editor then shows the missing value as off) or set the value explicitly.</details> |
 
+| ![feature] | Schema 4 license files. One signed file lists up to 1000 PCs by hardware id, with the application key wrapped per PC. `check()` accepts only listed PCs (otherwise wrongMachine). Strict loading means any malformed list gives malformed. New `License::addSeat` / `removeSeat` / `getSeats`. Older library versions reject schema 4 files as malformed. Schema 4 carries no TPM binding (LM-53). |
+| ![feature] | Request codes (LMREQ1/LMREQ2) can carry the online hardware id (`o`, `om`) when the online mask differs. New `HardwareId::LicenseRequest` and `parseLicenseRequest` overload, and `makeLicenseRequest(..., onlineComponents)` overloads. Old codes and old tools keep working (LM-53). |
+
 ## UI / UX
 
 | Tag | Change |

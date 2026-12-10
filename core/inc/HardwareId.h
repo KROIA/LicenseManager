@@ -116,6 +116,30 @@ namespace LicenseManager
         static std::string makeLicenseRequestTpm(std::uint32_t components = Default,
                                                  const std::string& salt = std::string());
 
+        // Same, plus the online hardware id (LM-53): "o" = generate(onlineComponents, salt) and "om" = onlineComponents
+        // are written only if onlineComponents != 0 and differs from components (both keys or neither).
+        // Seats bound to PCs use "h" offline, the online server identifies the PC by "o".
+        static std::string makeLicenseRequest(std::uint32_t components, const std::string& salt,
+                                              std::uint32_t onlineComponents);
+        static std::string makeLicenseRequestTpm(std::uint32_t components, const std::string& salt,
+                                                 std::uint32_t onlineComponents);
+
+        // Everything a request code carries. onlineHardwareId / onlineComponents default to
+        // hardwareId / components when the code has no "o" / "om".
+        struct LicenseRequest
+        {
+            std::string hardwareId;
+            std::string machineKey;
+            std::string tpmKeyName;
+            std::string tpmPublicKeyDer;
+            std::uint32_t components = 0;
+            std::string onlineHardwareId;
+            std::uint32_t onlineComponents = 0;
+        };
+        // Same rules as below. "o" (64 lowercase hex) and "om" (integer 0..2^32-1) must both be present or both absent,
+        // otherwise Malformed. A bare hardware id gives onlineHardwareId = hardwareId. false -> out is cleared.
+        static bool parseLicenseRequest(const std::string& text, LicenseRequest& out, RequestError* err = nullptr);
+
         // Parses untrusted text: a request code (LMREQ1 <= 512 chars, LMREQ2 <= 1024 chars, h and k 64
         // lowercase hex, check suffix verified before decoding: required for LMREQ2, optional for LMREQ1 codes of
         // older library versions) or a bare hardware id (64 lowercase hex; machineKey is then empty). Surrounding
