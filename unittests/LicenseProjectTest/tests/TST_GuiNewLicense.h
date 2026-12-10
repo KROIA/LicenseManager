@@ -576,6 +576,11 @@ private:
 		TEST_ASSERT(present(dlg));
 		TEST_ASSERT(shown(dlg, "reissuePcs") && !shown(dlg, "reissueRemovedWarning"));
 		TEST_ASSERT(!dlg.changes().setPcs);
+		get<QLineEdit>(dlg, "reissueFrom")->setText("2030-01-01");
+		get<QPushButton>(dlg, "reissueUntilPlus30")->click();
+		TEST_ASSERT(dlg.changes().validUntil == "2030-01-31" && dlg.changes().setValidity && shown(dlg, "reissueUntilPick"));
+		get<QLineEdit>(dlg, "reissueFrom")->setText(d.licenses[0].validFrom);
+		get<QLineEdit>(dlg, "reissueUntil")->setText(d.licenses[0].validUntil);
 		// rename only: no warning, but a changed list
 		PcListEditor* ed = get<PcListEditor>(dlg, "reissuePcs");
 		TEST_ASSERT(ed->renameRow(0, "Office").isEmpty() && !shown(dlg, "reissueRemovedWarning") && dlg.changes().setPcs);

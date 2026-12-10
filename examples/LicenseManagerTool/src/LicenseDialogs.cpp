@@ -831,9 +831,11 @@ ReissueDialog::ReissueDialog(const ProjectDocument& doc, const LicenseRecord& re
 	m_until = new QLineEdit(suggestedUntil.isEmpty() ? record.validUntil : suggestedUntil);
 	m_from->setPlaceholderText("YYYY-MM-DD, empty = from now on");
 	m_until->setPlaceholderText("YYYY-MM-DD, empty = no end");
+	m_from->setObjectName("reissueFrom");
+	m_until->setObjectName("reissueUntil");
 	QFormLayout* form = new QFormLayout;
-	form->addRow("Valid from", m_from);
-	form->addRow("Valid until (through the end of that day, UTC)", m_until);
+	form->addRow("Valid from", dateRow(m_from));
+	form->addRow("Valid until (through the end of that day, UTC)", dateRow(m_until, m_from));
 	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
 	buttons->button(QDialogButtonBox::Ok)->setText("Re-issue file");
 	buttons->button(QDialogButtonBox::Ok)->setObjectName("primary");
@@ -868,8 +870,6 @@ ReissueDialog::ReissueDialog(const ProjectDocument& doc, const LicenseRecord& re
 		connect(m_pcs, &PcListEditor::edited, this, refresh);
 	}
 	top->addWidget(buttons);
-	m_from->setObjectName("reissueFrom");
-	m_until->setObjectName("reissueUntil");
 	buttons->setObjectName("reissueButtons");
 	connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
