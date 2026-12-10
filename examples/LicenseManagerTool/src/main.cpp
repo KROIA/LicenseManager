@@ -1,12 +1,17 @@
+#include "AppSettingsImpl.h"
+#include "Screenshots.h"
+#include "ToolWindow.h"
+
 #include <QApplication>
-#include "LicenseManager.h"
-#include "MainWindow.h"
+#include <QStringList>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 int main(int argc, char* argv[])
 {
-	::ShowWindow(::GetConsoleWindow(), SW_HIDE);
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
-	// Enable scaling for high resolution displays
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 	// Both are deprecated no-ops on Qt 6: high-DPI scaling is always on.
 	QGuiApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
@@ -14,18 +19,20 @@ int main(int argc, char* argv[])
 #endif
 	QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
 #endif
-    QApplication app(argc, argv);
+	QApplication app(argc, argv);
+	app.setApplicationName("License Manager Tool");
 
-	
-#ifndef NDEBUG
-	Log::UI::createConsoleView(Log::UI::ConsoleViewType::nativeConsoleView);
-#else
-	
+	const QStringList args = app.arguments();
+	const int shots = args.indexOf("--screenshots");
+	if (shots >= 0)
+		return runScreenshots(shots + 1 < args.size() ? args.at(shots + 1) : QString());
+
+#ifdef Q_OS_WIN
+	::ShowWindow(::GetConsoleWindow(), SW_HIDE);
 #endif
-	MainWindow mainWindow;
-	mainWindow.show();
-
-	int ret = 0;
-	ret = app.exec();
-	return ret;
+	Preferences prefs;
+	prefs.load();
+	ToolWindow window(prefs);
+	window.show();
+	return app.exec();
 }

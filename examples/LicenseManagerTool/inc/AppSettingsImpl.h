@@ -1,68 +1,52 @@
 #pragma once
 
 #include <AppSettings.h>
+#include <QStringList>
 
+// The tool's own settings: paths and UI choices only (never project content, keys or passwords).
 class AppSettingsImpl : public AppSettings::ApplicationSettings
 {
 public:
-	
-
 	AppSettingsImpl()
-		: ApplicationSettings("LicenseManagerSettings")
+		: ApplicationSettings("LicenseManagerToolSettings")
 	{
 		setPath("data");
-
-		addGroup(projectGroup);
-		addGroup(generalGroup);
+		addGroup(window);
 	}
 
-public:
-	class ProjectGroup : public AppSettings::SettingsGroup
+	class Window : public AppSettings::SettingsGroup
 	{
 	public:
-		ProjectGroup()
-			: SettingsGroup("Project")
+		Window()
+			: SettingsGroup("Window")
 		{
-			addSetting(projectsPath);
-			addSetting(lastLoadedProject);
+			addSetting(recentProjects);
+			addSetting(darkTheme);
+			addSetting(lastFolder);
 		}
 
-		AppSettings::Setting projectsPath = AppSettings::Setting("projectsPath", "data/projects");
-		AppSettings::Setting lastLoadedProject = AppSettings::Setting("lastLoadedProject", "");
-	};
-	class General : public AppSettings::SettingsGroup
-	{
-	public:
-		General()
-			: SettingsGroup("General")
-		{
-			addSetting(showConsole);
-		}
-
-		AppSettings::Setting showConsole = AppSettings::Setting("showConsole", false);
+		AppSettings::Setting recentProjects = AppSettings::Setting("recentProjects", "");   // paths, one per line
+		AppSettings::Setting darkTheme = AppSettings::Setting("darkTheme", false);
+		AppSettings::Setting lastFolder = AppSettings::Setting("lastFolder", "");
 	};
 
 	static AppSettingsImpl& instance();
+	static Window& getWindowGroup() { return instance().window; }
+	static void save() { instance().AppSettings::ApplicationSettings::save(); }
 
-
-	static ProjectGroup& getProjectGroup()
-	{
-		return instance().projectGroup;
-	}
-	static General& getGeneralGroup()
-	{
-		return instance().generalGroup;
-	}
-	static void save()
-	{
-		instance().AppSettings::ApplicationSettings::save();
-	}
-	static void load()
-	{
-		instance().AppSettings::ApplicationSettings::load();
-	}
 private:
-	
-	ProjectGroup projectGroup;
-	General generalGroup;
+	Window window;
+};
+
+// What the window remembers. In memory; load() / save() touch the settings file only when
+// persistent (the --screenshots switch must not read or write the user's settings).
+struct Preferences
+{
+	QStringList recent;
+	bool dark = false;
+	QString lastFolder;
+	bool persistent = true;
+
+	void load();
+	void save() const;
 };

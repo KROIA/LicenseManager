@@ -1,0 +1,51 @@
+#pragma once
+// The open project of the running tool: owns the ProjectStore and the unsaved-changes flag.
+// Pages get the session passed in, read the document and call markChanged() after editing it.
+
+#include "ProjectStore.h"
+
+#include <QObject>
+
+class Session : public QObject
+{
+	Q_OBJECT
+public:
+	using Error = LicenseTool::ProjectStore::Error;
+
+	explicit Session(QObject* parent = nullptr) : QObject(parent) {}
+
+	bool isOpen() const { return m_store.isOpen(); }
+	bool isDirty() const { return m_dirty; }
+	QString path() const { return m_store.path(); }
+	// Path of the project that was open before lock() (so the unlock dialog can name it).
+	const QString& lastPath() const { return m_lastPath; }
+	LicenseTool::ProjectDocument& document() { return m_store.document(); }
+	const LicenseTool::ProjectDocument& document() const { return m_store.document(); }
+
+	// Call after a page changed the document.
+	void markChanged();
+
+	Error create(const QString& path, const LicenseTool::ProjectDocument& doc, const QString& password);
+	Error open(const QString& path, const QString& password);
+	Error save();
+	Error changePassword(const QString& oldPassword, const QString& newPassword);
+	Error exportBackup(const QString& destPath);
+	// Wipes key and document; lastPath() keeps naming the file. close() forgets it.
+	void lock();
+	void close();
+
+	// errorText plus the store's detail when there is one. Never contains project content.
+	QString message(Error error) const;
+
+signals:
+	void opened();
+	void closed();
+	void changed();   // dirty flag or document content changed
+
+private:
+	void finish(Error error, bool wroteFile);
+
+	LicenseTool::ProjectStore m_store;
+	bool m_dirty = false;
+	QString m_lastPath;
+};

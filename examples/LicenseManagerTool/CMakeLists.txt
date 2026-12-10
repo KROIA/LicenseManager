@@ -37,14 +37,14 @@ set(APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/AppIcon.rc")  # Set the icon for the a
 list(APPEND ADDITONAL_SOURCES ${APP_ICON})               
 
 ## USER_SECTION_START 3
-include(dependencies/RibbonWidget.cmake)
 include(dependencies/AppSettings.cmake)
+include_directories("${CMAKE_CURRENT_SOURCE_DIR}/store")
 ## USER_SECTION_END
 
 list(APPEND ADDITIONAL_LIBRARIES ) 
 
 ## USER_SECTION_START 4
-list(APPEND ADDITIONAL_LIBRARIES AppSettings_static RibbonWidget_static) 
+list(APPEND ADDITIONAL_LIBRARIES AppSettings_static) 
 ## USER_SECTION_END
 
 ## Do not change the first 2 parameters             
