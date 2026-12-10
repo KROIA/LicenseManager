@@ -39,6 +39,7 @@ public:
         ADD_TEST(TST_Tpm::noDriftAndFailClosed);
         ADD_TEST(TST_Tpm::identity);
         ADD_TEST(TST_Tpm::requestParsing);
+        ADD_TEST(TST_Tpm::requestChecksum);
         ADD_TEST(TST_Tpm::payloadUnchangedWithoutTpm);
         ADD_TEST(TST_Tpm::wrapRoundTrip);
         ADD_TEST(TST_Tpm::malformedTpmFields);
@@ -82,10 +83,22 @@ private:
         return std::string(b.constData(), (size_t)b.size());
     }
 
-    static std::string req2(const std::string& name, const std::string& der, const std::string& h = std::string(64, 'a'))
+    static std::string withSum(const std::string& code)
+    {
+        const std::string m = "LMREQCHK1\x1e" + code;
+        const QByteArray d = QCryptographicHash::hash(QByteArray(m.data(), (int)m.size()), QCryptographicHash::Sha256).toHex();
+        return code + "." + std::string(d.constData(), 8);
+    }
+
+    static std::string req2NoSum(const std::string& name, const std::string& der, const std::string& h = std::string(64, 'a'))
     {
         return "LMREQ2:" + b64url("{\"h\":\"" + h + "\",\"k\":\"" + hex64('b') + "\",\"n\":\"" + name +
-                                 "\",\"t\":\"" + b64url(der) + "\"}");
+                                 "\",\"t\":\"" + b64url(der) + "\",\"m\":5}");
+    }
+
+    static std::string req2(const std::string& name, const std::string& der, const std::string& h = std::string(64, 'a'))
+    {
+        return withSum(req2NoSum(name, der, h));
     }
 
     struct Key
@@ -161,6 +174,55 @@ private:
         std::string name;
         ~KeyGuard() { if (!name.empty()) TP::deleteKey(name); }
     };
+
+    TEST_FUNCTION(requestChecksum)
+    {
+        TEST_START;
+        using HW = LicenseManager::HardwareId;
+        using Err = HW::RequestError;
+        Key good;
+        genRsa(good, 2048);
+        const std::string der = good.der();
+        const std::string v1 = HW::makeLicenseRequest(HW::Default, "salt-chk");
+        TEST_ASSERT_M(!v1.empty() && v1[v1.size() - 9] == '.', "LMREQ1 code has a suffix");
+        const std::string codes[] = { v1, req2("LM-x", der) };
+        const std::string origH = HW::generate(HW::Default, "salt-chk");
+        for (const std::string& code : codes)
+        {
+            std::string h, k;
+            Err err;
+            std::uint32_t m = 99;
+            TEST_ASSERT_M(HW::parseLicenseRequest(code, h, k, &err, &m) && err == Err::None, "round trip");
+            TEST_ASSERT_M(m == (code == v1 ? (std::uint32_t)HW::Default : 5u), "mask round trip");
+            TEST_ASSERT_M(HW::parseLicenseRequest("  \r\n" + code + "\r\n\t ", h, k), "surrounding whitespace");
+            std::string up = code;   // suffix is case-insensitive
+            for (size_t i = code.size() - 8; i < code.size(); ++i) up[i] = (char)toupper(up[i]);
+            TEST_ASSERT_M(HW::parseLicenseRequest(up, h, k), "upper case suffix");
+            // every single substitution is rejected, never accepted
+            int checksumRejects = 0;
+            for (size_t i = 0; i < code.size(); ++i)
+            {
+                std::string bad = code;
+                bad[i] = (char)tolower(bad[i]) == 'a' ? 'b' : 'a';
+                std::string h2, k2;
+                Err e2;
+                const bool ok = HW::parseLicenseRequest(bad, h2, k2, &e2);
+                TEST_ASSERT_M(!ok, "substitution at " + std::to_string(i));
+                TEST_ASSERT_M(h2.empty() && k2.empty(), "outputs cleared");
+                if (e2 == Err::Checksum) ++checksumRejects;
+            }
+            TEST_ASSERT_M(checksumRejects > (int)code.size() / 2, "most are reported as checksum errors");
+        }
+        // LMREQ1 without suffix accepted, LMREQ2 without suffix rejected
+        std::string h, k, n, t;
+        Err err;
+        TEST_ASSERT_M(HW::parseLicenseRequest(v1.substr(0, v1.size() - 9), h, k, &err) && h == origH, "LMREQ1 without suffix");
+        TEST_ASSERT_M(!HW::parseLicenseRequest(req2NoSum("LM-x", der), h, k, n, t, &err) && err == Err::Malformed, "LMREQ2 without suffix");
+        TEST_ASSERT_M(!HW::parseLicenseRequest(v1 + "0", h, k, &err) && err == Err::Checksum, "wrong suffix length");
+        TEST_ASSERT_M(!HW::parseLicenseRequest("LMREQ1:" + b64url("{\"h\":1}"), h, k, &err) && err == Err::Malformed, "malformed is not checksum");
+        std::uint32_t m = 7;
+        TEST_ASSERT_M(HW::parseLicenseRequest("LMREQ1:" + b64url("{\"h\":\"" + hex64('a') + "\",\"k\":\"" + hex64('b') + "\"}"), h, k, &err, &m) && m == 0, "absent mask is 0");
+    }
 
     TEST_FUNCTION(requestParsing)
     {

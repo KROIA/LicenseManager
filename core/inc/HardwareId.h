@@ -96,13 +96,16 @@ namespace LicenseManager
         static std::string generateMachineKey(std::uint32_t components = Default,
                                               const std::string& salt = std::string());
 
-        // Request code "LMREQ1:<base64url, no padding, of {"h":"<hardwareId>","k":"<machineKey>"}>" for this
-        // machine; "" if none of the components is available.
+        // Why parseLicenseRequest failed: Checksum = the check suffix does not match (typo / mis-copied code).
+        enum class RequestError { None, Malformed, Checksum };
+
+        // Request code "LMREQ1:<base64url, no padding, of {"h":"<hardwareId>","k":"<machineKey>","m":<components>}>"
+        // + "." + first 8 hex chars of SHA-256("LMREQCHK1\x1e" + text before the dot) for this machine; "" if none of the components is available.
         static std::string makeLicenseRequest(std::uint32_t components = Default,
                                               const std::string& salt = std::string());
 
         // Like makeLicenseRequest, plus a TPM key (LM-29): "LMREQ2:<base64url, no padding, of
-        // {"h":..,"k":..,"n":"<TPM key name>","t":"<base64url DER SubjectPublicKeyInfo>"}>". The key
+        // {"h":..,"k":..,"n":"<TPM key name>","t":"<base64url DER SubjectPublicKeyInfo>","m":<components>}>" + the same check suffix. The key
         // (user scope, non-exportable RSA-2048, name derived from the salt) is created on first use,
         // which can take seconds. Falls back to the LMREQ1 code if there is no TPM / the key
         // cannot be created. "" if none of the components is available.
@@ -110,15 +113,19 @@ namespace LicenseManager
                                                  const std::string& salt = std::string());
 
         // Parses untrusted text: a request code (LMREQ1 <= 512 chars, LMREQ2 <= 1024 chars, h and k 64
-        // lowercase hex) or a bare hardware id (64 lowercase hex; machineKey is then empty). Surrounding
+        // lowercase hex, check suffix verified before decoding: required for LMREQ2, optional for LMREQ1 codes of
+        // older library versions) or a bare hardware id (64 lowercase hex; machineKey is then empty). Surrounding
         // whitespace is ignored. false -> all outputs are cleared. LMREQ2 additionally needs a valid key name
         // and a Tpm::isValidPublicKey() key; tpmKeyName / tpmPublicKeyDer are empty for the other forms.
         static bool parseLicenseRequest(const std::string& text, std::string& hardwareId,
                                         std::string& machineKey, std::string& tpmKeyName,
-                                        std::string& tpmPublicKeyDer);
-        // Same, without the TPM outputs (accepts LMREQ1 and LMREQ2).
+                                        std::string& tpmPublicKeyDer, RequestError* err = nullptr,
+                                        std::uint32_t* components = nullptr);
+        // Same, without the TPM outputs (accepts LMREQ1 and LMREQ2). err (optional) tells a checksum mismatch from
+        // a malformed code; components (optional) gets the "m" component mask, 0 if absent.
         static bool parseLicenseRequest(const std::string& text, std::string& hardwareId,
-                                        std::string& machineKey);
+                                        std::string& machineKey, RequestError* err = nullptr,
+                                        std::uint32_t* components = nullptr);
 
         // One fingerprint hash per selected component (same order as
         // componentList). Use together with countMatching() for fuzzy matching.
@@ -141,6 +148,7 @@ namespace LicenseManager
     private:
         static std::string buildHash(const char* domain, std::uint32_t components, const std::string& salt);
         static std::string sha256Hex(const std::string& data);
+        static std::string requestChecksum(const std::string& code);
         static std::string componentTag(Component component);
     };
 }

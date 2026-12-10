@@ -14,7 +14,8 @@ namespace LicenseTool
 			whitespaceOnly,  // only spaces or line breaks: nothing to bind to
 			boundWrapped,    // request code with machine key
 			boundNoKey,      // bare hardware id
-			invalid
+			invalid,
+			typo
 		};
 		Kind kind = notBound;
 		QString hardwareIdPrefix;   // first 12 characters, for display; never the machine key

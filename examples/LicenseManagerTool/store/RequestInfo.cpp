@@ -17,9 +17,10 @@ namespace LicenseTool
 			return info;
 		}
 		std::string hw, key;
-		if (!LicenseManager::HardwareId::parseLicenseRequest(text.toStdString(), hw, key))
+		LicenseManager::HardwareId::RequestError err;
+		if (!LicenseManager::HardwareId::parseLicenseRequest(text.toStdString(), hw, key, &err))
 		{
-			info.kind = RequestInfo::invalid;
+			info.kind = err == LicenseManager::HardwareId::RequestError::Checksum ? RequestInfo::typo : RequestInfo::invalid;
 			return info;
 		}
 		info.kind = key.empty() ? RequestInfo::boundNoKey : RequestInfo::boundWrapped;
@@ -36,6 +37,7 @@ namespace LicenseTool
 		case whitespaceOnly: return "Only spaces or line breaks entered: there is nothing to bind to.";
 		case boundWrapped: return "Bound to hardware id " + hardwareIdPrefix + "... and the application key is wrapped for that PC.";
 		case boundNoKey: return "Bound to hardware id " + hardwareIdPrefix + "..., no wrapped key (a bare hardware id carries no machine key).";
+		case typo: return "The request code contains a typo (checksum does not match). Ask the customer to copy it again.";
 		case invalid: return "Invalid: this is not a request code or a hardware id.";
 		}
 		return QString();

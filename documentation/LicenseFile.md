@@ -194,7 +194,7 @@ std::string shown = License::formatProductKey(id);           // XXXXX-XXXXX-XXXX
 bool ok = License::isProductKey(typed);                      // typed text normalizes to a 25 char id
 std::string use = License::normalizeLicenseId(typed);        // drops '-' and whitespace, upper-cases; else unchanged
 
-std::string req = HardwareId::makeLicenseRequest(components, salt);   // "LMREQ1:<base64url>" for the vendor
+std::string req = HardwareId::makeLicenseRequest(components, salt);   // "LMREQ1:<base64url>.<checksum>" for the vendor
 std::string hw, mk;
 bool parsed = HardwareId::parseLicenseRequest(req, hw, mk);           // vendor side; bare hardware id: mk empty
 
@@ -211,5 +211,6 @@ The product key functions give the same results as `server/cloudflare/scripts/li
 
 ## Request code formats
 
-* `LMREQ1:` + base64url (no padding) of `{"h":"<hardwareId>","k":"<machineKey>"}` (both 64 lowercase hex); at most 512 characters.
-* `LMREQ2:` + base64url (no padding) of `{"h":..,"k":..,"n":"<TPM key name>","t":"<base64url DER SubjectPublicKeyInfo>"}`; at most 1024 characters. `n` matches `[A-Za-z0-9_-]{1,64}`, `t` is exactly one RSA-2048 key (e = 65537, odd modulus) with no trailing bytes. Anything else is rejected. The key name is `"LM-" + first 32 hex of SHA-256("LMTPMKEY1\x1e" + salt)`, so every application (salt) has its own key.
+* `LMREQ1:` + base64url (no padding) of `{"h":"<hardwareId>","k":"<machineKey>","m":<component mask>}` (h, k: 64 lowercase hex) + check suffix; at most 512 characters before the suffix. Codes of older library versions have no `m` and no suffix and are still accepted (mask reads as 0).
+* Check suffix: `.` + the first 8 hex chars (case-insensitive) of SHA-256(`"LMREQCHK1\x1e"` + the code text before the dot). `parseLicenseRequest` verifies it before decoding; a mismatch fails with `HardwareId::RequestError::Checksum` (typo / mis-copied code), anything else with `Malformed`. Surrounding whitespace and line breaks are ignored.
+* `LMREQ2:` + base64url (no padding) of `{"h":..,"k":..,"n":"<TPM key name>","t":"<base64url DER SubjectPublicKeyInfo>","m":<component mask>}` + check suffix (required here); at most 1024 characters before the suffix. `n` matches `[A-Za-z0-9_-]{1,64}`, `t` is exactly one RSA-2048 key (e = 65537, odd modulus) with no trailing bytes. Anything else is rejected. The key name is `"LM-" + first 32 hex of SHA-256("LMTPMKEY1\x1e" + salt)`, so every application (salt) has its own key.

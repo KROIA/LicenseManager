@@ -530,8 +530,11 @@ namespace LicenseTool
 
 		std::string hardwareId, machineKey;
 		WipeOnExit wipeMachineKey{ machineKey };
-		if (issue.bind && !HardwareId::parseLicenseRequest(issue.requestText.toStdString(), hardwareId, machineKey))
-			return issueFail("This is not a license request code or a hardware id");
+		HardwareId::RequestError requestErr;
+		if (issue.bind && !HardwareId::parseLicenseRequest(issue.requestText.toStdString(), hardwareId, machineKey, &requestErr))
+			return issueFail(requestErr == HardwareId::RequestError::Checksum
+				? "The request code contains a typo (checksum does not match). Ask the customer to copy it again."
+				: "This is not a license request code or a hardware id");
 
 		// Work on a copy of the app key state: the document changes only when everything worked.
 		const bool hadAppKey = !doc.appKeyHex.isEmpty();

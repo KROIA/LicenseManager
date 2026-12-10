@@ -473,6 +473,12 @@ private:
 		is.requestText = "LMREQ1:not-a-code";
 		TEST_ASSERT(fails(is));
 		is.bind = true;
+		is.requestText = LicenseManager::HardwareId::makeLicenseRequest().empty() ? QString() : QString::fromStdString(LicenseManager::HardwareId::makeLicenseRequest());
+		if (!is.requestText.isEmpty())
+		{
+			is.requestText[12] = is.requestText[12] == 'A' ? 'B' : 'A';
+			TEST_ASSERT(fails(is) && r.error.contains("typo"));
+		}
 		is.requestText = QString(64, 'F');   // upper case is not a hardware id
 		TEST_ASSERT(fails(is));
 		is = LicenseTool::OfflineIssue();

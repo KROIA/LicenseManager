@@ -5,6 +5,7 @@
 #include "RequestInfo.h"
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QCryptographicHash>
 
 /* Feedback text logic of the request code field. */
 
@@ -44,6 +45,13 @@ private:
 		TEST_ASSERT(r.kind == RequestInfo::boundWrapped && r.canIssue(true) && !r.canIssue(false));
 		TEST_ASSERT(r.hardwareIdPrefix == hw.left(12));
 		TEST_ASSERT(!r.text().contains(key) && !r.text().contains(req) && !r.hardwareIdPrefix.contains(key));
+		// A code with a check suffix: a mistyped character is reported as a typo.
+		const QString withSum = req + "." + QString::fromLatin1(QCryptographicHash::hash(("LMREQCHK1\x1e" + req).toUtf8(), QCryptographicHash::Sha256).toHex().left(8));
+		TEST_ASSERT(LicenseTool::analyzeRequest(withSum).kind == RequestInfo::boundWrapped);
+		QString typo = withSum;
+		typo[10] = typo[10] == 'A' ? 'B' : 'A';
+		RequestInfo ty = LicenseTool::analyzeRequest(typo);
+		TEST_ASSERT(ty.kind == RequestInfo::typo && ty.text().contains("typo") && !ty.canIssue(true));
 		// The machine key parsed from a request made on this machine never appears either.
 		const std::string real = LicenseManager::HardwareId::makeLicenseRequest();
 		if (!real.empty())

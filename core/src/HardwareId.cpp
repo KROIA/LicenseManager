@@ -13,6 +13,7 @@
 #include <cwchar>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 
 #ifdef _WIN32
     #ifndef WIN32_LEAN_AND_MEAN
@@ -408,15 +409,22 @@ namespace LicenseManager
         return true;
     }
 
+    // First 8 hex chars of SHA-256("LMREQCHK1\x1e" + code), appended as ".<8 hex>".
+    std::string HardwareId::requestChecksum(const std::string& code)
+    {
+        return sha256Hex("LMREQCHK1\x1e" + code).substr(0, 8);
+    }
+
     std::string HardwareId::makeLicenseRequest(std::uint32_t components, const std::string& salt)
     {
         std::string h = generate(components, salt), k = generateMachineKey(components, salt);
         if (h.empty() || k.empty())
             return std::string();
-        std::string json = "{\"h\":\"" + h + "\",\"k\":\"" + k + "\"}";
+        std::string json = "{\"h\":\"" + h + "\",\"k\":\"" + k + "\",\"m\":" + std::to_string(components) + "}";
         QByteArray b = QByteArray::fromRawData(json.data(), (int)json.size())
                            .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
-        return "LMREQ1:" + std::string(b.constData(), (size_t)b.size());
+        const std::string code = "LMREQ1:" + std::string(b.constData(), (size_t)b.size());
+        return code + "." + requestChecksum(code);
     }
 
     std::string HardwareId::makeLicenseRequestTpm(std::uint32_t components, const std::string& salt)
@@ -431,16 +439,19 @@ namespace LicenseManager
         QByteArray t = QByteArray::fromRawData(der.data(), (int)der.size())
                            .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
         std::string json = "{\"h\":\"" + h + "\",\"k\":\"" + k + "\",\"n\":\"" + name + "\",\"t\":\"" +
-                           std::string(t.constData(), (size_t)t.size()) + "\"}";
+                           std::string(t.constData(), (size_t)t.size()) + "\",\"m\":" +
+                           std::to_string(components) + "}";
         QByteArray b = QByteArray::fromRawData(json.data(), (int)json.size())
                            .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
-        return "LMREQ2:" + std::string(b.constData(), (size_t)b.size());
+        const std::string code = "LMREQ2:" + std::string(b.constData(), (size_t)b.size());
+        return code + "." + requestChecksum(code);
     }
 
-    bool HardwareId::parseLicenseRequest(const std::string& text, std::string& hardwareId, std::string& machineKey)
+    bool HardwareId::parseLicenseRequest(const std::string& text, std::string& hardwareId, std::string& machineKey,
+                                         RequestError* err, std::uint32_t* components)
     {
         std::string n, t;
-        return parseLicenseRequest(text, hardwareId, machineKey, n, t);
+        return parseLicenseRequest(text, hardwareId, machineKey, n, t, err, components);
     }
 
     // Strict base64url (no padding needed, padding accepted): decoded bytes in out, false if malformed.
@@ -460,8 +471,13 @@ namespace LicenseManager
 
     bool HardwareId::parseLicenseRequest(const std::string& text, std::string& hardwareId,
                                          std::string& machineKey, std::string& tpmKeyName,
-                                         std::string& tpmPublicKeyDer)
+                                         std::string& tpmPublicKeyDer, RequestError* err,
+                                         std::uint32_t* components)
     {
+        if (err)
+            *err = RequestError::Malformed;
+        if (components)
+            *components = 0;
         hardwareId.clear();
         machineKey.clear();
         tpmKeyName.clear();
@@ -470,24 +486,47 @@ namespace LicenseManager
         size_t b = 0, e = text.size();
         while (b < e && isWs(text[b])) ++b;
         while (e > b && isWs(text[e - 1])) --e;
-        if (e - b > 1024)
+        if (e - b > 1024 + 9)
             return false;
-        const std::string t = text.substr(b, e - b);
+        std::string t = text.substr(b, e - b);
         if (isHex64(t))
         {
             hardwareId = t;
+            if (err)
+                *err = RequestError::None;
             return true;
         }
         static const std::string prefix1 = "LMREQ1:", prefix2 = "LMREQ2:";
         const bool v2 = t.compare(0, prefix2.size(), prefix2) == 0;
-        if (!v2 && (t.compare(0, prefix1.size(), prefix1) != 0 || t.size() > 512))
+        if (!v2 && t.compare(0, prefix1.size(), prefix1) != 0)
+            return false;
+        // Check suffix ".<8 hex>" (case-insensitive), verified before anything is decoded. LMREQ1 without
+        // one is accepted (older library versions), LMREQ2 needs it.
+        const size_t dot = t.rfind('.');
+        if (dot != std::string::npos)
+        {
+            std::string sum = t.substr(dot + 1);
+            t.resize(dot);
+            for (char& c : sum)
+                if (c >= 'A' && c <= 'F')
+                    c = char(c - 'A' + 'a');
+            if (sum != requestChecksum(t))
+            {
+                if (err)
+                    *err = RequestError::Checksum;
+                return false;
+            }
+        }
+        else if (v2)
+            return false;
+        if (t.size() > (v2 ? 1024u : 512u))
             return false;
         QByteArray raw;
         if (!decodeBase64Url(t.substr(prefix1.size()), raw))
             return false;
-        QJsonParseError err;
-        QJsonDocument doc = QJsonDocument::fromJson(raw, &err);
-        if (err.error != QJsonParseError::NoError || !doc.isObject())
+        QJsonParseError perr;
+        QJsonDocument doc = QJsonDocument::fromJson(raw, &perr);
+        if (perr.error != QJsonParseError::NoError || !doc.isObject())
             return false;
         QJsonValue h = doc.object().value("h"), k = doc.object().value("k");
         if (!h.isString() || !k.isString())
@@ -514,6 +553,14 @@ namespace LicenseManager
         machineKey = ks;
         tpmKeyName = name;
         tpmPublicKeyDer = der;
+        if (components)
+        {
+            const QJsonValue m = doc.object().value("m");
+            const double d = m.toDouble(-1);
+            *components = (m.isDouble() && d >= 0 && d <= 4294967295.0 && d == std::floor(d)) ? (std::uint32_t)d : 0;
+        }
+        if (err)
+            *err = RequestError::None;
         return true;
     }
 

@@ -712,7 +712,7 @@ namespace LicenseTool
 		wipeStd(key);
 		const QString lower = text.toLower();
 		const bool isHex = hexRe.match(lower).hasMatch();
-		const QString hwReason = text.startsWith("LMREQ1:") ? "request code" : "hardware id";
+		const QString hwReason = text.startsWith("LMREQ") ? "request code" : "hardware id";
 
 		auto byHardware = [&](const QString& prefix, const QString& reason) {
 			if (snapshot)
