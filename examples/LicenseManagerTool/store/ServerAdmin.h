@@ -67,6 +67,9 @@ namespace LicenseTool
 		// "" = node from PATH.
 		void setNodePath(const QString& path) { m_nodePath = path; }
 		void setTimeoutMs(int ms) { m_timeoutMs = ms; }   // per call, default 300000 (the script's worst case is about 240 s)
+		// Set up and delete: the scripts have their own timeouts, so this is only a safety net (default 45 minutes). When it
+		// fires the whole process tree (node and wrangler) is killed. Log in has its own limit of 15 minutes.
+		void setLongTimeoutMs(int ms) { m_longTimeoutMs = ms; }
 
 		// Folder `server/cloudflare`, searched from startDir upwards (at most 4 levels) and accepted only where
 		// scripts/license.mjs and package.json exist; "" if none. No search of the current directory.
@@ -86,6 +89,16 @@ namespace LicenseTool
 		quint64 runLicense(const QString& command, const QString& instance, const QStringList& options);
 		// setup.mjs --status --json [--name NAME]
 		quint64 runStatus(const QString& instance = QString());
+		// setup.mjs --login --json [--name NAME]: the Cloudflare login (a browser window opens), then the status document.
+		quint64 runLogin(const QString& instance = QString());
+		// setup.mjs --name N --yes --no-test-license --keys-env --json [--lease-days D] [--max-releases M]
+		// leaseDays <= 0 / maxReleases < 0 keep the configured value. The keys go only into the child's environment
+		// (LM_SIGNING_KEY_PEM, LM_APP_KEY_HEX), never into the arguments, the log, the result or progress(); a key
+		// that is not well formed is refused before anything starts. Cannot be canceled once started (like add) and
+		// is not killed when the object is destroyed before a bounded wait. Result: { name, url, databaseId }.
+		quint64 runSetup(const QString& instance, int leaseDays, int maxReleases, const QString& signingKeyPem, const QString& appKeyHex);
+		// setup.mjs --delete --name N --yes --json. Not cancelable. Result: { name, worker, database }.
+		quint64 runDelete(const QString& instance);
 		// Kills the process; finished() then reports canceled (unless it had already answered). Returns false for an
 		// unknown job and for `add`.
 		bool cancel(quint64 job);
@@ -102,6 +115,9 @@ namespace LicenseTool
 
 	signals:
 		void finished(quint64 job, const LicenseTool::ScriptResult& result);
+		// One line of the script's stderr as it arrives (for a log pane): control characters and colour codes removed,
+		// at most 500 characters, key material removed. Never stdout.
+		void progress(quint64 job, const QString& line);
 
 	private:
 		struct Job
@@ -111,10 +127,27 @@ namespace LicenseTool
 			QByteArray out, err;
 			bool canceled = false, timedOut = false, tooLarge = false;
 			bool isAdd = false;
+			bool nonCancelable = false;   // add, set up, delete: no cancel, no job object, bounded wait in the destructor
+			bool treeKill = false;        // kill node and its children (taskkill /T) instead of node alone
+			bool dropping = false;        // the rest of a stderr line that was too long is skipped up to the next line break
+			QHash<QString, QString> secretEnv;   // owned copies of the secrets of this job, wiped when it ends
+			QByteArray errPending;        // stderr after the last line break
+			QStringList redact;           // secret strings that never appear in progress or the log
 			QString startedAt;
 			void* jobHandle = nullptr;   // Windows job object that kills the child's tree (not used for `add`)
 		};
-		quint64 start(const QString& script, const QStringList& args, bool isAdd = false);
+		struct StartOptions
+		{
+			bool isAdd = false;
+			bool nonCancelable = false;
+			bool noJobObject = false;           // login: the browser it opens must not die with the job
+			bool treeKill = false;
+			int timeoutMs = 0;                  // 0 = m_timeoutMs
+			QHash<QString, QString> env;        // secrets for this child only
+		};
+		quint64 start(const QString& script, const QStringList& args, const StartOptions& options = StartOptions());
+		QString cleanLine(QString line, const QStringList& redact) const;
+		static void wipeSecrets(Job* j);
 		static void killJob(Job* j);
 		static void freeJob(Job* j);
 		quint64 failEarly(ServerError e, const QString& message);
@@ -122,7 +155,7 @@ namespace LicenseTool
 		ScriptResult waitFor(quint64 job);
 
 		QString m_scriptsRoot, m_nodePath;
-		int m_timeoutMs = 300000;
+		int m_timeoutMs = 300000, m_longTimeoutMs = 900000;
 		quint64 m_next = 1;
 		QHash<quint64, Job*> m_jobs;
 	};

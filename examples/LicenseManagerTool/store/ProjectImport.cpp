@@ -1,4 +1,5 @@
 #include "ProjectImport.h"
+#include "OnlineOps.h"
 
 #include "LicenseManager.h"
 
@@ -303,6 +304,7 @@ namespace LicenseTool
 
 		ImportResult r;
 		r.document = baseDocument(dir.dirName(), false, true);
+		r.document.serverInstance = normalizeInstanceName(dir.dirName());   // setup-cloudflare.bat names the keys folder after the instance
 		r.document.serverKey.privatePem = QString::fromStdString(priv);
 		r.document.serverKey.publicPem = QString::fromStdString(derived);
 		wipeStd(priv);

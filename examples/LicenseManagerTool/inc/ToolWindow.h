@@ -18,6 +18,7 @@ class WelcomePage;
 class CustomersPage;
 class LicensesPage;
 class PropertiesPage;
+class ServerPage;
 
 class ToolWindow : public QMainWindow
 {
@@ -35,6 +36,7 @@ public:
 	LicensesPage* licensesPage() { return m_licenses; }
 	PropertiesPage* propertiesPage() { return m_properties; }
 	OnlineAdmin* online() { return m_online; }
+	ServerPage* serverPage() { return m_server; }
 
 protected:
 	void closeEvent(QCloseEvent* event) override;
@@ -81,6 +83,7 @@ private:
 	QLineEdit* m_search = nullptr;
 	QListWidget* m_results = nullptr;
 	OnlineAdmin* m_online = nullptr;
+	ServerPage* m_server = nullptr;
 	QPushButton* m_cloud = nullptr;
 	QLabel *m_projectName, *m_dirtyMarker, *m_status;
 	QPushButton* m_themeButton;

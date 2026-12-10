@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UnitTest.h"
+#include "ConnectionTest.h"
 #include "OnlineOps.h"
 #include "ProjectOps.h"
 #include "ProjectStore.h"
@@ -45,6 +46,8 @@ public:
 		ADD_TEST(TST_ServerAdmin::unconfirmedScripts);
 		ADD_TEST(TST_ServerAdmin::commandLineLimit);
 		ADD_TEST(TST_ServerAdmin::buildersMatchTheScript);
+		ADD_TEST(TST_ServerAdmin::setupLoginDelete);
+		ADD_TEST(TST_ServerAdmin::connectionTestRules);
 		ADD_TEST(TST_ServerAdmin::liveInstance);
 	}
 
@@ -98,7 +101,22 @@ switch (inst) {
 	{
 		return R"JS(
 const a = process.argv.slice(2);
-console.log(JSON.stringify({ ok: true, args: a, loggedIn: false, account: null }));
+const has = (f) => a.includes(f);
+const name = a[a.indexOf('--name') + 1];
+const pem = process.env.LM_SIGNING_KEY_PEM ?? '', hex = process.env.LM_APP_KEY_HEX ?? '';
+const echo = { args: a, pemLen: pem.length, pemHead: pem.slice(0, 11), hexLen: hex.length, hexHead: hex.slice(0, 4) };
+const out = (o) => console.log(JSON.stringify(o));
+process.stderr.write('step one\n\u001b[32mstep two\u001b[0m\npartial');
+if (name === 'leak') process.stderr.write('\nthe key is ' + process.env.LM_APP_KEY_HEX + ' end\n');
+if (name === 'hang') setInterval(() => {}, 1000);
+else if (name === 'split') { process.stderr.write('half ' + hex.slice(0, 30)); setTimeout(() => { process.stderr.write(hex.slice(30) + ' done\n'); out({ ok: true, name, url: 'https://x.workers.dev', databaseId: 'd' }); }, 300); }
+else if (name === 'longline') { process.stderr.write('y'.repeat(10000) + hex + '\n'); process.stderr.write('after\n'); out({ ok: true, name, url: 'https://x.workers.dev', databaseId: 'd' }); }
+else if (name === 'leakmsg') { out({ ok: false, error: 'wrangler_failed', message: 'bad key ' + hex, extra: { list: [hex] } }); process.exitCode = 1; }
+else if (name === 'leakdoc') out({ ok: true, name, url: 'https://x.workers.dev/' + hex.slice(0, 4), databaseId: 'k=' + hex, nested: { v: hex } });
+else if (name === 'setupfail') { out({ ok: false, error: 'wrangler_failed', message: 'workers.dev subdomain needed' }); process.exitCode = 1; }
+else if (has('--delete')) out({ ok: true, name, worker: true, database: true, args: a });
+else if (has('--status') || has('--login')) out({ ok: true, args: a, loggedIn: false, account: null });
+else out({ ok: true, name, url: 'https://' + name + '.fake.workers.dev', databaseId: 'db-1', ...echo });
 )JS";
 	}
 
@@ -575,6 +593,130 @@ console.log(JSON.stringify(out));
 				admin->runLicenseSync("delete", instance, { "--hash", hash });   // also after a failed step; not_found is fine
 		}
 	};
+
+	static Result wait(SA& a, quint64 id, QStringList* lines = nullptr)
+	{
+		Result r;
+		QEventLoop loop;
+		QObject::connect(&a, &SA::progress, &loop, [&](quint64 j, const QString& l) {
+			if (j == id && lines)
+				lines->append(l);
+		});
+		QObject::connect(&a, &SA::finished, &loop, [&](quint64 j, const Result& x) {
+			if (j == id)
+			{
+				r = x;
+				loop.quit();
+			}
+		});
+		loop.exec();
+		return r;
+	}
+
+	static QStringList argsOf(const Result& r)
+	{
+		QStringList out;
+		for (const QJsonValue& v : r.doc.value("args").toArray())
+			out << v.toString();
+		return out;
+	}
+
+	TEST_FUNCTION(setupLoginDelete)
+	{
+		TEST_START;
+		if (!haveNode())
+			return;
+		Fake f;
+		SA a;
+		a.setScriptsRoot(f.root);
+		const QString pem = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIFAKEKEYFAKEKEYFAKEKEYFAKEKEYFAKEKEY\n-----END PRIVATE KEY-----\n";
+		const QString hex(64, 'a');
+		QStringList lines;
+		quint64 id = a.runSetup("my-app", 30, 5, pem, hex);
+		TEST_ASSERT(!a.cancel(id));   // not cancelable once started
+		Result r = wait(a, id, &lines);
+		TEST_ASSERT_M(r.ok(), r.message.toStdString());
+		const QStringList want = { "--name", "my-app", "--yes", "--no-test-license", "--keys-env", "--json", "--lease-days", "30", "--max-releases", "5" };
+		TEST_ASSERT(argsOf(r) == want);
+		for (const QString& arg : argsOf(r))
+			TEST_ASSERT(!arg.contains("PRIVATE") && arg != hex);   // the keys are not in the arguments
+		TEST_ASSERT(r.doc.value("pemLen").toInt() == pem.size() && r.doc.value("pemHead").toString() == "-----BEGIN " &&
+					r.doc.value("hexLen").toInt() == 64);   // the child got them in its environment
+		TEST_ASSERT(r.doc.value("url").toString() == "https://my-app.fake.workers.dev" && r.doc.value("databaseId").toString() == "db-1");
+		TEST_ASSERT(lines == QStringList({ "step one", "step two", "partial" }));   // colour codes removed, last line without line break kept
+		TEST_ASSERT(r.log.contains("step one"));
+		// keep the configured values
+		TEST_ASSERT(argsOf(wait(a, a.runSetup("my-app", 0, -1, pem, hex))) == QStringList({ "--name", "my-app", "--yes", "--no-test-license", "--keys-env", "--json" }));
+		// a script that echoed the key: removed from the progress lines and the log
+		lines.clear();
+		Result leak = wait(a, a.runSetup("leak", -1, -1, pem, hex), &lines);
+		TEST_ASSERT(leak.ok() && !leak.log.contains(hex) && leak.log.contains("[removed]"));
+		for (const QString& l : lines)
+			TEST_ASSERT(!l.contains(hex));
+		// a key split across two stderr chunks is still removed from the progress lines and the log
+		lines.clear();
+		Result split = wait(a, a.runSetup("split", -1, -1, pem, hex), &lines);
+		TEST_ASSERT(split.ok() && !split.log.contains(hex) && !split.log.contains(hex.left(30)));
+		for (const QString& l : lines)
+			TEST_ASSERT(!l.contains(hex) && !l.contains(hex.left(30)));
+		TEST_ASSERT(lines.join("\n").contains("[removed]"));
+		// an over-long line is not shown at all (no cut in the middle), the next line is
+		lines.clear();
+		Result longLine = wait(a, a.runSetup("longline", -1, -1, pem, hex), &lines);
+		TEST_ASSERT(longLine.ok() && !longLine.log.contains(hex));
+		for (const QString& l : lines)
+			TEST_ASSERT(!l.contains(hex) && !l.contains("aaaa") && l.size() <= 500);
+		TEST_ASSERT(lines.contains("after"));
+		// the message and the document values are cleaned too, the URL stays
+		Result lm = wait(a, a.runSetup("leakmsg", -1, -1, pem, hex));
+		TEST_ASSERT(lm.error == SE::wranglerFailed && !lm.message.contains(hex) && lm.message.contains("[removed]"));
+		Result ld = wait(a, a.runSetup("leakdoc", -1, -1, pem, hex));
+		TEST_ASSERT(ld.ok() && !QJsonDocument(ld.doc).toJson().contains(hex.toUtf8()) && ld.doc.value("url").toString().startsWith("https://x.workers.dev/"));
+		TEST_ASSERT(ld.doc.value("databaseId").toString() == "k=[removed]");
+		// a login can be canceled (its tree is killed), set up cannot
+		{
+			const quint64 lid = a.runLogin("hang");
+			QTimer::singleShot(400, &a, [&a, lid]() { a.cancel(lid); });
+			TEST_ASSERT(wait(a, lid).error == SE::canceled);
+		}
+		// refused before anything starts, without echoing the values
+		Result bad = wait(a, a.runSetup("my-app", -1, -1, "not a key SECRETVALUE", hex));
+		TEST_ASSERT(bad.error == SE::badArgument && !bad.message.contains("SECRETVALUE"));
+		TEST_ASSERT(wait(a, a.runSetup("my-app", -1, -1, pem, "abc")).error == SE::badArgument);
+		TEST_ASSERT(wait(a, a.runSetup("my-app", 400, -1, pem, hex)).error == SE::badArgument);
+		TEST_ASSERT(wait(a, a.runSetup("my-app", -1, 101, pem, hex)).error == SE::badArgument);
+		TEST_ASSERT(wait(a, a.runSetup("Bad Name", -1, -1, pem, hex)).error == SE::badArgument);
+		Result fail = wait(a, a.runSetup("setupfail", -1, -1, pem, hex));
+		TEST_ASSERT(fail.error == SE::wranglerFailed && fail.message.contains("subdomain"));
+		// delete and login
+		Result del = wait(a, a.runDelete("my-app"));
+		TEST_ASSERT(del.ok() && argsOf(del) == QStringList({ "--delete", "--name", "my-app", "--yes", "--json" }));
+		TEST_ASSERT(wait(a, a.runDelete("a b")).error == SE::badArgument);
+		Result login = wait(a, a.runLogin("my-app"));
+		TEST_ASSERT(login.ok() && argsOf(login) == QStringList({ "--login", "--json", "--name", "my-app" }));
+		TEST_ASSERT(argsOf(wait(a, a.runLogin())) == QStringList({ "--login", "--json" }));
+		// the child of any other job never gets the tool's key variables
+		qputenv("LM_SIGNING_KEY_PEM", "tool-secret-pem");
+		Result other = run(f, "echo");
+		qunsetenv("LM_SIGNING_KEY_PEM");
+		TEST_ASSERT(other.ok() && other.doc.value("pem").isNull());
+	}
+
+	TEST_FUNCTION(connectionTestRules)
+	{
+		TEST_START;
+		using R = LicenseManager::LicenseServer::Result;
+		using namespace LicenseTool;
+		ConnectionResult ok = interpretLeaseResult(R::unknownLicense, 123);
+		TEST_ASSERT(ok.ok && ok.milliseconds == 123 && ok.text.contains("123 ms") && ok.text.contains("unknown_license"));
+		for (R bad : { R::unreachable, R::badRequest, R::ok, R::revoked, R::badResponse })
+			TEST_ASSERT(!interpretLeaseResult(bad, 5).ok);
+		const QString id = randomUnknownLicenseId();
+		TEST_ASSERT(id.size() == 25 && QRegularExpression("^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{25}$").match(id).hasMatch());
+		TEST_ASSERT(randomUnknownLicenseId() != id);
+		// a URL that is not https is refused by the client before anything is sent
+		TEST_ASSERT(!runConnectionTest("http://example.invalid", "x", 1000).ok);
+	}
 
 	TEST_FUNCTION(liveInstance)
 	{

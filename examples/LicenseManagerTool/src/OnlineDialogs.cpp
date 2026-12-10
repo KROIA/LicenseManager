@@ -234,3 +234,62 @@ QString ApplyPropertyDialog::summary() const
 			return key + " = " + PageUtil::displayValue(p, merge().value(key));
 	return key;
 }
+
+// ---------------------------------------------------------------- ServerSettingsDialog
+
+ServerSettingsDialog::ServerSettingsDialog(const QString& instance, int leaseDays, int maxReleases, QWidget* parent)
+	: QDialog(parent)
+{
+	setWindowTitle("Change server settings");
+	setMinimumWidth(520);
+	m_lease = new QSpinBox;
+	m_lease->setRange(1, 365);
+	m_lease->setValue(qBound(1, leaseDays, 365));
+	m_lease->setSuffix(" days");
+	m_lease->setAccessibleName("Lease days");
+	m_releases = new QSpinBox;
+	m_releases->setRange(0, 100);
+	m_releases->setValue(qBound(0, maxReleases, 100));
+	m_releases->setAccessibleName("Releases per 30 days");
+	QFormLayout* form = new QFormLayout;
+	form->addRow("Lease length", m_lease);
+	form->addRow("Seat releases per 30 days", m_releases);
+	QVBoxLayout* v = new QVBoxLayout(this);
+	v->setContentsMargins(18, 16, 18, 14);
+	v->setSpacing(8);
+	v->addWidget(label("Change server settings", "h1"));
+	v->addWidget(label("Server instance: " + instance, "muted"));
+	v->addLayout(form);
+	v->addWidget(label("The lease length is how long a PC may stay offline. A block, a removed feature and a freed seat reach it only when its lease ends. "
+					   "0 releases per 30 days switches the release function off.", "muted"));
+	v->addWidget(label("The settings are written to the instance configuration and the server is deployed again with the keys of this project.", "muted"));
+	v->addWidget(okCancel(this, "Save and deploy"));
+}
+
+int ServerSettingsDialog::leaseDays() const { return m_lease->value(); }
+int ServerSettingsDialog::maxReleases() const { return m_releases->value(); }
+
+// ---------------------------------------------------------------- DeleteServerDialog
+
+DeleteServerDialog::DeleteServerDialog(const QString& instance, QWidget* parent)
+	: QDialog(parent)
+{
+	setWindowTitle("Delete server");
+	setMinimumWidth(520);
+	m_typed = new QLineEdit;
+	m_typed->setAccessibleName("Instance name");
+	QDialogButtonBox* b = okCancel(this, "Delete server");
+	b->button(QDialogButtonBox::Ok)->setEnabled(false);
+	QVBoxLayout* v = new QVBoxLayout(this);
+	v->setContentsMargins(18, 16, 18, 14);
+	v->setSpacing(8);
+	v->addWidget(label("Delete server", "h1"));
+	v->addWidget(label("Deletes the Worker and the database " + instance + " from your Cloudflare account, with every license, machine and release on it. "
+					   "This cannot be undone.", "crit"));
+	v->addWidget(label("Local license records stay in the project and show as \"local only\"; the keys stay in the project. "
+					   "A deployment with the same name can restore the licenses from the records.", "muted"));
+	v->addWidget(label("Type the instance name to confirm: " + instance, "h2"));
+	v->addWidget(m_typed);
+	v->addWidget(b);
+	connect(m_typed, &QLineEdit::textChanged, this, [b, instance](const QString& t) { b->button(QDialogButtonBox::Ok)->setEnabled(t.trimmed() == instance); });
+}

@@ -168,7 +168,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const env = { ...process.env, WRANGLER_SEND_METRICS: 'false' };
   const wr = (args, opt = {}) => spawn(process.execPath, [wranglerJs, ...args], {
     cwd: opt.cwd ?? root, env: { ...env, ...opt.env }, encoding: 'utf8', timeout: opt.timeout ?? 300000,
-    stdio: opt.input !== undefined ? ['pipe', json ? 2 : 'inherit', json ? 2 : 'inherit'] : opt.inherit && !json ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+    stdio: opt.stream ? (json ? ['ignore', 2, 2] : 'inherit') : opt.input !== undefined ? ['pipe', json ? 2 : 'inherit', json ? 2 : 'inherit'] : opt.inherit && !json ? 'inherit' : ['ignore', 'pipe', 'pipe'],
     input: opt.input,
     windowsHide: json || !opt.visible, // only the interactive login / first deploy of the console version need a visible window
   });
@@ -200,7 +200,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   };
   if (o.status) return statusDoc(o.name);
   if (o.login) {
-    wr(['login'], { inherit: true, visible: true, timeout: 600000 });
+    wr(['login'], { stream: true, visible: true, timeout: 600000 }); // JSON mode: the login URL goes to stderr while wrangler waits
     return statusDoc(o.name);
   }
   const dry = !!o['dry-run'];
@@ -240,13 +240,32 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     if (wr(['whoami', '--json']).status !== 0) {
       if (json) fail('login', { status: 1 }, 'Not logged in; run the login first (setup.mjs --login).', 'not_logged_in');
       out('Not logged in. A browser window opens for the Cloudflare login.');
-      wr(['login'], { inherit: true, visible: true, timeout: 600000 });
+      wr(['login'], { stream: true, visible: true, timeout: 600000 });
       if (wr(['whoami', '--json']).status !== 0) fail('login', { status: 1 }, 'Still not logged in. Run "node node_modules/wrangler/bin/wrangler.js login" manually.', 'not_logged_in');
     }
     out('Logged in.');
   }
 
   if (!o.delete) await confirmPlan();
+
+  // Never replace the keys of a live instance: new keys would lock out every shipped application / license.
+  if (!o.delete && !dry && keysDir) {
+    const newKeys = !existsSync(path.join(keysDir, 'private-key.pem')) || (!o['no-app-key'] && !existsSync(path.join(keysDir, 'app-key.txt')));
+    if (newKeys && hasSigningSecret()) {
+      throw coded('bad_argument', `instance "${name}" already has keys (its Worker holds the signing secret), but the keys folder ${keysDir} is incomplete. Use the project's keys (--keys-env from the License Manager Tool) or restore the keys folder. Nothing was changed.`);
+    }
+  }
+
+  // true when the Worker already holds SIGNING_KEY_PEM; a Worker that does not exist is false, any other failure stops the run
+  function hasSigningSecret() {
+    const r = wr(['secret', 'list', '--name', name, '--format', 'json'], { timeout: 60000 });
+    if (r.status === 0) {
+      try { return JSON.parse(r.stdout).some((x) => x?.name === 'SIGNING_KEY_PEM'); } catch { fail('secret list', r, 'unreadable answer; refusing to create new keys without knowing.'); }
+    }
+    const text = errText(r);
+    if (/not ?found|does not exist|10007/i.test(text)) return false;
+    return fail('secret list', r, text + acct);
+  }
 
   const listDbId = (cwd) => {
     const r = wr(['d1', 'list', '--json'], { cwd });
@@ -355,6 +374,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     if (r.status !== 0) fail(`secret ${sname}`, r, 'The value is passed via stdin; see the wrangler message above.' + acct);
   }
 
+  // known cheaply: does the Worker have a previous deployment? (unknown counts as none, so the hint is shown)
+  const hadDeployment = () => { try { const r = wr(['deployments', 'list', '--name', name, '--json'], { timeout: 30000 }); return r.status === 0 && latestDeployment(r.stdout) !== null; } catch { return false; } };
+
   // 6. deploy
   step(6, 'deploy');
   let url = null;
@@ -366,7 +388,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const r = wrLog(['deploy', '--name', name, ...cfg], { inherit: true, visible: true, timeout: 900000, env: { WRANGLER_OUTPUT_FILE_PATH: outFile } });
     const text = readFileSync(outFile, 'utf8');
     rmSync(tmp, { recursive: true, force: true });
-    if (r.status !== 0) fail('deploy', r, (json ? errText(r) + '\nA first deploy may need a workers.dev subdomain: run setup-cloudflare.bat once.' : 'A first deploy needs a workers.dev subdomain; answer the prompt above.') + acct);
+    if (r.status !== 0) fail('deploy', r, (json ? errText(r) + (hadDeployment() ? '' : '\nIf this is the first deployment in this Cloudflare account, register a workers.dev subdomain in the Cloudflare dashboard (Workers & Pages), then deploy again.') : 'A first deploy needs a workers.dev subdomain; answer the prompt above.') + acct);
     url = extractWorkerUrl(text);
     if (!url) out('Could not read the URL from wrangler output; see the "Deployed ..." line above.');
   }

@@ -8,6 +8,7 @@
 #include "CodePage.h"
 #include "PropertiesPage.h"
 #include "ProjectImport.h"
+#include "ServerPage.h"
 #include "ProjectOps.h"
 #include "WelcomePage.h"
 #include "Theme.h"
@@ -150,6 +151,7 @@ void ToolWindow::buildProjectView(QWidget* view)
 		case Customers: page = m_customers = new CustomersPage(&m_session); break;
 		case Licenses: page = m_licenses = new LicensesPage(&m_session); break;
 		case Properties: page = m_properties = new PropertiesPage(&m_session); break;
+		case Server: page = m_server = new ServerPage(&m_session, m_online); break;
 		case Code: page = new CodePage(&m_session); break;
 		default: page = new PlaceholderPage(kPageNames[i], stage[i]); break;
 		}

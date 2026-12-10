@@ -1,10 +1,13 @@
 #include "ServerAdmin.h"
 
+#include "ProjectModel.h"
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -61,6 +64,47 @@ namespace LicenseTool
 				if (o == n || o.startsWith(n + "="))
 					return true;
 			return false;
+		}
+
+		// Cuts a log at the first line break after the cut so that no half line (and no half key) remains.
+		void trimLog(QByteArray& log)
+		{
+			if (log.size() <= ServerAdmin::kMaxLog)
+				return;
+			log = log.right(ServerAdmin::kMaxLog);
+			const int nl = log.indexOf('\n');
+			if (nl >= 0)
+				log.remove(0, nl + 1);
+		}
+
+		QString redactText(QString t, const QStringList& redact)
+		{
+			for (const QString& s : redact)
+				if (!s.isEmpty())
+					t.replace(s, "[removed]");
+			return t;
+		}
+
+		QJsonValue redactJson(const QJsonValue& v, const QStringList& redact)
+		{
+			if (v.isString())
+				return redactText(v.toString(), redact);
+			if (v.isArray())
+			{
+				QJsonArray out;
+				for (const QJsonValue& x : v.toArray())
+					out.append(redactJson(x, redact));
+				return out;
+			}
+			if (v.isObject())
+			{
+				QJsonObject out;
+				const QJsonObject o = v.toObject();
+				for (auto it = o.begin(); it != o.end(); ++it)
+					out.insert(it.key(), it.key() == "url" ? it.value() : redactJson(it.value(), redact));   // the URL is shown to the user and stored
+				return out;
+			}
+			return v;
 		}
 
 		QString nowUtc()
@@ -137,9 +181,9 @@ namespace LicenseTool
 		for (quint64 id : m_jobs.keys())
 		{
 			Job* j = m_jobs.value(id);
-			if (j->isAdd)
+			if (j->nonCancelable)
 			{
-				// its answer carries the new license id: wait (bounded) and still deliver it
+				// its answer carries the new license id or the result of a deployment: wait (bounded) and still deliver it
 				if (!j->proc->waitForFinished(30000))
 				{
 					killJob(j);
@@ -153,6 +197,7 @@ namespace LicenseTool
 			killJob(j);
 			j->proc->waitForFinished(2000);
 			freeJob(j);
+			wipeSecrets(j);
 			delete j->proc;
 			delete j->timer;
 			delete j;
@@ -165,8 +210,25 @@ namespace LicenseTool
 #ifdef Q_OS_WIN
 		if (j->jobHandle)
 			TerminateJobObject(static_cast<HANDLE>(j->jobHandle), 1);
+		else if (j->treeKill && j->proc->processId() != 0)
+		{
+			// Absolute path: a bare name would be searched in the application and current folder first.
+			const QString taskkill = QProcessEnvironment::systemEnvironment().value("SystemRoot", "C:\\Windows") + "\\System32\\taskkill.exe";
+			if (QFileInfo(taskkill).isFile())   // else only node is killed below
+				QProcess::startDetached(taskkill, { "/T", "/F", "/PID", QString::number(j->proc->processId()) });   // node and wrangler, not a browser it opened earlier
+		}
 #endif
 		j->proc->kill();
+	}
+
+	void ServerAdmin::wipeSecrets(Job* j)
+	{
+		for (QString& s : j->redact)
+			wipeString(s);
+		j->redact.clear();
+		for (auto it = j->secretEnv.begin(); it != j->secretEnv.end(); ++it)
+			wipeString(it.value());
+		j->secretEnv.clear();
 	}
 
 	void ServerAdmin::freeJob(Job* j)
@@ -255,7 +317,9 @@ namespace LicenseTool
 				return failEarly(ServerError::badArgument, "Option not allowed: " + o.section('=', 0, 0).left(24));
 		QStringList args = { command, "--instance", instance, "--json" };
 		args += options;
-		return start(kLicenseScript, args, command == "add");
+		StartOptions o;
+		o.isAdd = o.nonCancelable = command == "add";
+		return start(kLicenseScript, args, o);
 	}
 
 	quint64 ServerAdmin::runStatus(const QString& instance)
@@ -268,7 +332,75 @@ namespace LicenseTool
 		return start(kSetupScript, args);
 	}
 
-	quint64 ServerAdmin::start(const QString& script, const QStringList& args, bool isAdd)
+	quint64 ServerAdmin::runLogin(const QString& instance)
+	{
+		if (!instance.isEmpty() && !validInstance(instance))
+			return failEarly(ServerError::badArgument, "Bad instance name");
+		QStringList args = { "--login", "--json" };
+		if (!instance.isEmpty())
+			args << "--name" << instance;
+		StartOptions o;
+		o.timeoutMs = 15 * 60 * 1000;   // wrangler waits at most 10 minutes for the browser
+		o.noJobObject = true;
+		o.treeKill = true;
+		return start(kSetupScript, args, o);
+	}
+
+	quint64 ServerAdmin::runSetup(const QString& instance, int leaseDays, int maxReleases, const QString& signingKeyPem, const QString& appKeyHex)
+	{
+		if (!validInstance(instance))
+			return failEarly(ServerError::badArgument, "Bad instance name");
+		if (leaseDays > 365 || maxReleases > 100)
+			return failEarly(ServerError::badArgument, "Lease days 1-365 and releases 0-100");
+		// Shape only; the messages never contain the values.
+		static const QRegularExpression pem(QRegularExpression::anchoredPattern("-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*-----END [A-Z ]*PRIVATE KEY-----\\s*"));
+		if (!pem.match(signingKeyPem).hasMatch())
+			return failEarly(ServerError::badArgument, "The project has no usable signing key");
+		if (!isHex64(appKeyHex))
+			return failEarly(ServerError::badArgument, "The project has no usable application key");
+		QStringList args = { "--name", instance, "--yes", "--no-test-license", "--keys-env", "--json" };
+		if (leaseDays > 0)
+			args << "--lease-days" << QString::number(leaseDays);
+		if (maxReleases >= 0)
+			args << "--max-releases" << QString::number(maxReleases);
+		StartOptions o;
+		o.nonCancelable = true;
+		o.timeoutMs = m_longTimeoutMs;
+		o.treeKill = true;
+		// Own copies (never shared with the project's strings), wiped as soon as the job has taken them over.
+		o.env.insert("LM_SIGNING_KEY_PEM", QString(signingKeyPem.constData(), signingKeyPem.size()));
+		o.env.insert("LM_APP_KEY_HEX", QString(appKeyHex.constData(), appKeyHex.size()));
+		const quint64 id = start(kSetupScript, args, o);
+		for (auto it = o.env.begin(); it != o.env.end(); ++it)
+			wipeString(it.value());
+		return id;
+	}
+
+	quint64 ServerAdmin::runDelete(const QString& instance)
+	{
+		if (!validInstance(instance))
+			return failEarly(ServerError::badArgument, "Bad instance name");
+		StartOptions o;
+		o.nonCancelable = true;
+		o.treeKill = true;
+		o.timeoutMs = m_longTimeoutMs;
+		return start(kSetupScript, { "--delete", "--name", instance, "--yes", "--json" }, o);
+	}
+
+	QString ServerAdmin::cleanLine(QString line, const QStringList& redact) const
+	{
+		static const QRegularExpression ansi("\\x1b\\[[0-9;?]*[A-Za-z]");
+		line.remove(ansi);
+		for (const QString& s : redact)
+			if (!s.isEmpty())
+				line.replace(s, "[removed]");
+		for (QChar& c : line)
+			if (c.unicode() < 0x20 || c.unicode() == 0x7f)
+				c = ' ';
+		return line.size() > 500 ? line.left(497) + "..." : line;
+	}
+
+	quint64 ServerAdmin::start(const QString& script, const QStringList& args, const StartOptions& options)
 	{
 		QString err;
 		const QString node = resolveNode(&err);
@@ -286,7 +418,22 @@ namespace LicenseTool
 
 		const quint64 id = m_next++;
 		Job* job = new Job;
-		job->isAdd = isAdd;
+		job->isAdd = options.isAdd;
+		job->nonCancelable = options.nonCancelable;
+		job->treeKill = options.treeKill;
+		// every line of the key and the application key: nothing of them may reach a log pane even if a script echoed it
+		for (auto it = options.env.begin(); it != options.env.end(); ++it)
+		{
+			const QString v = it.value().trimmed();
+			job->secretEnv.insert(it.key(), QString(it.value().constData(), it.value().size()));   // the value exactly as given
+			job->redact << QString(v.constData(), v.size());
+			for (const QString& l : v.split('\n'))
+			{
+				const QString t = l.trimmed();
+				if (t.size() >= 16 && !t.startsWith("-----"))
+					job->redact << QString(t.constData(), t.size());
+			}
+		}
 		job->startedAt = nowUtc();
 		job->proc = new QProcess(this);
 		job->timer = new QTimer(this);
@@ -299,6 +446,8 @@ namespace LicenseTool
 		QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
 		env.remove("LM_SIGNING_KEY_PEM");
 		env.remove("LM_APP_KEY_HEX");
+		for (auto it = job->secretEnv.begin(); it != job->secretEnv.end(); ++it)
+			env.insert(it.key(), it.value());   // only the setup job: the contract of section 10 (the process keeps its own copy)
 		p->setProcessEnvironment(env);
 #ifdef Q_OS_WIN
 		p->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* a) { a->flags |= CREATE_NO_WINDOW; });
@@ -321,9 +470,31 @@ namespace LicenseTool
 			if (it == m_jobs.end())
 				return;
 			Job* j = it.value();
-			j->err += j->proc->readAllStandardError();
-			if (j->err.size() > kMaxLog)
-				j->err = j->err.right(kMaxLog);
+			const QByteArray chunk = j->proc->readAllStandardError();
+			j->err += chunk;
+			trimLog(j->err);
+			j->errPending += chunk;
+			int nl;
+			while ((nl = j->errPending.indexOf('\n')) >= 0)
+			{
+				const QByteArray raw = j->errPending.left(nl);
+				j->errPending.remove(0, nl + 1);
+				if (j->dropping)   // the end of a line that was too long
+				{
+					j->dropping = false;
+					continue;
+				}
+				const QString line = cleanLine(QString::fromUtf8(raw), j->redact);   // redacted before it is shortened
+				if (!line.trimmed().isEmpty())
+					emit progress(id, line);
+			}
+			if (j->errPending.size() > 4096)   // a line without end: not shown, never cut in the middle of a possible key
+			{
+				if (!j->dropping)
+					emit progress(id, "[a very long line is not shown]");
+				j->dropping = true;
+				j->errPending.clear();
+			}
 		});
 		connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, id](int, QProcess::ExitStatus) { complete(id); });
 		connect(p, &QProcess::errorOccurred, this, [this, id](QProcess::ProcessError e) {
@@ -341,17 +512,17 @@ namespace LicenseTool
 		p->start(node, QStringList{ root + "/scripts/" + script } + args);
 		p->closeWriteChannel();   // nothing can be answered on stdin
 #ifdef Q_OS_WIN
-		if (!isAdd && p->state() != QProcess::NotRunning)
+		if (!options.nonCancelable && !options.noJobObject && p->state() != QProcess::NotRunning)
 			job->jobHandle = makeKillJob(p->processId());
 #endif
-		job->timer->start(m_timeoutMs);
+		job->timer->start(options.timeoutMs > 0 ? options.timeoutMs : m_timeoutMs);
 		return id;
 	}
 
 	bool ServerAdmin::cancel(quint64 id)
 	{
 		auto it = m_jobs.find(id);
-		if (it == m_jobs.end() || it.value()->isAdd)
+		if (it == m_jobs.end() || it.value()->nonCancelable)
 			return false;
 		it.value()->canceled = true;
 		killJob(it.value());
@@ -373,9 +544,22 @@ namespace LicenseTool
 		m_jobs.erase(it);
 
 		j->out += j->proc->readAllStandardOutput();
-		j->err += j->proc->readAllStandardError();
-		if (j->err.size() > kMaxLog)
-			j->err = j->err.right(kMaxLog);
+		const QByteArray rest = j->proc->readAllStandardError();
+		j->err += rest;
+		j->errPending += rest;
+		for (const QByteArray& raw : j->errPending.split('\n'))   // the lines not yet reported, the last one without a line break
+		{
+			if (j->dropping)
+			{
+				j->dropping = false;
+				continue;
+			}
+			const QString line = cleanLine(QString::fromUtf8(raw), j->redact);
+			if (!line.trimmed().isEmpty())
+				emit progress(id, line);
+		}
+		j->errPending.clear();
+		trimLog(j->err);
 
 		ScriptResult r;
 		const bool failedToStart = j->proc->error() == QProcess::FailedToStart;
@@ -422,6 +606,13 @@ namespace LicenseTool
 		}
 		r.startedAt = j->startedAt;
 		r.log = QString::fromUtf8(j->err);
+		r.log = redactText(r.log, j->redact);
+		if (!j->redact.isEmpty())
+		{
+			r.message = redactText(r.message, j->redact);
+			r.doc = redactJson(r.doc, j->redact).toObject();
+		}
+		wipeSecrets(j);
 
 		freeJob(j);
 		j->proc->deleteLater();

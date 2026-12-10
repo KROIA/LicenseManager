@@ -5,6 +5,7 @@
 #include "OnlineOps.h"
 #include "ServerAdmin.h"
 
+#include <QJsonObject>
 #include <QObject>
 #include <functional>
 
@@ -47,6 +48,23 @@ public:
 	void checkStatus(QWidget* parent, bool interactive);
 	// Reads a snapshot. False when nothing was started.
 	bool refresh(QWidget* parent);
+	// Login, deployment and deletion of the server instance (spec 9.3, 10). Same rules as run(): one job at a time, the
+	// result is dropped when the project changed meanwhile. Set up and delete cannot be canceled. The keys of a set up come
+	// from the open project; without them nothing starts (a message is shown). Progress lines arrive through progress().
+	enum class ServerAction { login, setup, remove };
+	bool runServer(QWidget* parent, ServerAction action, int leaseDays, int maxReleases, Done done);
+	// Takes a result of runStatus / runLogin as the current login state (chip and status panel).
+	void acceptStatus(const LicenseTool::ScriptResult& r);
+	// The last successful status document ({} when none).
+	QJsonObject statusDoc() const { return m_statusDoc; }
+	bool statusRunning() const { return m_statusRunning; }
+	// A login or a status read runs and can be stopped (set up and delete cannot).
+	bool cancelable() const { return (m_busy && !m_nonCancelable) || m_statusRunning; }
+	void cancelCurrent();
+	// After the server was deleted: the view is an empty server and every online record is local only.
+	void forgetServer();
+	// Screenshot mode: a status document for the panel.
+	void setCannedStatus(const QJsonObject& doc) { m_statusDoc = doc; }
 	// Runs a call; done() gets every result, also failures. False when nothing was started (busy, refused, not ready).
 	bool run(QWidget* parent, const LicenseTool::OnlineCall& call, Done done);
 
@@ -56,10 +74,12 @@ signals:
 	void snapshotChanged();
 	void logChanged();
 	void notice(const QString& text, bool error);
+	void progress(const QString& line);   // stderr of the running login / set up / delete job
 
 private:
 	void setBusy(bool busy);
 	void lateAdd(const LicenseTool::ScriptResult& r);
+	void track(quint64 job, std::function<void(const LicenseTool::ScriptResult&)> late, Done done);
 
 	Session* m_session;
 	Preferences* m_prefs;
@@ -70,4 +90,5 @@ private:
 	bool m_nonCancelable = false;   // an `add` runs: it cannot be stopped and its answer holds the license id
 	bool m_hasSnapshot = false, m_busy = false, m_canned = false, m_loggedIn = false, m_statusRunning = false;
 	QString m_statusText, m_statusDetail, m_log;
+	QJsonObject m_statusDoc;
 };

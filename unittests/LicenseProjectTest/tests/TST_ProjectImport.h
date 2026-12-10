@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UnitTest.h"
+#include "OnlineOps.h"
 #include "LicenseManager.h"
 #include "ProjectImport.h"
 #include <QCryptographicHash>
@@ -205,6 +206,8 @@ private:
 		TEST_ASSERT(r.document.serverKey.publicPem.toStdString() == pub);
 		TEST_ASSERT(r.document.appKeyHex.toLatin1() == app);
 		TEST_ASSERT(r.document.onlineMode && r.plainFiles.size() == 3);
+		// the keys folder is named after the instance: the project remembers it
+		TEST_ASSERT(r.document.serverInstance == LicenseTool::normalizeInstanceName(QDir(folder).dirName()));
 		// the application's own hardware settings are not invented
 		TEST_ASSERT(r.document.hardwareSalt.isEmpty() && r.document.hardwareComponents == 0);
 		LicenseTool::ProjectDocument parsed;

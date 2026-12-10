@@ -5,6 +5,7 @@
 
 #include <QHeaderView>
 #include <QLabel>
+#include <QMessageBox>
 #include <QScrollArea>
 #include <QString>
 #include <QStringList>
@@ -15,10 +16,19 @@ namespace PageUtil
 	inline QLabel* label(const QString& text, const char* objectName = nullptr, bool wrap = true)
 	{
 		QLabel* l = new QLabel(text);
+		l->setTextFormat(Qt::PlainText);   // texts can come from a script or the project: never read as rich text
 		l->setWordWrap(wrap);
 		if (objectName)
 			l->setObjectName(objectName);
 		return l;
+	}
+
+	// A message box whose text is shown as typed (script messages are not rich text).
+	inline void messagePlain(QWidget* parent, QMessageBox::Icon icon, const QString& title, const QString& text)
+	{
+		QMessageBox box(icon, title, text, QMessageBox::Ok, parent);
+		box.setTextFormat(Qt::PlainText);
+		box.exec();
 	}
 
 	// stretchColumn: the column that takes the free width (default: the first); the others fit their content.

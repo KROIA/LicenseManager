@@ -2,6 +2,8 @@
 
 #include "AppSettingsImpl.h"
 #include "OnlineDialogs.h"
+#include "PageUtil.h"
+#include "ProjectOps.h"
 #include "LicenseManager.h"
 #include "Session.h"
 
@@ -29,6 +31,10 @@ OnlineAdmin::OnlineAdmin(Session* session, Preferences* prefs, QObject* parent)
 	: QObject(parent), m_session(session), m_prefs(prefs), m_admin(this)
 {
 	m_statusText = "Cloudflare: not checked";
+	connect(&m_admin, &ServerAdmin::progress, this, [this](quint64 job, const QString& line) {
+		if (job == m_jobId)
+			emit progress(line);
+	});
 }
 
 OnlineAdmin::~OnlineAdmin()
@@ -84,6 +90,7 @@ void OnlineAdmin::projectChanged()
 	m_log.clear();
 	m_loggedIn = false;
 	m_statusDetail.clear();
+	m_statusDoc = QJsonObject();
 	m_statusText = "Cloudflare: not checked";
 	emit busyChanged();
 	emit snapshotChanged();
@@ -142,21 +149,62 @@ void OnlineAdmin::checkStatus(QWidget* parent, bool interactive)
 			return;
 		m_statusJob = 0;
 		m_statusRunning = false;
-		if (!r.ok())
-		{
-			m_loggedIn = false;
-			m_statusText = r.error == ServerError::nodeMissing ? "Cloudflare: Node.js missing" : "Cloudflare: error";
-			m_statusDetail = r.message;
-		}
-		else
-		{
-			m_loggedIn = r.doc.value("loggedIn").toBool();
-			const QString account = r.doc.value("account").toString().left(80);
-			m_statusText = m_loggedIn ? "Cloudflare: " + (account.isEmpty() ? QString("logged in") : account) : "Cloudflare: not logged in";
-			m_statusDetail = m_loggedIn ? QString() : "Run setup-cloudflare.bat in the scripts folder (a browser window opens for the login), then click here again.";
-		}
-		emit statusChanged();
+		acceptStatus(r);
 	});
+}
+
+void OnlineAdmin::cancelCurrent()
+{
+	if (m_busy && !m_nonCancelable && m_jobId)
+		m_admin.cancel(m_jobId);
+	if (m_statusRunning && m_statusJob)
+		m_admin.cancel(m_statusJob);
+}
+
+void OnlineAdmin::forgetServer()
+{
+	if (m_canned || !m_session->isOpen())
+		return;
+	m_snapshot = ServerSnapshot();
+	m_snapshot.readAt = currentIsoUtc();
+	m_hasSnapshot = true;
+	bool changed = false;
+	for (LicenseRecord& l : m_session->document().licenses)
+		if (l.kind == "online" && l.onServer)
+		{
+			l.onServer = false;
+			changed = true;
+		}
+	if (changed)
+		m_session->markChanged();
+	emit snapshotChanged();
+}
+
+void OnlineAdmin::acceptStatus(const ScriptResult& r)
+{
+	if (r.error == ServerError::canceled)
+	{
+		m_statusText = "Cloudflare: not checked";
+		m_statusDetail.clear();
+		emit statusChanged();
+		return;
+	}
+	if (!r.ok())
+	{
+		m_loggedIn = false;
+		m_statusDoc = QJsonObject();
+		m_statusText = r.error == ServerError::nodeMissing ? "Cloudflare: Node.js missing" : "Cloudflare: error";
+		m_statusDetail = r.message;
+	}
+	else
+	{
+		m_statusDoc = r.doc;
+		m_loggedIn = r.doc.value("loggedIn").toBool();
+		const QString account = r.doc.value("account").toString().left(80);
+		m_statusText = m_loggedIn ? "Cloudflare: " + (account.isEmpty() ? QString("logged in") : account) : "Cloudflare: not logged in";
+		m_statusDetail = m_loggedIn ? QString() : "Use \"Log in\" on the Server page, or run setup-cloudflare.bat in the scripts folder (a browser window opens for the login).";
+	}
+	emit statusChanged();
 }
 
 bool OnlineAdmin::refresh(QWidget* parent)
@@ -205,14 +253,56 @@ bool OnlineAdmin::run(QWidget* parent, const OnlineCall& call, Done done)
 	}
 	if (!ensureReady(parent))
 		return false;
-	const quint64 gen = m_generation;
 	const bool isAdd = call.command == "add";
 	m_nonCancelable = isAdd;
 	setBusy(true);
 	const quint64 job = m_admin.runLicense(call.command, instance(), call.options);
+	track(job, isAdd ? std::function<void(const ScriptResult&)>([this](const ScriptResult& r) { lateAdd(r); }) : nullptr, done);
+	return true;
+}
+
+bool OnlineAdmin::runServer(QWidget* parent, ServerAction action, int leaseDays, int maxReleases, Done done)
+{
+	if (m_canned)
+	{
+		emit notice("Screenshot mode: no server calls.", true);
+		return false;
+	}
+	if (m_busy || !m_session->isOpen())
+		return false;
+	const ProjectDocument& doc = m_session->document();
+	if (action == ServerAction::setup && (doc.serverKey.privatePem.isEmpty() || doc.appKeyHex.isEmpty()))
+	{
+		QMessageBox::warning(parent, "No keys", "The project has no signing key or no application key, so there is nothing to deploy. "
+							 "Create a project with keys or import the keys folder of an existing instance.");
+		return false;
+	}
+	if (!ensureReady(parent))
+		return false;
+	m_nonCancelable = action != ServerAction::login;
+	setBusy(true);
+	quint64 job = 0;
+	if (action == ServerAction::login)
+		job = m_admin.runLogin(instance());
+	else if (action == ServerAction::setup)
+		job = m_admin.runSetup(instance(), leaseDays, maxReleases, doc.serverKey.privatePem, doc.appKeyHex);   // the keys go into the child's environment only
+	else
+		job = m_admin.runDelete(instance());
+	track(job, action == ServerAction::setup ? std::function<void(const ScriptResult&)>([](const ScriptResult& r) {
+			  if (r.ok())
+				  PageUtil::messagePlain(nullptr, QMessageBox::Information, "Server deployed after the project changed",
+										 "A server instance was deployed, but the project it belonged to is not open any more. Its URL was not stored: " +
+											 r.doc.value("url").toString().left(200));
+		  }) : nullptr, done);
+	return true;
+}
+
+void OnlineAdmin::track(quint64 job, std::function<void(const ScriptResult&)> late, Done done)
+{
+	const quint64 gen = m_generation;
 	m_jobId = job;
 	auto conn = std::make_shared<QMetaObject::Connection>();
-	*conn = connect(&m_admin, &ServerAdmin::finished, this, [this, job, gen, isAdd, conn, done](quint64 id, const ScriptResult& r) {
+	*conn = connect(&m_admin, &ServerAdmin::finished, this, [this, job, gen, late, conn, done](quint64 id, const ScriptResult& r) {
 		if (id != job)
 			return;
 		disconnect(*conn);
@@ -225,15 +315,14 @@ bool OnlineAdmin::run(QWidget* parent, const OnlineCall& call, Done done)
 		if (gen != m_generation)
 		{
 			// The project changed meanwhile: nothing of this answer goes into the open document.
-			if (isAdd)
-				lateAdd(r);
+			if (late)
+				late(r);
 			return;
 		}
 		m_log = r.log;
 		emit logChanged();
 		done(r);
 	});
-	return true;
 }
 
 void OnlineAdmin::lateAdd(const ScriptResult& r)

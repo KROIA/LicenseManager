@@ -1,7 +1,7 @@
 // node --test: setup.mjs options for the License Management Tool (npm run test:setup). No account, no network: wrangler is stubbed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { run, parseLimits, setConfigVars, unsetVars, readKeysEnv, latestDeployment, accountFromWhoami, failureDoc, generateKeys } from '../scripts/setup.mjs';
@@ -21,10 +21,15 @@ function stub(state = {}) {
     const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
     const key = sub.slice(0, 2).join(' ');
     if (key === 'whoami --json') return state.whoamiBroken ? { status: 1, stdout: '', stderr: 'crash' } : state.loggedIn === false ? { status: 1, stdout: '{"loggedIn":false}', stderr: '' } : ok(JSON.stringify({ accounts: [{ name: 'Test Account' }] }));
-    if (state.failAt && sub.join(' ').startsWith(state.failAt)) return { status: 1, stdout: state.failOut ?? '', stderr: 'failed' };
+    if (sub[0] === 'secret' && sub[1] === 'list') {
+      if (state.secrets === 'live') return ok(JSON.stringify([{ name: 'SIGNING_KEY_PEM', type: 'secret_text' }]));
+      if (state.secrets === 'error') return { status: 1, stdout: '', stderr: 'network down' };
+      return { status: 1, stdout: JSON.stringify({ error: { text: 'This Worker does not exist on your account. [code: 10007]' } }), stderr: '' };
+    }
+    if (state.failAt && (sub.join(' ') + ' ').startsWith(state.failAt + ' ') ) return { status: 1, stdout: state.failOut ?? '', stderr: 'failed' };
     if (sub[0] === 'd1' && sub[1] === 'list') return ok(JSON.stringify(state.noDb ? [] : [{ name: state.db, uuid: DB_ID }]));
     if (sub[0] === 'd1' && sub[1] === 'create') { state.noDb = false; return ok(); }
-    if (sub[0] === 'deployments') { if (state.deploymentsFail) throw new Error('boom'); return ok(JSON.stringify([{ created_on: '2026-12-01T10:00:00Z' }, { created_on: '2026-12-05T10:00:00Z' }])); }
+    if (sub[0] === 'deployments') { if (state.deploymentsFail) throw new Error('boom'); if (state.noDeployments) return ok('[]'); return ok(JSON.stringify([{ created_on: '2026-12-01T10:00:00Z' }, { created_on: '2026-12-05T10:00:00Z' }])); }
     if (state.failAt && sub.join(' ').startsWith(state.failAt)) return { status: 1, stdout: state.failOut ?? '', stderr: 'failed' };
     if (sub[0] === 'deploy') { writeFileSync(opts.env.WRANGLER_OUTPUT_FILE_PATH, state.noTarget ? '' : JSON.stringify({ type: 'deploy', targets: ['x.me.workers.dev'] }) + '\n'); return ok(); }
     return ok(); // secret put, d1 execute, delete, d1 delete
@@ -311,9 +316,79 @@ test('error codes: wrangler JSON error text is read; local problems are bad_argu
     assert.equal(d.error, 'not_logged_in');
     assert.ok(!st.calls.some((c) => c.sub[0] === 'deploy'));
     process.env.LM_SIGNING_KEY_PEM = keys.privatePem; process.env.LM_APP_KEY_HEX = APP;
-    const st2 = stub({ db: name + '-db', failAt: 'deploy', failOut: '' });
+    const st2 = stub({ db: name + '-db', failAt: 'deploy', failOut: '', noDeployments: true });
     const d2 = JSON.parse((await exec(['--name', name, '--yes', '--keys-env', '--json'], st2)).writes[0]);
-    assert.match(d2.message, /run setup-cloudflare\.bat once/);
+    assert.match(d2.message, /register a workers\.dev subdomain/);
     assert.doesNotMatch(d2.message, /answer the prompt/);
+  });
+});
+
+test('a live instance is never given new keys', async () => {
+  const delKeys = (d) => rmSync(d, { recursive: true, force: true });
+  const name = uniq();
+  await withInstance(name, async () => {
+    const dir = path.join(mkdtempSync(path.join(tmpdir(), 'lic-keys-')), 'k');
+    try {
+      // live Worker + no keys folder: refused before anything changes, in JSON and human mode
+      for (const extra of [['--json'], []]) {
+        const st = stub({ db: name + '-db', secrets: 'live' });
+        const r = await exec(['--name', name, '--yes', '--keys-dir', dir, '--no-test-license', ...extra], st);
+        assert.equal(r.code, 1);
+        if (extra.length) {
+          const d = JSON.parse(r.writes[0]);
+          assert.equal(d.error, 'bad_argument');
+          assert.match(d.message, /already has keys/);
+          assert.match(d.message, /--keys-env/);
+          assert.match(d.message, /Nothing was changed/);
+        } else assert.match(r.errs.join('\n'), /already has keys/);
+        assert.ok(!st.calls.some((c) => ['secret put'.split(' ')[0]].includes(c.sub[0]) && c.sub[1] === 'put'));
+        assert.ok(!st.calls.some((c) => ['d1', 'deploy'].includes(c.sub[0]) && c.sub[1] !== 'list'));
+        assert.equal(existsSync(dir), false);
+        assert.equal(existsSync(configPath(name)), false);
+      }
+      // private key present, app key missing: a new app key would replace APP_KEY_HEX -> refused too
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, 'private-key.pem'), keys.privatePem);
+      const st2 = stub({ db: name + '-db', secrets: 'live' });
+      const r2 = await exec(['--name', name, '--yes', '--keys-dir', dir, '--no-test-license', '--json'], st2);
+      assert.equal(JSON.parse(r2.writes[0]).error, 'bad_argument');
+      assert.ok(!st2.calls.some((c) => c.sub[1] === 'put'));
+      assert.equal(existsSync(path.join(dir, 'app-key.txt')), false);
+      // a failure of the check itself stops the run (unknown is not "no keys")
+      delKeys(dir);
+      const st3 = stub({ db: name + '-db', secrets: 'error' });
+      const r3 = await exec(['--name', name, '--yes', '--keys-dir', dir, '--no-test-license', '--json'], st3);
+      assert.equal(r3.code, 1);
+      assert.ok(!st3.calls.some((c) => c.sub[1] === 'put'));
+      assert.equal(existsSync(dir), false);
+      // no Worker yet: keys are created and uploaded
+      const st4 = stub({ db: name + '-db', secrets: 'missing' });
+      const r4 = await exec(['--name', name, '--yes', '--keys-dir', dir, '--no-test-license', '--json'], st4);
+      assert.equal(r4.code, 0, r4.errs.join('\n'));
+      assert.ok(existsSync(path.join(dir, 'private-key.pem')));
+      assert.equal(st4.calls.filter((c) => c.sub[1] === 'put').length, 2);
+      // keys folder complete: reused, the Worker is not even asked
+      const st5 = stub({ db: name + '-db', secrets: 'live' });
+      const r5 = await exec(['--name', name, '--yes', '--keys-dir', dir, '--no-test-license', '--json'], st5);
+      assert.equal(r5.code, 0);
+      assert.ok(!st5.calls.some((c) => c.sub[0] === 'secret' && c.sub[1] === 'list'));
+    } finally { delKeys(path.dirname(dir)); }
+  });
+});
+
+test('--login streams wrangler output to stderr in JSON mode; deploy hint only without a previous deployment', async () => {
+  const st = stub({ loggedIn: false });
+  const r = await exec(['--login', '--json'], st);
+  const login = st.calls.find((c) => c.sub[0] === 'login');
+  assert.deepEqual(login.stdio, ['ignore', 2, 2]);
+  assert.equal(r.writes.length, 1);
+  const name = uniq();
+  await withInstance(name, async () => {
+    process.env.LM_SIGNING_KEY_PEM = keys.privatePem; process.env.LM_APP_KEY_HEX = APP;
+    const first = JSON.parse((await exec(['--name', name, '--yes', '--keys-env', '--json'], stub({ db: name + '-db', failAt: 'deploy', noDeployments: true }))).writes[0]);
+    assert.match(first.message, /register a workers\.dev subdomain in the Cloudflare dashboard \(Workers & Pages\), then deploy again/);
+    process.env.LM_SIGNING_KEY_PEM = keys.privatePem; process.env.LM_APP_KEY_HEX = APP;
+    const again = JSON.parse((await exec(['--name', name, '--yes', '--keys-env', '--json'], stub({ db: name + '-db', failAt: 'deploy' }))).writes[0]);
+    assert.doesNotMatch(again.message, /workers\.dev subdomain/);
   });
 });

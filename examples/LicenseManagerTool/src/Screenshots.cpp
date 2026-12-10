@@ -8,6 +8,7 @@
 #include "OnlineAdmin.h"
 #include "OnlineDialogs.h"
 #include "ServerAdmin.h"
+#include "ServerPage.h"
 #include "ProjectOps.h"
 #include "ProjectStore.h"
 #include "PropertiesPage.h"
@@ -227,6 +228,8 @@ int runScreenshots(const QString& folderArg)
 	window.resize(kWindowSize);
 	const ProjectDocument sample = sampleDocument();
 	window.online()->setCanned(cannedSnapshot(sample), "Cloudflare: dev@example.invalid");   // no server call is made in this mode
+	window.online()->setCannedStatus(QJsonObject{{"ok", true}, {"loggedIn", true}, {"account", "dev@example.invalid"}, {"instanceConfig", true},
+												 {"databaseId", "00000000-0000-4000-8000-000000000000"}, {"lastDeployment", "2026-12-08T14:02:11Z"}});
 	window.session().create(projectPath, sample, password);
 	const QStringList pageNames = {"overview", "customers", "licenses", "properties", "server", "code", "diagnostics"};
 	if (!window.session().isOpen())
@@ -264,6 +267,10 @@ int runScreenshots(const QString& folderArg)
 		{
 			window.showPage(p);
 			window.resize(kWindowSize);
+			if (p == ToolWindow::Server)
+				window.serverPage()->showSample({"Deploying sample-app...", "Uploading the Worker script", "Applying the database schema", "Setting the secrets (values are never printed)",
+												 "Deployed Version ID: 00000000-0000-4000-8000-000000000001"},
+												"Connection test: the server answered 404 unknown_license, as a working license server does. Round trip 143 ms.", false);
 			ok &= save(window, folder, "main-" + pageNames.at(p) + suffix, out);
 			if (p == ToolWindow::Properties)
 			{
@@ -293,6 +300,12 @@ int runScreenshots(const QString& folderArg)
 				ok &= save(window, folder, QString("main-licenses-online-") + o.name + suffix, out);
 			}
 			window.resize(kWindowSize);
+			DeleteServerDialog del("sample-app");
+			del.resize(del.sizeHint().expandedTo(QSize(560, 0)));
+			ok &= save(del, folder, "delete-server" + suffix, out);
+			ServerSettingsDialog set("sample-app", 14, 3);
+			set.resize(set.sizeHint().expandedTo(QSize(520, 0)));
+			ok &= save(set, folder, "server-settings" + suffix, out);
 			ServerAdmin finder;
 			ScriptsFolderDialog sf(finder.autoScriptsRoot());
 			sf.resize(sf.sizeHint().expandedTo(QSize(620, 0)));

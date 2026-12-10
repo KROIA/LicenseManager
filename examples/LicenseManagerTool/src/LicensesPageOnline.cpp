@@ -171,7 +171,7 @@ bool LicensesPage::failed(const ScriptResult& r)
 		m_online->checkStatus(this, false);
 	}
 	showNotice(r.message, true);
-	QMessageBox::warning(this, "Server call failed", text);
+	PageUtil::messagePlain(this, QMessageBox::Warning, "Server call failed", text);
 	return true;
 }
 
@@ -628,7 +628,7 @@ void LicensesPage::newOnlineLicense(const OnlineIssue& issue)
 			selectLicense(o.hash);
 			m_session->markChanged();
 			if (o.pending)
-				QMessageBox::warning(this, "License not confirmed",
+				PageUtil::messagePlain(this, QMessageBox::Warning, "License not confirmed",
 									 "The server did not give a clear answer. The license may exist on the server. The record is kept as not confirmed; "
 									 "the next read of the server decides.\n\n" + o.error);
 			else
@@ -653,6 +653,6 @@ void LicensesPage::newOnlineLicense(const OnlineIssue& issue)
 			return;
 		}
 		if (!failed(r))
-			QMessageBox::warning(this, "License not created", o.error);
+			PageUtil::messagePlain(this, QMessageBox::Warning, "License not created", o.error);
 	});
 }

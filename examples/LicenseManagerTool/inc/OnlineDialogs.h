@@ -80,3 +80,27 @@ private:
 	QCheckBox *m_box, *m_remove;
 	QLineEdit* m_edit;
 };
+
+// Lease days and release limit of the server (spec 10 "Change settings").
+class ServerSettingsDialog : public QDialog
+{
+	Q_OBJECT
+public:
+	ServerSettingsDialog(const QString& instance, int leaseDays, int maxReleases, QWidget* parent = nullptr);
+	int leaseDays() const;
+	int maxReleases() const;
+
+private:
+	QSpinBox *m_lease, *m_releases;
+};
+
+// Typed confirmation of the instance name before the server is deleted.
+class DeleteServerDialog : public QDialog
+{
+	Q_OBJECT
+public:
+	DeleteServerDialog(const QString& instance, QWidget* parent = nullptr);
+
+private:
+	QLineEdit* m_typed;
+};
