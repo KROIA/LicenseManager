@@ -117,6 +117,8 @@ for the full trade-off notes):
 | `CpuInfo`      | Model+feature signature, **not** a per-chip serial — one factor only |
 | `BiosInfo`     | Baseboard/BIOS identifiers from the registry |
 | `UserName`     | Current OS user |
+| `SystemUuid`   | SMBIOS system UUID from firmware; survives OS reinstall and disk swap. Unavailable if the board has a placeholder UUID. Not in `Default`/`All` (opt in) |
+| `DiskSerial`   | Serial of the physical disk with the system volume; changes if the disk is replaced, may be unavailable on virtual disks. Not in `Default`/`All` (opt in) |
 
 `HW::generateMachineKey(components, salt)` derives a second value from the same
 hardware: a 64-hex-char secret that is unrelated to the hardware id. The hardware

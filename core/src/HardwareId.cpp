@@ -9,6 +9,9 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
+#include <algorithm>
+#include <cctype>
 
 #ifdef _WIN32
     #ifndef WIN32_LEAN_AND_MEAN
@@ -20,6 +23,7 @@
     #include <windows.h>
     #include <intrin.h>
     #include <iphlpapi.h>
+    #include <winioctl.h>
     #pragma comment(lib, "iphlpapi.lib")
     #pragma comment(lib, "advapi32.lib")
 #endif
@@ -164,7 +168,122 @@ namespace LicenseManager
             return std::string();
         return combined;
     }
+
+    // SMBIOS system UUID (type 1 structure) via the raw firmware table.
+    // Readable without admin rights.
+    static std::string getSystemUuid()
+    {
+        const DWORD sig = 'RSMB';
+        UINT size = GetSystemFirmwareTable(sig, 0, nullptr, 0);
+        if (size < 8)
+            return std::string();
+        std::vector<unsigned char> raw(size);
+        if (GetSystemFirmwareTable(sig, 0, raw.data(), size) != size)
+            return std::string();
+
+        // RawSMBIOSData: Used20CallingMethod, Major, Minor, DmiRevision, DWORD Length, data
+        DWORD len = 0;
+        std::memcpy(&len, raw.data() + 4, 4);
+        const unsigned char* p = raw.data() + 8;
+        size_t avail = std::min<size_t>(len, raw.size() - 8);
+        const bool mixedEndian = raw[1] > 2 || (raw[1] == 2 && raw[2] >= 6);   // SMBIOS >= 2.6
+
+        size_t pos = 0;
+        while (pos + 4 <= avail)
+        {
+            unsigned char type = p[pos];
+            unsigned char slen = p[pos + 1];
+            if (slen < 4 || pos + slen > avail)
+                break;
+            if (type == 1 && slen >= 0x19)
+            {
+                const unsigned char* u = p + pos + 8;
+                static const int order[16] = {3,2,1,0, 5,4, 7,6, 8,9,10,11,12,13,14,15};
+                char buf[40];
+                size_t o = 0;
+                for (int i = 0; i < 16; ++i)
+                    o += std::snprintf(buf + o, sizeof(buf) - o, "%02X", mixedEndian ? u[order[i]] : u[i]);
+                return std::string(buf);
+            }
+            if (type == 127)
+                break;
+            // skip formatted area and the string set (ends with a double NUL)
+            pos += slen;
+            while (pos + 1 < avail && !(p[pos] == 0 && p[pos + 1] == 0))
+                ++pos;
+            pos += 2;
+        }
+        return std::string();
+    }
+
+    // Serial of the physical disk holding the system volume. Opens the device
+    // with access 0 (query only), so no admin rights are needed.
+    static std::string getDiskSerial()
+    {
+        wchar_t winDir[MAX_PATH] = {0};
+        if (GetWindowsDirectoryW(winDir, MAX_PATH) == 0)
+            return std::string();
+        wchar_t volPath[] = { L'\\', L'\\', L'.', L'\\', winDir[0], L':', L'\0' };
+
+        HANDLE vol = CreateFileW(volPath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                 OPEN_EXISTING, 0, nullptr);
+        if (vol == INVALID_HANDLE_VALUE)
+            return std::string();
+        alignas(8) unsigned char extBuf[sizeof(VOLUME_DISK_EXTENTS) + 8 * sizeof(DISK_EXTENT)] = {0};
+        DWORD ret = 0;
+        BOOL ok = DeviceIoControl(vol, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nullptr, 0,
+                                  extBuf, sizeof(extBuf), &ret, nullptr);
+        CloseHandle(vol);
+        auto* ext = reinterpret_cast<VOLUME_DISK_EXTENTS*>(extBuf);
+        if (!ok || ext->NumberOfDiskExtents == 0)
+            return std::string();
+
+        wchar_t diskPath[64];
+        std::swprintf(diskPath, 64, L"\\\\.\\PhysicalDrive%lu", static_cast<unsigned long>(ext->Extents[0].DiskNumber));
+        HANDLE disk = CreateFileW(diskPath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                  OPEN_EXISTING, 0, nullptr);
+        if (disk == INVALID_HANDLE_VALUE)
+            return std::string();
+
+        STORAGE_PROPERTY_QUERY q = {};
+        q.PropertyId = StorageDeviceProperty;
+        q.QueryType = PropertyStandardQuery;
+        alignas(8) unsigned char buf[1024] = {0};
+        ok = DeviceIoControl(disk, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof(q),
+                             buf, sizeof(buf), &ret, nullptr);
+        CloseHandle(disk);
+        if (!ok)
+            return std::string();
+
+        auto* d = reinterpret_cast<STORAGE_DEVICE_DESCRIPTOR*>(buf);
+        if (d->SerialNumberOffset == 0 || d->SerialNumberOffset >= sizeof(buf))
+            return std::string();
+        const char* sn = reinterpret_cast<const char*>(buf) + d->SerialNumberOffset;
+        std::string out(sn, strnlen(sn, sizeof(buf) - d->SerialNumberOffset));
+        size_t b = out.find_first_not_of(" \t\r\n");
+        size_t e = out.find_last_not_of(" \t\r\n");
+        return b == std::string::npos ? std::string() : out.substr(b, e - b + 1);
+    }
 #endif // _WIN32
+
+    bool HardwareId::isPlaceholderValue(const std::string& value)
+    {
+        std::string v;
+        for (char c : value)
+            if (!std::isspace(static_cast<unsigned char>(c)))
+                v += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (v.empty() || v == "TOBEFILLEDBYO.E.M." || v == "DEFAULTSTRING" || v == "NONE")
+            return true;
+        // all-zero / all-F (UUIDs, serials), ignoring dashes, underscores and dots
+        std::string h;
+        for (char c : v)
+            if (c != '-' && c != '_' && c != '.')
+                h += c;
+        // shared UUID of many AMI/Gigabyte boards (03000200-0400-0500-0006-000700080009)
+        return h.empty() || h == "03000200040005000006000700080009" || h == "00020003000400050006000700080009" ||
+               h.find_first_not_of('0') == std::string::npos ||
+               h.find_first_not_of('F') == std::string::npos;
+    }
 
     std::string HardwareId::sha256Hex(const std::string& data)
     {
@@ -203,6 +322,8 @@ namespace LicenseManager
             case CpuInfo:      return "CPU";
             case BiosInfo:     return "BIOS";
             case UserName:     return "USER";
+            case SystemUuid:   return "SUUID";
+            case DiskSerial:   return "DISK";
             default:           return "";
         }
     }
@@ -219,6 +340,8 @@ namespace LicenseManager
             case CpuInfo:      return getCpuInfo();
             case BiosInfo:     return getBiosInfo();
             case UserName:     return getUserNameStr();
+            case SystemUuid:   { std::string v = getSystemUuid(); return isPlaceholderValue(v) ? std::string() : v; }
+            case DiskSerial:   { std::string v = getDiskSerial();  return isPlaceholderValue(v) ? std::string() : v; }
             default:           return std::string();
         }
 #else
@@ -230,7 +353,7 @@ namespace LicenseManager
     std::vector<HardwareId::Component> HardwareId::componentList(std::uint32_t mask)
     {
         static const Component ordered[] = {
-            VolumeSerial, MachineGuid, ComputerName, MacAddress, CpuInfo, BiosInfo, UserName
+            VolumeSerial, MachineGuid, ComputerName, MacAddress, CpuInfo, BiosInfo, UserName, SystemUuid, DiskSerial
         };
         std::vector<Component> list;
         for (Component c : ordered)

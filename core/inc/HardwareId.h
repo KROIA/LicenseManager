@@ -30,6 +30,11 @@
                        so use it only as one factor among several.
       - BiosInfo     : baseboard/BIOS identifiers from the registry.
       - UserName     : current OS user.
+      - SystemUuid   : SMBIOS system UUID (firmware); survives OS reinstall and disk
+                       swaps. Unavailable on boards that ship a placeholder UUID.
+      - DiskSerial   : serial of the physical disk holding the system volume;
+                       changes if that disk is replaced. May be unavailable (e.g.
+                       some virtual disks).
 
     Combine several components so a single hardware change does not lock a user
     out. For tolerance against minor hardware changes, see generatePerComponent()
@@ -52,8 +57,11 @@ namespace LicenseManager
             CpuInfo      = 1u << 4,   // CPUID vendor + feature signature
             BiosInfo     = 1u << 5,   // Baseboard / BIOS identifiers (registry)
             UserName     = 1u << 6,   // Current OS user name
+            SystemUuid   = 1u << 7,   // SMBIOS system UUID (firmware table)
+            DiskSerial   = 1u << 8,   // Serial of the physical disk with the system volume
 
-            // Convenience presets
+            // Convenience presets (Default and All are unchanged so existing
+            // fingerprints stay valid; add SystemUuid / DiskSerial explicitly)
             Default      = VolumeSerial | MachineGuid | CpuInfo,
             All          = VolumeSerial | MachineGuid | ComputerName | MacAddress
                          | CpuInfo | BiosInfo | UserName
@@ -61,6 +69,10 @@ namespace LicenseManager
 
         // Raw value of a single component on this machine. Empty if unavailable.
         static std::string getComponent(Component component);
+
+        // True for empty / all-zero / all-FF / vendor placeholder values
+        // ("To be filled by O.E.M.", "Default string", "None").
+        static bool isPlaceholderValue(const std::string& value);
 
         // Ordered list of the components encoded in a mask (stable order).
         static std::vector<Component> componentList(std::uint32_t mask);

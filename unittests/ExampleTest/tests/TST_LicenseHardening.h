@@ -21,6 +21,8 @@ public:
         : Test("TST_LicenseHardening")
     {
         ADD_TEST(TST_LicenseHardening::hardwareIdStableAndComposable);
+        ADD_TEST(TST_LicenseHardening::strongComponentsStable);
+        ADD_TEST(TST_LicenseHardening::placeholderFiltering);
         ADD_TEST(TST_LicenseHardening::signAndCheckValid);
         ADD_TEST(TST_LicenseHardening::nodeLockRejectsOtherMachine);
         ADD_TEST(TST_LicenseHardening::validityWindow);
@@ -53,6 +55,37 @@ private:
         TEST_ASSERT_M(!a.empty(), "hardware id should not be empty on a real machine");
         TEST_ASSERT_M(a == b, "hardware id must be stable across calls");
         TEST_ASSERT_M(a != c, "different salt must produce a different id");
+    }
+
+    TEST_FUNCTION(strongComponentsStable)
+    {
+        TEST_START;
+        for (HW::Component c : { HW::SystemUuid, HW::DiskSerial })
+        {
+            std::string a = HW::getComponent(c);
+            std::string b = HW::getComponent(c);
+            TEST_ASSERT_M(a == b, "component must read the same value on two calls");
+            TEST_MESSAGE(std::string(c == HW::SystemUuid ? "SystemUuid" : "DiskSerial") +
+                         (a.empty() ? ": unavailable on this machine"
+                                    : ": read OK, length " + std::to_string(a.size())));
+            TEST_ASSERT_M(a.empty() || !HW::isPlaceholderValue(a), "placeholder must not be returned");
+
+            std::uint32_t mask = c | HW::VolumeSerial;
+            std::string i1 = HW::generate(mask, "salt");
+            TEST_ASSERT_M(!i1.empty() && i1 == HW::generate(mask, "salt"), "id must be stable");
+        }
+    }
+
+    TEST_FUNCTION(placeholderFiltering)
+    {
+        TEST_START;
+        for (const char* v : { "", "  ", "00000000-0000-0000-0000-000000000000",
+                               "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", "To be filled by O.E.M.",
+                               "Default string", "None", "none ", "0000_0000_0000_0000.",
+                               "03000200-0400-0500-0006-000700080009", "03000200040005000006000700080009" })
+            TEST_ASSERT_M(HW::isPlaceholderValue(v), std::string("should be placeholder: '") + v + "'");
+        for (const char* v : { "4C4C4544-0042-3010-8051-B8C04F4D4E32", "WD-WCC4E1234567" })
+            TEST_ASSERT_M(!HW::isPlaceholderValue(v), std::string("should be real: ") + v);
     }
 
     TEST_FUNCTION(signAndCheckValid)
