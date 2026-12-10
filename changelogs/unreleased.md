@@ -28,6 +28,8 @@
 | ![improvement] | Property editor: the Key field only accepts the allowed characters (a-z, 0-9, _ and ., starting with a letter), and every field has a tooltip that explains what it is for (LM-48). |
 | ![bugfix] | No more small window flashing up when saving a property or template or when opening a license: buttons were shown before they had a parent (LM-49). |
 | ![bugfix] | A retired property is no longer passed on to new licenses made from a template; the template keeps its value for when the property is un-retired (LM-50). |
+| ![bugfix] | New license dialog: the dialog shrinks back after "Bind seats to PCs" is unticked (LM-53). |
+| ![bugfix] | New license dialog: no lone radio button that cannot be clicked. With hardware binding off, a text explains how to enable binding on the Checks page. With binding required, the forced choice is no longer shown as a radio button (LM-53). |
 | ![bugfix] | Server README: the license command table had a pasted copy of the README's beginning inside the `data` row (LM-53). |
 | ![bugfix] | "Copy delivery text" no longer copies an empty text: without a project text a built-in default is used, and the new "Edit delivery text..." button edits the project's text with placeholder list, live preview and reset (LM-52). |
 

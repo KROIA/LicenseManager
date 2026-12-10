@@ -102,6 +102,9 @@ private:
 		TEST_ASSERT(!shown(dlg, "newBind") && !get<QRadioButton>(dlg, "newBind")->isEnabled());
 		TEST_ASSERT(!shown(dlg, "newRequest") && !shown(dlg, "newUnboundWarning"));
 		TEST_ASSERT(get<QRadioButton>(dlg, "newUnbound")->isChecked() && !get<QRadioButton>(dlg, "newUnbound")->isEnabled());
+		TEST_ASSERT(!shown(dlg, "newUnbound"));   // no lone radio button that cannot be clicked: a text explains instead
+		TEST_ASSERT(!shown(dlg, "newBindPcs"));
+		TEST_ASSERT(text(&dlg, "newRequestInfo").contains("Checks page"));
 		TEST_ASSERT(ok(dlg)->isEnabled());
 		TEST_ASSERT(!G::click(get<QRadioButton>(dlg, "newBind")));   // hidden: refuses input
 		TEST_ASSERT(!dlg.issue().bind);
@@ -115,7 +118,7 @@ private:
 		d.checks.binding = "required";
 		NewLicenseDialog dlg(d, QString(), QString());
 		TEST_ASSERT(present(dlg));
-		TEST_ASSERT(shown(dlg, "newBind") && get<QRadioButton>(dlg, "newBind")->isChecked());
+		TEST_ASSERT(!shown(dlg, "newBind") && get<QRadioButton>(dlg, "newBind")->isChecked());   // forced: no lone radio button
 		TEST_ASSERT(!shown(dlg, "newUnbound") && !get<QRadioButton>(dlg, "newUnbound")->isEnabled());
 		TEST_ASSERT(!G::click(get<QRadioButton>(dlg, "newUnbound")));
 		TEST_ASSERT(shown(dlg, "newRequest") && !ok(dlg)->isEnabled());
@@ -131,7 +134,7 @@ private:
 		d.checks.tpmKey = "required";   // a TPM key only exists for a bound license
 		NewLicenseDialog dlg(d, QString(), QString());
 		TEST_ASSERT(present(dlg));
-		TEST_ASSERT(shown(dlg, "newBind") && !shown(dlg, "newUnbound"));
+		TEST_ASSERT(!shown(dlg, "newBind") && !shown(dlg, "newUnbound") && shown(dlg, "newRequest"));
 		TEST_ASSERT(!G::click(get<QRadioButton>(dlg, "newUnbound")));
 		TEST_ASSERT(get<QRadioButton>(dlg, "newBind")->isChecked());
 		// "preferred" keeps the choice

@@ -131,6 +131,7 @@ private:
 	ValuesEditor* m_values;
 	QRadioButton *m_bind, *m_unbound;
 	QCheckBox* m_bindPcs;
+	int m_shownPcs = -1;   // last PC-list state; the dialog shrinks back when the editor goes away
 	PcListEditor* m_pcs;
 	QPlainTextEdit* m_request;
 	QLabel *m_requestInfo, *m_unboundWarning;

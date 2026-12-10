@@ -22,6 +22,7 @@
 #include <QSpinBox>
 #include <QStyle>
 #include <QTableWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 using namespace LicenseTool;
@@ -660,6 +661,11 @@ void NewLicenseDialog::refreshRequest()
 	const CheckProfile& checks = m_doc.checks;
 	m_pcs->setOnline(isOnline());
 	m_pcs->setVisible(pcs);
+	if (m_shownPcs != int(pcs))
+	{
+		m_shownPcs = int(pcs);
+		QTimer::singleShot(0, this, [this] { adjustSize(); });   // after the layout saw the visibility change
+	}
 	if (isOnline())
 	{
 		// An older server ignores PC lists: the choice is shown but off until the project's server is redeployed.
@@ -675,9 +681,23 @@ void NewLicenseDialog::refreshRequest()
 	}
 	m_bindPcs->setEnabled(true);
 	m_bindPcs->setVisible(checks.binding != "off" && checks.tpmKey != "required");
-	m_bind->setVisible(!pcs && checks.binding != "off");
-	m_unbound->setVisible(!pcs && !(checks.binding == "required" || checks.tpmKey == "required"));
+	// Radio buttons only when there is a choice; a single forced option is no button to click.
+	const bool choice = checks.binding != "off" && checks.binding != "required" && checks.tpmKey != "required";
+	m_bind->setVisible(!pcs && choice);
+	m_unbound->setVisible(!pcs && choice);
 	m_requestInfo->setVisible(!pcs);
+	if (checks.binding == "off")
+	{
+		m_request->setVisible(false);
+		m_unboundWarning->setVisible(false);
+		m_requestInfo->setText("Hardware binding is off on the Checks page: this license runs on any machine. "
+							   "To bind licenses to one PC or a list of PCs, set Hardware binding to optional or required there.");
+		m_requestInfo->setObjectName("muted");
+		m_requestInfo->style()->unpolish(m_requestInfo);
+		m_requestInfo->style()->polish(m_requestInfo);
+		m_buttons->button(QDialogButtonBox::Ok)->setEnabled(analyzeRequest(QString()).canIssue(false));
+		return;
+	}
 	if (pcs)
 	{
 		m_request->setVisible(false);
