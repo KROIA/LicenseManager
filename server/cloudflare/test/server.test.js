@@ -202,3 +202,50 @@ describe('limit variables from a hand-edited config', () => {
     }
   });
 });
+
+describe('PC list (allowed_hardware)', () => {
+  const allow = async (id, ...ns) => {
+    const h = await sha256Hex(id);
+    for (const n of ns) await env.DB.prepare('INSERT INTO allowed_hardware VALUES (?, ?)').bind(h, hw(n)).run();
+  };
+  it('a license without a list behaves as before', async () => {
+    const id = await addLicense({ seats: 2 });
+    expect((await lease(id, hw(1))).status).toBe(200);
+    expect((await lease(id, hw(2))).status).toBe(200);
+    expect((await lease(id, hw(3))).status).toBe(409);
+  });
+  it('listed PCs activate, unlisted get no_seats / not_listed', async () => {
+    const id = await addLicense({ seats: 2 });
+    await allow(id, 1, 2);
+    expect((await lease(id, hw(1))).status).toBe(200);
+    const r = await lease(id, hw(3));
+    expect(r.status).toBe(409);
+    expect(await r.json()).toEqual({ error: 'no_seats', reason: 'not_listed' });
+    expect((await lease(id, hw(2))).status).toBe(200);
+  });
+  it('a PC removed from the list can not renew', async () => {
+    const id = await addLicense({ seats: 2 });
+    await allow(id, 1, 2);
+    expect((await lease(id, hw(1))).status).toBe(200);
+    await env.DB.prepare('DELETE FROM allowed_hardware WHERE hardware_id = ?').bind(hw(1)).run();
+    const r = await lease(id, hw(1)); // still has its activation row
+    expect(r.status).toBe(409);
+    expect((await r.json()).reason).toBe('not_listed');
+  });
+  it('release then reactivate a listed PC', async () => {
+    const id = await addLicense({ seats: 1 });
+    await allow(id, 1);
+    expect((await lease(id, hw(1))).status).toBe(200);
+    expect((await release(id, hw(1))).status).toBe(200);
+    expect((await lease(id, hw(1))).status).toBe(200);
+  });
+  it('lists are per license', async () => {
+    const a = await addLicense({ seats: 2 }), b = await addLicense({ seats: 2 });
+    await allow(a, 1);
+    expect((await lease(a, hw(2))).status).toBe(409);
+    expect((await lease(b, hw(2))).status).toBe(200); // b has no list
+    await allow(b, 2);
+    expect((await lease(b, hw(1))).status).toBe(409);
+    expect((await lease(a, hw(1))).status).toBe(200);
+  });
+});

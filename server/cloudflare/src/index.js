@@ -39,6 +39,12 @@ async function lease(request, env) {
   if (lic.revoked) return fail(403, 'revoked');
   if (lic.valid_until && nowIso > normalizeTime(lic.valid_until, true)) return fail(403, 'expired');
 
+  // a license with a PC list serves only the listed PCs (also for renewals: a removed PC can not renew)
+  const list = await env.DB.prepare(`SELECT EXISTS(SELECT 1 FROM allowed_hardware WHERE license_hash = ?1) AS listed,
+      EXISTS(SELECT 1 FROM allowed_hardware WHERE license_hash = ?1 AND hardware_id = ?2) AS hit`)
+    .bind(hash, b.hardwareId).first();
+  if (list.listed && !list.hit) return reply(409, { error: 'no_seats', reason: 'not_listed' });
+
   const renewed = await env.DB.prepare('UPDATE activations SET last_seen = ? WHERE license_hash = ? AND hardware_id = ?')
     .bind(nowIso, hash, b.hardwareId).run();
   if (!renewed.meta.changes) {

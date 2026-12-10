@@ -15,6 +15,7 @@
 
 | ![feature] | Schema 4 license files. One signed file lists up to 1000 PCs by hardware id, with the application key wrapped per PC. `check()` accepts only listed PCs (otherwise wrongMachine). Strict loading means any malformed list gives malformed. New `License::addSeat` / `removeSeat` / `getSeats`. Older library versions reject schema 4 files as malformed. Schema 4 carries no TPM binding (LM-53). |
 | ![feature] | Request codes (LMREQ1/LMREQ2) can carry the online hardware id (`o`, `om`) when the online mask differs. New `HardwareId::LicenseRequest` and `parseLicenseRequest` overload, and `makeLicenseRequest(..., onlineComponents)` overloads. Old codes and old tools keep working (LM-53). |
+| ![feature] | Server PC lists (`allowed_hardware` table). When a license has a list, only listed hardware ids can lease. Unlisted PCs get `no_seats` (`reason: not_listed`), and a PC removed from the list can't renew. New admin commands `license.mjs allow --set ids` / `allow --clear` and `add --allow ids`, with max 250 ids. Snapshot and backup include the list. Existing instances must be redeployed (setup applies the schema first) (LM-53). |
 
 ## UI / UX
 

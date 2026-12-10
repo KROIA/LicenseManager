@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Vendor admin tool; with --json it is the interface of the License Management Tool (examples/LicenseManagerTool).
+import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
@@ -8,7 +9,8 @@ import path from 'node:path';
 import { classifyWranglerError, wranglerErrorText, coded, d1ExecuteArgs, ensureConfig, lastLines, validName, wranglerJs, root } from './instance.mjs';
 
 export const USAGE = `usage: license.mjs <command> [--instance NAME | --db NAME [--remote]] [--json] [--dry-run] [options]
-  add         [--seats N] [--from D] [--until D] [--data JSON] [--name TEXT]   new license (prints its id once); --hash H restores one
+  add         [--seats N | --allow ID,ID,..] [--from D] [--until D] [--data JSON] [--name TEXT]   new license (prints its id once); --hash H restores one
+                --allow: PC list (1-250 hardware ids, hex64), seats = number of ids
   list                                                                         licenses with seats in use
   snapshot                                                                     licenses, activations and releases (--json)
   activations --hash H                                                         activations and releases of one license
@@ -16,6 +18,7 @@ export const USAGE = `usage: license.mjs <command> [--instance NAME | --db NAME 
   seats       (--hash H | --id ID) --seats N
   validity    (--hash H | --id ID) [--from D] [--until D]                      empty value = open
   data        (--hash H | --id ID | --all) [--merge JSON] [--remove k1,k2]
+  allow       (--hash H | --id ID) (--set ID,ID,.. | --clear)                  PC list: only these hardware ids may activate; --set frees the others, seats = N
   free        (--hash H | --id ID) (--hardware HWID | --all)                   free seats (not counted as releases)
   An unknown license is not_found for every command that addresses one; without --json single-license commands print changed: N / freed: N / deleted: N or exit 1.
   delete      (--hash H | --id ID)                                             license, activations and releases
@@ -31,7 +34,7 @@ const OPTIONS = {
   data: { type: 'string' }, id: { type: 'string' }, hash: { type: 'string' }, hardware: { type: 'string' },
   merge: { type: 'string' }, remove: { type: 'string' }, all: { type: 'boolean', default: false },
   instance: { type: 'string' }, json: { type: 'boolean', default: false }, 'dry-run': { type: 'boolean', default: false },
-  'persist-to': { type: 'string' },
+  'persist-to': { type: 'string' }, allow: { type: 'string' }, set: { type: 'string' }, clear: { type: 'boolean', default: false },
 };
 export const parse = (argv) => {
   try { return parseArgs({ args: argv, allowPositionals: true, options: OPTIONS }); } catch (e) { throw new ArgError(e.message); }
@@ -84,6 +87,18 @@ const props = (text, what) => {
   }
   return d;
 };
+// PC list: 1..MAX_ALLOWED distinct hex64 hardware ids; returned as the SQL literal of a JSON array (read with json_each)
+const MAX_ALLOWED = 250;
+const idList = (text, what) => {
+  const ids = text.split(',');
+  if (ids.length > MAX_ALLOWED) bad(`${what}: at most ${MAX_ALLOWED} hardware ids`);
+  for (const i of ids) if (!/^[0-9a-f]{64}$/.test(i)) bad(`${what}: every hardware id must be 64 lowercase hex characters`);
+  if (new Set(ids).size !== ids.length) bad(`${what}: duplicate hardware id`);
+  return { n: ids.length, json: str(JSON.stringify(ids)) };
+};
+// the table is created on demand so that the commands also work on an instance deployed before the PC list existed
+const ALLOWED_DDL = readFileSync(path.join(root, 'schema.sql'), 'utf8').match(/CREATE TABLE IF NOT EXISTS allowed_hardware \([\s\S]*?\n\);/)[0]
+  .replace(/--.*$/gm, '').replace(/\s+/g, ' ') + ' ';
 const nowIso = (now) => now.toISOString().slice(0, 19);
 
 // ---- command plans: { sql, shape(resultsOfLastStatement) -> result object } ----
@@ -109,6 +124,7 @@ const docSql = (parts) => 'SELECT ' + parts.map(([name, sql, cols]) =>
 const LIC_COLS = ['hash', 'seats', 'inUse', 'validFrom', 'validUntil', 'revoked', 'data', 'createdAt', 'releases30d'];
 const ACT_COLS = ['hash', 'hardwareId', 'firstSeen', 'lastSeen'];
 const REL_COLS = ['hash', 'releasedAt'];
+const ALLOWED_COLS = ['hash', 'hardwareId'];
 const fixLic = (l) => ({ ...l, data: parseData(l.data), revoked: !!l.revoked });
 const doc = (entries) => rows(entries)[0] ?? {};
 const arr = (t) => (t ? JSON.parse(t) : []);
@@ -122,16 +138,19 @@ export function plan(cmd, o, { now = new Date(), randomId = generateLicenseId } 
   switch (cmd) {
     case 'add': {
       if (o.id !== undefined) bad('add does not take --id (the id is generated); use --hash to restore a license');
-      const seats = o.seats === undefined ? 1 : int(o.seats, '--seats');
+      if (o.allow !== undefined && o.seats !== undefined) bad('--seats and --allow exclude each other (the seats are the number of listed PCs)');
+      const allow = o.allow === undefined ? null : idList(o.allow, '--allow');
+      const seats = allow ? allow.n : o.seats === undefined ? 1 : int(o.seats, '--seats');
       if (seats < 1) bad('--seats must be at least 1');
       const data = o.data === undefined ? {} : props(o.data, '--data');
       const id = o.hash === undefined ? randomId() : null;
       const hash = id ? sha(id) : hashOf({ hash: o.hash });
       const from = date(o.from ?? ''), until = date(o.until ?? '');
       order(from, until);
-      const restore = id ? '' : `DELETE FROM activations WHERE license_hash = ${str(hash)} AND NOT EXISTS (SELECT 1 FROM licenses WHERE license_hash = ${str(hash)}); DELETE FROM releases WHERE license_hash = ${str(hash)} AND NOT EXISTS (SELECT 1 FROM licenses WHERE license_hash = ${str(hash)}); `;
+      const restore = id ? (allow ? ALLOWED_DDL : '') : ALLOWED_DDL + `DELETE FROM allowed_hardware WHERE license_hash = ${str(hash)} AND NOT EXISTS (SELECT 1 FROM licenses WHERE license_hash = ${str(hash)}); DELETE FROM activations WHERE license_hash = ${str(hash)} AND NOT EXISTS (SELECT 1 FROM licenses WHERE license_hash = ${str(hash)}); DELETE FROM releases WHERE license_hash = ${str(hash)} AND NOT EXISTS (SELECT 1 FROM licenses WHERE license_hash = ${str(hash)}); `;
       const sql = restore + `INSERT INTO licenses (license_hash, name, data, seats, valid_from, valid_until, created_at) VALUES (` +
-        [str(hash), str(o.name ?? ''), str(JSON.stringify(data)), seats, str(from), str(until), str(nowIso(now))].join(', ') + ')';
+        [str(hash), str(o.name ?? ''), str(JSON.stringify(data)), seats, str(from), str(until), str(nowIso(now))].join(', ') + ')' +
+        (allow ? `; INSERT INTO allowed_hardware (license_hash, hardware_id) SELECT ${str(hash)}, value FROM json_each(${allow.json})` : '');
       return { sql, id, hash, shape: () => (id ? { id, hash } : { hash }) };
     }
     case 'list':
@@ -141,8 +160,9 @@ export function plan(cmd, o, { now = new Date(), randomId = generateLicenseId } 
     l.valid_until, l.revoked FROM licenses l ORDER BY l.created_at` };
     // ponytail: one JSON value per table (D1's documented 2 MB value limit, unverified remotely); upgrade path: paginate by license_hash
     case 'snapshot':
-      return { sql: docSql([['licenses', LIST_SQL(since), LIC_COLS], ['activations', ACT_SQL(''), ACT_COLS], ['releases', REL_SQL(''), REL_COLS]]),
-        shape: (e) => { const d = doc(e); return { licenses: arr(d.licenses).map(fixLic), activations: arr(d.activations), releases: arr(d.releases) }; } };
+      return { sql: ALLOWED_DDL + docSql([['licenses', LIST_SQL(since), LIC_COLS], ['activations', ACT_SQL(''), ACT_COLS], ['releases', REL_SQL(''), REL_COLS],
+          ['allowed', 'SELECT license_hash AS hash, hardware_id AS hardwareId FROM allowed_hardware ORDER BY license_hash, hardware_id', ALLOWED_COLS]]),
+        shape: (e) => { const d = doc(e); return { licenses: arr(d.licenses).map(fixLic), activations: arr(d.activations), releases: arr(d.releases), allowed: arr(d.allowed) }; } };
     case 'activations': {
       const h = str(hashOf(o));
       const w = ` WHERE license_hash = ${h}`;
@@ -185,9 +205,24 @@ export function plan(cmd, o, { now = new Date(), randomId = generateLicenseId } 
       return { sql: `SELECT COUNT(*) AS known FROM licenses WHERE license_hash = ${h}; DELETE FROM activations WHERE license_hash = ${h}${extra} RETURNING 1 AS x`,
         shape: (e) => { if (e.length > 1 && !e[0].results?.[0]?.known) throw NOT_FOUND; return count(e, 'freed', true); } };
     }
+    case 'allow': {
+      const h = str(hashOf(o));
+      if (!o.clear === (o.set === undefined)) bad('allow needs --set ID,ID,.. or --clear (not both)');
+      const known = `EXISTS (SELECT 1 FROM licenses WHERE license_hash = ${h})`;
+      if (o.clear) {
+        return { sql: ALLOWED_DDL + `DELETE FROM allowed_hardware WHERE license_hash = ${h}; UPDATE licenses SET seats = seats WHERE license_hash = ${h} RETURNING 1 AS x`,
+          shape: (e) => { count(e, 'allowed'); return { allowed: 0 }; } };
+      }
+      const list = idList(o.set, '--set');
+      return { sql: ALLOWED_DDL + `DELETE FROM allowed_hardware WHERE license_hash = ${h}; ` +
+          `INSERT INTO allowed_hardware (license_hash, hardware_id) SELECT ${h}, value FROM json_each(${list.json}) WHERE ${known}; ` +
+          `DELETE FROM activations WHERE license_hash = ${h} AND ${known} AND hardware_id NOT IN (SELECT hardware_id FROM allowed_hardware WHERE license_hash = ${h}) RETURNING 1 AS x; ` +
+          `UPDATE licenses SET seats = ${list.n} WHERE license_hash = ${h} RETURNING 1 AS x`,
+        shape: (e) => { count(e, 'allowed'); return { allowed: list.n, freed: e.at(-2).results?.length ?? 0 }; } };
+    }
     case 'delete': {
       const h = str(hashOf(o));
-      return { sql: `DELETE FROM activations WHERE license_hash = ${h}; DELETE FROM releases WHERE license_hash = ${h}; DELETE FROM licenses WHERE license_hash = ${h} RETURNING 1 AS x`,
+      return { sql: ALLOWED_DDL + `DELETE FROM allowed_hardware WHERE license_hash = ${h}; DELETE FROM activations WHERE license_hash = ${h}; DELETE FROM releases WHERE license_hash = ${h}; DELETE FROM licenses WHERE license_hash = ${h} RETURNING 1 AS x`,
         shape: (e) => count(e, 'deleted') };
     }
     default: return bad(cmd ? `unknown command "${cmd}"` : 'no command given');

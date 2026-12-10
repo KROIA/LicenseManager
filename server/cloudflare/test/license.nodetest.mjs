@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -90,7 +90,7 @@ test('result shapes from wrangler results', () => {
   assert.deepEqual(l.licenses[0].data, { a: '1' });
   assert.equal(l.licenses[0].revoked, true);
   const s = P(['snapshot']).shape(rowsOf({ licenses: '[]', activations: '[{"hash":"h","hardwareId":"x","firstSeen":"a","lastSeen":"b"}]', releases: null }));
-  assert.deepEqual(s, { licenses: [], activations: [{ hash: 'h', hardwareId: 'x', firstSeen: 'a', lastSeen: 'b' }], releases: [] });
+  assert.deepEqual(s, { licenses: [], activations: [{ hash: 'h', hardwareId: 'x', firstSeen: 'a', lastSeen: 'b' }], releases: [], allowed: [] });
 });
 
 test('error mapping', () => {
@@ -314,4 +314,120 @@ test('product key examples shared with the C++ library', async () => {
     assert.equal(isKey, e.isKey, JSON.stringify(e.input));
     assert.equal(e.grouped, isKey ? groupLicenseId(id) : id, JSON.stringify(e.input));
   }
+});
+
+const ids = (n) => Array.from({ length: n }, (_, i) => i.toString(16).padStart(64, '0'));
+const A1 = ids(3).join(',');
+
+test('plan: allow, add --allow, delete, snapshot', () => {
+  const al = P(['allow', '--hash', H, '--set', A1]);
+  assert.match(al.sql, /^CREATE TABLE IF NOT EXISTS allowed_hardware \(.*\); DELETE FROM allowed_hardware WHERE license_hash = '/);
+  assert.match(al.sql, /INSERT INTO allowed_hardware .* FROM json_each\('\["0{64}","0{63}1","0{63}2"\]'\) WHERE EXISTS/);
+  assert.match(al.sql, /DELETE FROM activations WHERE .* NOT IN \(SELECT hardware_id FROM allowed_hardware .*RETURNING 1 AS x; UPDATE licenses SET seats = 3 WHERE .* RETURNING 1 AS x$/);
+  assert.deepEqual(al.shape([{}, {}, {}, { results: [{ x: 1 }, { x: 1 }] }, { results: [{ x: 1 }] }]), { allowed: 3, freed: 2 });
+  assert.throws(() => al.shape([{}, {}, {}, { results: [] }, { results: [] }]), (e) => e.code === 'not_found');
+  const cl = P(['allow', '--hash', H, '--clear']);
+  assert.match(cl.sql, /DELETE FROM allowed_hardware WHERE license_hash = '.*'; UPDATE licenses SET seats = seats/);
+  assert.deepEqual(cl.shape([{}, {}, { results: [{ x: 1 }] }]), { allowed: 0 });
+  assert.throws(() => cl.shape([{}, {}, { results: [] }]), (e) => e.code === 'not_found');
+
+  const a = P(['add', '--allow', A1]);
+  assert.match(a.sql, /^CREATE TABLE IF NOT EXISTS allowed_hardware .*INSERT INTO licenses .* VALUES \('[0-9a-f]{64}', '', '\{\}', 3, .*; INSERT INTO allowed_hardware \(license_hash, hardware_id\) SELECT '[0-9a-f]{64}', value FROM json_each\(/);
+  assert.match(P(['add', '--hash', H, '--allow', ids(1)[0]]).sql, /DELETE FROM allowed_hardware WHERE license_hash = .* AND NOT EXISTS/);
+  assert.match(P(['add', '--hash', H]).sql, /DELETE FROM allowed_hardware WHERE license_hash = .* AND NOT EXISTS/);
+  assert.doesNotMatch(P(['add']).sql, /allowed_hardware/);
+  assert.match(P(['delete', '--hash', H]).sql, /DELETE FROM allowed_hardware WHERE license_hash = '.*'; DELETE FROM activations/);
+  assert.match(P(['snapshot']).sql, /^CREATE TABLE IF NOT EXISTS allowed_hardware [\s\S]*AS allowed/);
+  assert.deepEqual(P(['snapshot']).shape(rowsOf({ allowed: '[{"hash":"h","hardwareId":"x"}]' })).allowed, [{ hash: 'h', hardwareId: 'x' }]);
+});
+
+test('allow validation errors are bad_argument', () => {
+  bad(['allow', '--hash', H]);
+  bad(['allow', '--hash', H, '--set', A1, '--clear']);
+  bad(['allow', '--set', A1]);
+  bad(['allow', '--hash', H, '--set', '']);
+  bad(['allow', '--hash', H, '--set', 'zz'], /64 lowercase hex/);
+  bad(['allow', '--hash', H, '--set', ids(1)[0].toUpperCase().replace(/0/g, 'A')]);
+  bad(['allow', '--hash', H, '--set', ids(1)[0] + ',' + ids(1)[0]], /duplicate/);
+  bad(['allow', '--hash', H, '--set', ids(1)[0] + ',']);
+  bad(['allow', '--hash', H, '--set', ids(251).join(',')], /at most 250/);
+  assert.doesNotThrow(() => P(['allow', '--hash', H, '--set', ids(250).join(',')]));
+  bad(['add', '--allow', A1, '--seats', '2'], /exclude/);
+  bad(['add', '--allow', 'nothex']);
+  bad(['add', '--allow', ids(251).join(',')], /at most 250/);
+});
+
+test('command line length with 250 ids', () => {
+  const list = ids(250).join(',');
+  const tool = ['allow', '--id', 'K7QMD4TXRB9HWPN2CFGV6JYAE', '--set', list, '--json'].join(' ');
+  const r = execute('allow', { id: 'K7QMD4TXRB9HWPN2CFGV6JYAE', set: list, json: true, 'dry-run': true });
+  const wrangler = [process.execPath, ...r.args].map((x) => JSON.stringify(x)).join(' ');
+  console.log(`# allow with 250 ids: tool command line ${tool.length} chars, wrangler command line ${wrangler.length} chars`);
+  assert.ok(tool.length < 20000 && wrangler.length < 24000);
+});
+
+test('PC list against a local D1 (also on an old 3-table database)', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lic-allow-'));
+  try {
+    const wr = fileURLToPath(new URL('../node_modules/wrangler/bin/wrangler.js', import.meta.url));
+    const env = { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' };
+    const sql = (q) => execFileSync(process.execPath, [wr, 'd1', 'execute', 'license-db', '--local', '--persist-to', dir, '--command', q, '--yes', '--json'], { encoding: 'utf8', env, stdio: 'pipe' });
+    const rowsq = (q) => JSON.parse(sql(q)).at(-1).results;
+    // old schema: no allowed_hardware
+    const old = readFileSync(fileURLToPath(new URL('../schema.sql', import.meta.url)), 'utf8').replace(/CREATE TABLE IF NOT EXISTS allowed_hardware[\s\S]*?\r?\n\);\r?\n/, '');
+    assert.doesNotMatch(old, /allowed_hardware/);
+    const f = path.join(dir, 'old.sql');
+    writeFileSync(f, old);
+    execFileSync(process.execPath, [wr, 'd1', 'execute', 'license-db', '--local', '--persist-to', dir, '--file', f, '--yes'], { env, stdio: 'pipe' });
+    const j = (...a) => { const r = run([...a, '--json', '--persist-to', dir]); return { status: r.status, out: JSON.parse(r.stdout) }; };
+    const okj = (...a) => { const r = j(...a); assert.equal(r.status, 0, JSON.stringify(r.out)); return r.out; };
+    const [x, y, z] = ids(3);
+
+    // snapshot on the old DB creates the table and has an empty allowed part
+    assert.deepEqual(okj('snapshot').allowed, []);
+
+    const a = okj('add', '--allow', `${x},${y}`);
+    let l = okj('list').licenses.find((q) => q.hash === a.hash);
+    assert.equal(l.seats, 2);
+    assert.deepEqual(okj('snapshot').allowed, [{ hash: a.hash, hardwareId: x }, { hash: a.hash, hardwareId: y }]);
+
+    // allow --set: frees activations of unlisted ids, seats = N, old rows replaced
+    sql(`INSERT INTO activations VALUES ('${a.hash}', '${x}', 'a', 'b'), ('${a.hash}', '${y}', 'a', 'b'), ('${a.hash}', '${H}', 'a', 'b')`);
+    assert.deepEqual(okj('allow', '--hash', a.hash, '--set', `${y},${z}`), { ok: true, allowed: 2, freed: 2 });
+    assert.deepEqual(rowsq(`SELECT hardware_id AS h FROM activations WHERE license_hash = '${a.hash}'`).map((q) => q.h), [y]);
+    assert.deepEqual(okj('snapshot').allowed.map((q) => q.hardwareId).sort(), [y, z]);
+    assert.deepEqual(okj('allow', '--id', a.id, '--set', x), { ok: true, allowed: 1, freed: 1 });
+    assert.equal(okj('list').licenses.find((q) => q.hash === a.hash).seats, 1);
+
+    // another license is untouched
+    const b = okj('add', '--allow', z);
+    okj('allow', '--hash', a.hash, '--set', `${x},${y}`);
+    assert.equal(okj('snapshot').allowed.filter((q) => q.hash === b.hash).length, 1);
+
+    // clear
+    assert.deepEqual(okj('allow', '--hash', a.hash, '--clear'), { ok: true, allowed: 0 });
+    assert.equal(okj('snapshot').allowed.filter((q) => q.hash === a.hash).length, 0);
+    assert.equal(okj('list').licenses.find((q) => q.hash === a.hash).seats, 2); // clear keeps the seats
+
+    // not_found: nothing is written
+    const nf = 'e'.repeat(64);
+    for (const c of [['--set', x], ['--clear']]) { const r = j('allow', '--hash', nf, ...c); assert.equal(r.status, 1); assert.equal(r.out.error, 'not_found'); }
+    assert.equal(rowsq(`SELECT COUNT(*) AS n FROM allowed_hardware WHERE license_hash = '${nf}'`)[0].n, 0);
+
+    // delete and restore clean the list
+    assert.deepEqual(okj('delete', '--hash', b.hash), { ok: true, deleted: 1 });
+    assert.equal(rowsq(`SELECT COUNT(*) AS n FROM allowed_hardware WHERE license_hash = '${b.hash}'`)[0].n, 0);
+    sql(`INSERT INTO allowed_hardware VALUES ('${nf}', '${x}')`);
+    okj('add', '--hash', nf);
+    assert.equal(rowsq(`SELECT COUNT(*) AS n FROM allowed_hardware WHERE license_hash = '${nf}'`)[0].n, 0);
+    okj('add', '--hash', 'd'.repeat(64), '--allow', x);
+    assert.equal(j('add', '--hash', 'd'.repeat(64), '--allow', y).out.error, 'bad_argument'); // exists: list not replaced
+    assert.deepEqual(okj('snapshot').allowed.filter((q) => q.hash === 'd'.repeat(64)).map((q) => q.hardwareId), [x]);
+
+    // 250 ids through the real wrangler
+    const big = okj('add', '--allow', ids(250).join(','));
+    assert.equal(okj('list').licenses.find((q) => q.hash === big.hash).seats, 250);
+    assert.equal(rowsq(`SELECT COUNT(*) AS n FROM allowed_hardware WHERE license_hash = '${big.hash}'`)[0].n, 250);
+    assert.deepEqual(okj('allow', '--hash', big.hash, '--set', ids(250).reverse().join(',')), { ok: true, allowed: 250, freed: 0 });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

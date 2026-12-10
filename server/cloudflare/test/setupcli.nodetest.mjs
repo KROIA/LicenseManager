@@ -392,3 +392,24 @@ test('--login streams wrangler output to stderr in JSON mode; deploy hint only w
     assert.doesNotMatch(again.message, /workers\.dev subdomain/);
   });
 });
+
+test('every deploy applies schema.sql first; a failed schema step prevents the deploy (the Worker needs allowed_hardware)', async () => {
+  const name = uniq();
+  await withInstance(name, async () => {
+    const idx = (st, f) => st.calls.findIndex(f);
+    const isSchema = (c) => c.sub[0] === 'd1' && c.sub[1] === 'execute' && c.sub.includes('schema.sql');
+    // first setup, plain redeploy and a redeploy with changed settings (the tool's "Change settings") all run the same steps
+    for (const extra of [[], [], ['--lease-days', '7']]) {
+      process.env.LM_SIGNING_KEY_PEM = keys.privatePem;
+      process.env.LM_APP_KEY_HEX = APP;
+      const st = stub({ db: name + '-db' });
+      assert.equal((await exec(['--name', name, '--yes', '--keys-env', '--json', ...extra], st)).code, 0);
+      assert.ok(idx(st, isSchema) >= 0 && idx(st, isSchema) < idx(st, (c) => c.sub[0] === 'deploy'), extra.join(' '));
+    }
+    process.env.LM_SIGNING_KEY_PEM = keys.privatePem;
+    process.env.LM_APP_KEY_HEX = APP;
+    const bad = stub({ db: name + '-db', failAt: 'd1 execute', failOut: JSON.stringify({ error: { text: 'boom' } }) });
+    assert.equal((await exec(['--name', name, '--yes', '--keys-env', '--json'], bad)).code, 1);
+    assert.ok(!bad.calls.some((c) => c.sub[0] === 'deploy'));
+  });
+});

@@ -15,6 +15,12 @@ CREATE TABLE IF NOT EXISTS activations (
   last_seen    TEXT NOT NULL,
   PRIMARY KEY (license_hash, hardware_id)
 );
+-- optional PC list of a license; no rows = any PC (up to the seats)
+CREATE TABLE IF NOT EXISTS allowed_hardware (
+  license_hash TEXT NOT NULL,
+  hardware_id  TEXT NOT NULL,
+  PRIMARY KEY (license_hash, hardware_id)
+);
 CREATE TABLE IF NOT EXISTS releases (
   license_hash TEXT NOT NULL,
   released_at  TEXT NOT NULL
