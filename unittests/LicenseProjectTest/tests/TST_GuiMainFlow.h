@@ -7,6 +7,7 @@
 #include "ToolWindow.h"
 
 #include <QFile>
+#include <QHeaderView>
 #include <QInputDialog>
 #include <QComboBox>
 #include <QListWidget>
@@ -31,6 +32,7 @@ public:
 		: Test("TST_GuiMainFlow")
 	{
 		ADD_TEST(TST_GuiMainFlow::newProjectInTempFolder);
+		ADD_TEST(TST_GuiMainFlow::licenseListSortsAndMarksExpired);
 		ADD_TEST(TST_GuiMainFlow::issueTypoReissueDelete);
 		ADD_TEST(TST_GuiMainFlow::lockAndUnlock);
 		ADD_TEST(TST_GuiMainFlow::wheelScrollsNotCombos);
@@ -104,6 +106,39 @@ private:
 		for (const char* page : {"Licenses", "Checks", "Customers", "Overview"})
 			TEST_ASSERT_M(G::clickListItem(list, page), page);
 		TEST_ASSERT(shown(win.overviewPage()));
+	}
+
+	TEST_FUNCTION(licenseListSortsAndMarksExpired)
+	{
+		TEST_START;
+		using namespace GuiTest;
+		Project p(baseDoc(false));
+		TEST_ASSERT(p.ok);
+		auto add = [&](const char* hash, const char* tpl, const char* until) {
+			LicenseTool::LicenseRecord r;
+			r.hash = hash;
+			r.kind = "offline";
+			r.templateName = tpl;
+			r.validUntil = until;
+			p.doc().licenses.append(r);
+		};
+		add("h1", "Beta", "2001-01-01T23:59:59");
+		add("h2", "alpha", "");
+		add("h3", "Gamma", "2999-01-01T23:59:59");
+		LicensesPage page(&p.session);
+		TEST_ASSERT(present(page));
+		QTableWidget* table = get<QTableWidget>(&page, "licensesTable");
+		auto col = [&](int c) { QStringList s; for (int r = 0; r < table->rowCount(); ++r) s << table->item(r, c)->text(); return s; };
+		TEST_ASSERT(table->rowCount() == 3);
+		table->horizontalHeader()->setSortIndicator(1, Qt::AscendingOrder);   // what a header click does
+		TEST_ASSERT_M(col(1) == QStringList({"alpha", "Beta", "Gamma"}), col(1).join(",").toStdString());
+		table->horizontalHeader()->setSortIndicator(3, Qt::DescendingOrder);   // "no end" counts as the latest
+		TEST_ASSERT_M(col(1) == QStringList({"alpha", "Gamma", "Beta"}), col(1).join(",").toStdString());
+		// expired is red, the others keep the default colour
+		const int expiredRow = col(1).indexOf("Beta");
+		TEST_ASSERT(table->item(expiredRow, 4)->text().contains("Expired", Qt::CaseInsensitive));
+		TEST_ASSERT(table->item(expiredRow, 4)->data(Qt::ForegroundRole).isValid());
+		TEST_ASSERT(!table->item(col(1).indexOf("Gamma"), 4)->data(Qt::ForegroundRole).isValid());
 	}
 
 	TEST_FUNCTION(issueTypoReissueDelete)

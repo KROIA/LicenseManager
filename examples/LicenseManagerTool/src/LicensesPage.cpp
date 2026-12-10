@@ -22,8 +22,10 @@
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QStyledItemDelegate>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSplitter>
@@ -35,6 +37,64 @@ using LicenseManager::License;
 using PageUtil::label;
 
 static const int kHashRole = Qt::UserRole;
+static const int kSortRole = Qt::UserRole + 1;    // sort key when the text does not sort right (seats, dates)
+static const int kSeatsRole = Qt::UserRole + 2;   // QPoint(in use, seats) of a server reading: drawn as a bar
+
+namespace
+{
+	struct SortItem : QTableWidgetItem
+	{
+		using QTableWidgetItem::QTableWidgetItem;
+		bool operator<(const QTableWidgetItem& o) const override
+		{
+			const QVariant a = data(kSortRole), b = o.data(kSortRole);
+			if (a.isValid() && b.isValid())
+				return a.toString() < b.toString();
+			return text().compare(o.text(), Qt::CaseInsensitive) < 0;
+		}
+	};
+
+	// Seats in use as a bar: empty when all seats are free, full when none is; the "in use / seats" text on top.
+	struct SeatsDelegate : QStyledItemDelegate
+	{
+		using QStyledItemDelegate::QStyledItemDelegate;
+		QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override
+		{
+			const QSize s = QStyledItemDelegate::sizeHint(option, index);
+			return index.data(kSeatsRole).isValid() ? QSize(qMax(s.width() + 24, 90), s.height()) : s;
+		}
+		void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override
+		{
+			const QVariant v = index.data(kSeatsRole);
+			if (!v.isValid())
+				return QStyledItemDelegate::paint(p, option, index);
+			const QPoint s = v.toPoint();
+			QStyleOptionViewItem opt(option);
+			initStyleOption(&opt, index);
+			opt.text.clear();
+			opt.widget->style()->drawControl(QStyle::CE_ItemViewItem, &opt, p, opt.widget);   // background, selection
+			const QRect bar = option.rect.adjusted(4, 4, -4, -4);
+			QColor accent = option.palette.highlight().color();
+			p->save();
+			p->setRenderHint(QPainter::Antialiasing);
+			p->setPen(accent);
+			p->setBrush(Qt::NoBrush);
+			p->drawRoundedRect(QRectF(bar).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
+			if (s.y() > 0 && s.x() > 0)
+			{
+				accent.setAlpha(110);
+				QRectF fill(bar);
+				fill.setWidth(bar.width() * qMin(1.0, double(s.x()) / s.y()));
+				p->setPen(Qt::NoPen);
+				p->setBrush(accent);
+				p->drawRoundedRect(fill.adjusted(1, 1, -1, -1), 2, 2);
+			}
+			p->setPen(option.palette.color(option.state & QStyle::State_Selected ? QPalette::HighlightedText : QPalette::Text));
+			p->drawText(bar, Qt::AlignCenter, index.data().toString());
+			p->restore();
+		}
+	};
+}
 
 static QString customerLabel(const ProjectDocument& doc, const QString& id)
 {
@@ -93,6 +153,12 @@ LicensesPage::LicensesPage(Session* session, QWidget* parent)
 	m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
 	m_table->horizontalHeader()->setMinimumSectionSize(70);
 	m_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	m_table->setItemDelegateForColumn(2, new SeatsDelegate(m_table));
+	// Click a header to sort (again: reverse). No indicator at first: the list keeps its own order.
+	m_table->horizontalHeader()->setSectionsClickable(true);
+	m_table->horizontalHeader()->setSortIndicatorShown(true);
+	m_table->horizontalHeader()->setSortIndicator(-1, Qt::AscendingOrder);
+	connect(m_table->horizontalHeader(), &QHeaderView::sortIndicatorChanged, this, [this]() { fillList(); });
 	m_count = label(QString(), "muted", false);
 	m_readAt = label(QString(), "muted", false);
 	m_notice = label(QString(), "muted");
@@ -299,8 +365,12 @@ void LicensesPage::fillList()
 			continue;
 		const QString until = sv ? sv->validUntil : (l ? l->validUntil : QString());
 		QString seats = "-";
+		double seatsKey = -1;
 		if (sv)
+		{
 			seats = QString("%1 / %2").arg(sv->inUse).arg(sv->seats);
+			seatsKey = sv->seats > 0 ? double(sv->inUse) / sv->seats : 0;
+		}
 		else if (l && rowKind == "online")
 			seats = QString::number(l->seats);
 		const QString linkText = r.link == static_cast<int>(LinkState::linked) ? "Linked"
@@ -311,16 +381,29 @@ void LicensesPage::fillList()
 		const QStringList cells = {who, tpl, seats, until.isEmpty() ? "no end" : PageUtil::dateOnly(until), stateText(info), linkText};
 		for (int col = 0; col < cells.size(); ++col)
 		{
-			QTableWidgetItem* it = new QTableWidgetItem(cells.at(col));
+			QTableWidgetItem* it = new SortItem(cells.at(col));
 			it->setData(kHashRole, r.hash);
 			if (col == 2)
+			{
 				it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+				it->setData(kSortRole, QString::asprintf("%012.6f", seatsKey + 1));
+				if (sv)
+					it->setData(kSeatsRole, QPoint(sv->inUse, sv->seats));
+			}
+			if (col == 3)
+				it->setData(kSortRole, until.isEmpty() ? QString("9999") : until);
+			if (col == 4 && info.state == LicenseState::expired)
+				it->setForeground(QColor(m_table->palette().base().color().lightness() < 128 ? "#ff7b72" : "#b3261e"));   // Theme "crit"
 			m_table->setItem(row, col, it);
 		}
-		if (r.hash == m_selected)
-			selectRow = row;
 		++shown;
 	}
+	const QHeaderView* header = m_table->horizontalHeader();
+	if (header->sortIndicatorSection() >= 0 && header->sortIndicatorSection() < m_table->columnCount())
+		m_table->sortItems(header->sortIndicatorSection(), header->sortIndicatorOrder());
+	for (int row = 0; row < m_table->rowCount() && selectRow < 0; ++row)
+		if (m_table->item(row, 0)->data(kHashRole).toString() == m_selected)
+			selectRow = row;
 	if (selectRow < 0 && m_table->rowCount() > 0 && !m_showMissing)
 	{
 		selectRow = 0;
