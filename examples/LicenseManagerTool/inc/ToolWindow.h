@@ -34,6 +34,7 @@ public:
 	void setDark(bool dark);
 	// Shows a page of the open project (also used by --screenshots).
 	void showPage(int page);
+	void openStartupPath(const QString& path);   // command line / file association: a missing file is reported, the window stays on the start page
 	CustomersPage* customersPage() { return m_customers; }
 	LicensesPage* licensesPage() { return m_licenses; }
 	PropertiesPage* propertiesPage() { return m_properties; }

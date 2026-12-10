@@ -20,4 +20,8 @@ namespace LicenseTool
 	QString defaultProjectPath(const QString& folder, const QString& name);
 	// Appends ".lmproj" when the path has no suffix of that kind.
 	QString withProjectSuffix(const QString& path);
+
+	// The .lmproj path from the command line (args as QCoreApplication::arguments(), program name first):
+	// the first argument that does not start with '-'. Empty when there is none or it is no .lmproj file.
+	QString projectPathFromArguments(const QStringList& args);
 }

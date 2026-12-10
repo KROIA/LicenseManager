@@ -1,9 +1,11 @@
 #include "AppSettingsImpl.h"
 #include "Screenshots.h"
+#include "ToolRules.h"
 #include "ToolWindow.h"
 
 #include <QApplication>
 #include <QStringList>
+#include <QTimer>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -34,5 +36,8 @@ int main(int argc, char* argv[])
 	prefs.load();
 	ToolWindow window(prefs);
 	window.show();
+	const QString startPath = LicenseTool::projectPathFromArguments(args);
+	if (!startPath.isEmpty())
+		QTimer::singleShot(0, &window, [&window, startPath]() { window.openStartupPath(startPath); });   // after the window is up
 	return app.exec();
 }

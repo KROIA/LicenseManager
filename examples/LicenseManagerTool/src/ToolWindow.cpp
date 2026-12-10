@@ -32,6 +32,8 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -46,7 +48,12 @@ ToolWindow::ToolWindow(Preferences& prefs, QWidget* parent)
 	: QMainWindow(parent), m_prefs(prefs)
 {
 	setWindowTitle("License Manager Tool");
-	resize(1280, 800);
+	// Fits a 1366x768 screen; a page that needs more room scrolls (see the scroll areas around the pages).
+	setMinimumSize(900, 600);
+	{
+		const QRect avail = screen() ? screen()->availableGeometry() : QRect(0, 0, 1280, 800);
+		resize(qMin(1200, avail.width() - 40), qMin(760, avail.height() - 40));
+	}
 
 	m_root = new QStackedWidget;
 	m_start = new WelcomePage;
@@ -166,7 +173,12 @@ void ToolWindow::buildProjectView(QWidget* view)
 		case Code: page = new CodePage(&m_session); break;
 		default: page = new PlaceholderPage(kPageNames[i], stage[i]); break;
 		}
-		m_pages->addWidget(page);
+		// A page keeps at least its minimum size: a smaller window scrolls instead of squeezing its rows together.
+		QScrollArea* scroll = new QScrollArea;
+		scroll->setWidgetResizable(true);
+		scroll->setFrameShape(QFrame::NoFrame);
+		scroll->setWidget(page);
+		m_pages->addWidget(scroll);
 	}
 	m_licenses->setPreferences(&m_prefs);
 	m_licenses->setOnline(m_online);
@@ -568,6 +580,14 @@ void ToolWindow::openPath(const QString& path)
 {
 	if (confirmLeave())
 		unlock(path);
+}
+
+void ToolWindow::openStartupPath(const QString& path)
+{
+	if (!QFileInfo(path).isFile())
+		QMessageBox::warning(this, "Open project", "The project file was not found or cannot be read:\n" + path);
+	else
+		openPath(path);
 }
 
 bool ToolWindow::unlock(const QString& path)

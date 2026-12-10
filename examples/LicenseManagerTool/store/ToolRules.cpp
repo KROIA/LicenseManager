@@ -87,4 +87,12 @@ namespace LicenseTool
 	{
 		return path.endsWith(".lmproj", Qt::CaseInsensitive) ? path : path + ".lmproj";
 	}
+
+	QString projectPathFromArguments(const QStringList& args)
+	{
+		for (int i = 1; i < args.size(); ++i)
+			if (!args.at(i).startsWith('-'))
+				return args.at(i).endsWith(".lmproj", Qt::CaseInsensitive) ? args.at(i) : QString();
+		return QString();
+	}
 }

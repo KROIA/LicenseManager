@@ -21,10 +21,12 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\LicenseManagerTool.exe
 SetupIconFile=..\examples\LicenseManagerTool\AppIcon.ico
+ChangesAssociations=yes
 LicenseFile={#SourcePath}..\LICENSE
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop icon"; Flags: unchecked
+Name: "assoc"; Description: "Open .lmproj files with the License Manager Tool"
 
 [InstallDelete]
 ; an upgrade must not mix the files of two bundled Node.js/npm versions
@@ -36,6 +38,12 @@ Source: "..\build\installer\stage\*"; DestDir: "{app}"; Flags: recursesubdirs cr
 [Icons]
 Name: "{group}\License Management Tool"; Filename: "{app}\LicenseManagerTool.exe"
 Name: "{autodesktop}\License Management Tool"; Filename: "{app}\LicenseManagerTool.exe"; Tasks: desktopicon
+
+[Registry]
+Root: HKA; Subkey: "Software\Classes\.lmproj"; ValueType: string; ValueName: ""; ValueData: "LicenseManagerTool.Project"; Flags: uninsdeletevalue; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\LicenseManagerTool.Project"; ValueType: string; ValueName: ""; ValueData: "License Manager project"; Flags: uninsdeletekey; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\LicenseManagerTool.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\LicenseManagerTool.exe,0"; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\LicenseManagerTool.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\LicenseManagerTool.exe"" ""%1"""; Tasks: assoc
 
 [Run]
 Filename: "{app}\LicenseManagerTool.exe"; Description: "Start the License Management Tool"; Flags: nowait postinstall skipifsilent

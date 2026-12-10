@@ -18,6 +18,7 @@ public:
 		ADD_TEST(TST_ToolRules::gitCheck);
 		ADD_TEST(TST_ToolRules::recent);
 		ADD_TEST(TST_ToolRules::fileNames);
+		ADD_TEST(TST_ToolRules::arguments);
 	}
 
 private:
@@ -74,6 +75,16 @@ private:
 		TEST_ASSERT(defaultProjectPath("C:/Docs", "  ") == "C:/Docs/project.lmproj");
 		TEST_ASSERT(withProjectSuffix("x") == "x.lmproj");
 		TEST_ASSERT(withProjectSuffix("x.LMPROJ") == "x.LMPROJ");
+	}
+
+	TEST_FUNCTION(arguments)
+	{
+		TEST_START;
+		using namespace LicenseTool;
+		TEST_ASSERT(projectPathFromArguments({"tool.exe"}).isEmpty());
+		TEST_ASSERT(projectPathFromArguments({"tool.exe", "C:/a b/x.lmproj"}) == "C:/a b/x.lmproj");
+		TEST_ASSERT(projectPathFromArguments({"tool.exe", "--flag", "X.LMPROJ"}) == "X.LMPROJ");
+		TEST_ASSERT(projectPathFromArguments({"tool.exe", "notes.txt", "x.lmproj"}).isEmpty());   // only the first argument counts
 	}
 };
 
