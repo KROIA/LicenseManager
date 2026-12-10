@@ -868,9 +868,9 @@ private:
 		TEST_ASSERT(st(record("2030-01-01", "2020-01-01")).state == LicenseState::expired);
 		TEST_ASSERT(st(record("2027-01-01", "2028-01-01")).state == LicenseState::notYetValid);
 		// expiring: within 30 days
-		LicenseTool::StateInfo e = st(record("", "2026-06-20"));
-		TEST_ASSERT(e.state == LicenseState::expiring && e.daysLeft == 19);
-		TEST_ASSERT(LicenseTool::stateText(e) == "Expiring in 19 days");
+		LicenseTool::StateInfo e = st(record("", "2026-06-20")); // date-only end is inclusive: through 06-20 is 20 days from 06-01
+		TEST_ASSERT(e.state == LicenseState::expiring && e.daysLeft == 20);
+		TEST_ASSERT(LicenseTool::stateText(e) == "Expiring in 20 days");
 		TEST_ASSERT(st(record("", "2026-07-01T12:00:00")).state == LicenseState::expiring);   // exactly 30 days
 		TEST_ASSERT(st(record("", "2026-07-01T12:00:01")).state == LicenseState::active);
 		TEST_ASSERT(st(record("", "2026-07-15")).state == LicenseState::active);

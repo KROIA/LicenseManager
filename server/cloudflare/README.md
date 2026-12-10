@@ -116,7 +116,7 @@ All bodies are JSON, max 2 KB. Errors are `{"error":"<code>"}`.
 
 Anything else: 404 `not_found`.
 
-Lease `validUntil` = the earlier of the entitlement end and now + `LEASE_DAYS`. Times are UTC `YYYY-MM-DDTHH:MM:SS`.
+Lease `validUntil` = the earlier of the entitlement end and now + `LEASE_DAYS`. Times are UTC `YYYY-MM-DDTHH:MM:SS`. A date-only entitlement end (`valid_until`) is inclusive: it means `T23:59:59` of that day, a date-only start `T00:00:00`.
 
 ## Free-plan limits
 

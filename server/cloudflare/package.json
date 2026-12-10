@@ -6,7 +6,7 @@
   "scripts": {
     "test": "vitest run",
     "fixture": "node scripts/make-fixture.mjs",
-    "test:setup": "node --test test/setup.nodetest.mjs test/license.nodetest.mjs test/setupcli.nodetest.mjs",
+    "test:setup": "node --test test/setup.nodetest.mjs test/license.nodetest.mjs test/normalize.nodetest.mjs test/setupcli.nodetest.mjs",
     "dev:server": "node scripts/dev-server.mjs"
   },
   "devDependencies": {

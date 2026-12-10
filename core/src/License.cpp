@@ -41,8 +41,8 @@ namespace LicenseManager
 	static std::string string_to_signature(const std::string& base64_signature);
 	static std::string sha256_hex(const std::string& data);
 	static std::string current_iso_datetime();
-	static std::string normalize_iso(const std::string& iso);
-	static bool iso_to_unix(const std::string& iso, std::int64_t& out);
+	static std::string normalize_iso(const std::string& iso, bool endOfDay);
+	static bool iso_to_unix(const std::string& iso, std::int64_t& out, bool endOfDay = false);
 	static std::int64_t session_floor();
 	static QString qs(const std::string& s);
 	static std::string ss(const QString& s);
@@ -394,7 +394,7 @@ namespace LicenseManager
 		std::int64_t fromUnix = 0, untilUnix = 0;
 		if (!m_validFrom.empty() && !iso_to_unix(m_validFrom, fromUnix))
 			return VerificationResult::malformed;
-		if (!m_validUntil.empty() && !iso_to_unix(m_validUntil, untilUnix))
+		if (!m_validUntil.empty() && !iso_to_unix(m_validUntil, untilUnix, true))
 			return VerificationResult::malformed;
 
 		// 3) Clock. The floor is signed evidence that time has passed (issuedAt)
@@ -433,9 +433,9 @@ namespace LicenseManager
 		return VerificationResult::valid;
 	}
 
-	bool License::isoToUnix(const std::string& iso, std::int64_t& out)
+	bool License::isoToUnix(const std::string& iso, std::int64_t& out, bool endOfDay)
 	{
-		return iso_to_unix(iso, out);
+		return iso_to_unix(iso, out, endOfDay);
 	}
 
 	std::string License::toString(VerificationResult result)
@@ -1129,9 +1129,9 @@ namespace LicenseManager
 
 	// "YYYY-MM-DD[T| ]HH:MM:SS" or "YYYY-MM-DD" (UTC) to Unix seconds. Strict: exactly
 	// the normalized 19-character form, year 1970..9999, valid calendar date.
-	bool iso_to_unix(const std::string& iso, std::int64_t& out)
+	bool iso_to_unix(const std::string& iso, std::int64_t& out, bool endOfDay)
 	{
-		std::string s = normalize_iso(iso);
+		std::string s = normalize_iso(iso, endOfDay);
 		if (s.size() != 19)
 			return false;
 		for (size_t i = 0; i < s.size(); ++i)
@@ -1180,10 +1180,11 @@ namespace LicenseManager
 	}
 
 	// Normalize an ISO-ish timestamp for lexicographic comparison. A bare date
-	// ("YYYY-MM-DD") is padded to the start of that day, and a space separator is
+	// ("YYYY-MM-DD") is padded to the start of that day (endOfDay: 23:59:59, so a
+	// date-only validUntil is inclusive), and a space separator is
 	// treated like the 'T' separator. Zero-padded ISO-8601 sorts chronologically
 	// as plain text, so string comparison is a correct ordering.
-	std::string normalize_iso(const std::string& iso)
+	std::string normalize_iso(const std::string& iso, bool endOfDay)
 	{
 		if (iso.empty())
 			return iso;
@@ -1192,7 +1193,7 @@ namespace LicenseManager
 			if (c == ' ')
 				c = 'T';
 		if (s.size() == 10)   // date only
-			s += "T00:00:00";
+			s += endOfDay ? "T23:59:59" : "T00:00:00";
 		return s;
 	}
 }

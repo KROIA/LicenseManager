@@ -24,7 +24,7 @@ Payload keys (all signed, so editing any of them invalidates the license):
 * **name:** License display name.
 * **licenseData:** Stores the application specific license informations.
 * **hardwareId:** Node-lock fingerprint (empty = not bound to a machine).
-* **validFrom / validUntil:** ISO-8601 validity window (empty = unbounded).
+* **validFrom / validUntil:** ISO-8601 validity window (empty = unbounded). A date-only `validFrom` starts at `00:00:00` UTC; a date-only `validUntil` is inclusive and ends at `23:59:59` UTC of that day (`2026-12-31` is valid through all of 2026-12-31).
 * **issuedAt:** UTC `YYYY-MM-DDTHH:MM:SS`. Set by the first `signLicense()` and kept when re-signing.
 * **nonce:** Only used by online-issued licenses, empty otherwise.
 * **wrappedKey:** Application key encrypted for one machine (empty if unused). See [Hardening, layer 10](Hardening.md#10-derived-secret-non-boolean-verification--the-key-technique).

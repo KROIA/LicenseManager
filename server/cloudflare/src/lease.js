@@ -13,10 +13,10 @@ export async function sha256Hex(text) {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// '2026-01-01' -> '2026-01-01T00:00:00'; space separator -> 'T'. Fixed format 'YYYY-MM-DDTHH:MM:SS'.
-export function normalizeTime(s) {
+// '2026-01-01' -> '2026-01-01T00:00:00' ('...T23:59:59' with endOfDay: an inclusive end date); space separator -> 'T'.
+export function normalizeTime(s, endOfDay = false) {
   s = s.trim().replace(' ', 'T');
-  return s.length === 10 ? s + 'T00:00:00' : s;
+  return s.length === 10 ? s + (endOfDay ? 'T23:59:59' : 'T00:00:00') : s;
 }
 export const isoSeconds = (date) => date.toISOString().slice(0, 19);
 
@@ -41,7 +41,7 @@ export async function wrapKey(appKeyHex, machineKeyHex) {
 // lic: {name, data(object), validFrom, validUntil}; now: Date. Returns the response body text.
 export async function buildLease({ signingKey, appKeyHex, lic, licenseId, hardwareId, machineKey, nonce, now, leaseDays }) {
   const leaseEnd = isoSeconds(new Date(now.getTime() + leaseDays * 86400000));
-  const entEnd = lic.validUntil ? normalizeTime(lic.validUntil) : '';
+  const entEnd = lic.validUntil ? normalizeTime(lic.validUntil, true) : '';
   const payload = {
     schema: 3,
     licenseId,

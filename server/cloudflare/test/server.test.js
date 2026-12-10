@@ -34,7 +34,7 @@ describe('lease', () => {
     const date = iso(new Date(Date.now() + 3 * 86400000)).slice(0, 10);
     const id2 = await addLicense({ until: date });
     const r2 = await verify(env.TEST_PUBLIC_KEY_PEM, await (await lease(id2, hw(1))).text());
-    expect(r2.payload.validUntil).toBe(date + 'T00:00:00');
+    expect(r2.payload.validUntil).toBe(date + 'T23:59:59');
   });
 
   it('renewal consumes no seat; second machine gets 409', async () => {

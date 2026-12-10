@@ -160,7 +160,8 @@ part of the signed payload, and are enforced by `check()`, which returns
 `notYetValid` or `expired`. The accepted formats are `YYYY-MM-DD` and
 `YYYY-MM-DD[T| ]HH:MM:SS`, years 1970..9999. Any other value in `validFrom` /
 `validUntil`, or an unparseable `nowIso`, makes `check()` return `malformed`.
-Times are compared numerically.
+Times are compared numerically. A date-only `validFrom` means `T00:00:00`, a
+date-only `validUntil` means `T23:59:59` (the end date is inclusive).
 
 **Raises the cost of.** Editing an expiry date (blocked by layer 1) and running a
 time-limited or subscription license past its term.

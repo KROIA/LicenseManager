@@ -1,4 +1,5 @@
 #pragma once
+#include <ctime>
 
 #include "UnitTest.h"
 #include "LicenseManager.h"
@@ -276,7 +277,27 @@ private:
         L lic = makeLicense(priv, 3, "2026-07-01 00:00:00", "2026-12-24", issued);
         TEST_ASSERT(lic.check(pub, "", "2026-06-01") == VR::notYetValid);
         TEST_ASSERT(lic.check(pub, "", "2026-08-01 12:00:00") == VR::valid);
-        TEST_ASSERT(lic.check(pub, "", "2026-12-24T00:00:01") == VR::expired);
+        // a date-only validUntil is inclusive: the whole day is valid, the next second is not
+        TEST_ASSERT(lic.check(pub, "", "2026-12-24T00:00:01") == VR::valid);
+        TEST_ASSERT(lic.check(pub, "", "2026-12-24T23:59:59") == VR::valid);
+        TEST_ASSERT(lic.check(pub, "", "2026-12-25T00:00:00") == VR::expired);
+        // a date-only validFrom still starts at 00:00:00
+        TEST_ASSERT(makeLicense(priv, 3, "2026-07-01", "", issued).check(pub, "", "2026-07-01T00:00:00") == VR::valid);
+        TEST_ASSERT(makeLicense(priv, 3, "2026-07-01", "", issued).check(pub, "", "2026-06-30T23:59:59") == VR::notYetValid);
+        // validUntil = today (real clock) is still valid today
+        {
+            std::time_t t = std::time(nullptr);
+            std::tm tmv;
+#ifdef _WIN32
+            gmtime_s(&tmv, &t);
+#else
+            gmtime_r(&t, &tmv);
+#endif
+            char day[16];
+            std::strftime(day, sizeof(day), "%Y-%m-%d", &tmv);
+            AT::ClockState none;
+            TEST_ASSERT(makeLicense(priv, 3, "", day, issued).check(pub, "", none) == VR::valid);
+        }
     }
 
     TEST_FUNCTION(licenseSchema2)

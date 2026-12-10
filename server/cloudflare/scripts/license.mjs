@@ -52,8 +52,8 @@ const date = (s) => {
   if (y < 1970 || y > 9999 || t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d || h > 23 || mi > 59 || se > 59) bad('not a valid date (1970..9999): ' + s);
   return s;
 };
-const norm = (s) => { const t = s.replace(' ', 'T'); return t.length === 10 ? t + 'T00:00:00' : t; };
-const order = (from, until) => { if (from && until && norm(from) > norm(until)) bad('--from is after --until'); };
+const norm = (s, end) => { const t = s.replace(' ', 'T'); return t.length === 10 ? t + (end ? 'T23:59:59' : 'T00:00:00') : t; };
+const order = (from, until) => { if (from && until && norm(from) > norm(until, true)) bad('--from is after --until'); };
 // Product key: 25 characters, 5 bits each; the grouped form XXXXX-XXXXX-... is only for reading and typing.
 const KEY_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 export const generateLicenseId = () => Array.from(randomBytes(25), (b) => KEY_ALPHABET[b & 31]).join(''); // 256 % 32 == 0: no modulo bias

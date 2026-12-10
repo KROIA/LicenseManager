@@ -37,7 +37,7 @@ async function lease(request, env) {
   const lic = await env.DB.prepare('SELECT * FROM licenses WHERE license_hash = ?').bind(hash).first();
   if (!lic) return fail(404, 'unknown_license');
   if (lic.revoked) return fail(403, 'revoked');
-  if (lic.valid_until && nowIso > normalizeTime(lic.valid_until)) return fail(403, 'expired');
+  if (lic.valid_until && nowIso > normalizeTime(lic.valid_until, true)) return fail(403, 'expired');
 
   const renewed = await env.DB.prepare('UPDATE activations SET last_seen = ? WHERE license_hash = ? AND hardware_id = ?')
     .bind(nowIso, hash, b.hardwareId).run();

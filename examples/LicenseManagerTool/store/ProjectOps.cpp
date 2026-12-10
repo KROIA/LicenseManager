@@ -33,10 +33,10 @@ namespace LicenseTool
 		}
 
 		// Unix seconds of a date or date-time (UTC), via the library's strict parser.
-		bool parseTime(const QString& iso, qint64& out)
+		bool parseTime(const QString& iso, qint64& out, bool endOfDay = false)
 		{
 			std::int64_t v = 0;
-			if (!License::isoToUnix(iso.toStdString(), v))
+			if (!License::isoToUnix(iso.toStdString(), v, endOfDay))
 				return false;
 			out = v;
 			return true;
@@ -53,7 +53,7 @@ namespace LicenseTool
 		bool validateNotExpired(const QString& until, QString* error)
 		{
 			qint64 u = 0;
-			if (!until.isEmpty() && parseTime(until, u) && u <= QDateTime::currentSecsSinceEpoch())
+			if (!until.isEmpty() && parseTime(until, u, true) && u <= QDateTime::currentSecsSinceEpoch())
 				return fail(error, "The license would already be expired: the end of the validity is in the past");
 			return true;
 		}
@@ -63,7 +63,7 @@ namespace LicenseTool
 			qint64 f = 0, u = 0;
 			if (!from.isEmpty() && !parseTime(from, f))
 				return fail(error, "The start of the validity is not a date (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS)");
-			if (!until.isEmpty() && !parseTime(until, u))
+			if (!until.isEmpty() && !parseTime(until, u, true))
 				return fail(error, "The end of the validity is not a date (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS)");
 			if (!from.isEmpty() && !until.isEmpty() && f >= u)
 				return fail(error, "The validity ends before it starts");
@@ -711,7 +711,7 @@ namespace LicenseTool
 		qint64 now = 0, from = 0, until = 0;
 		if (!parseTime(nowIso.isEmpty() ? currentIsoUtc() : nowIso, now))
 			now = QDateTime::currentSecsSinceEpoch();
-		const bool hasUntil = !record.validUntil.isEmpty() && parseTime(record.validUntil, until);
+		const bool hasUntil = !record.validUntil.isEmpty() && parseTime(record.validUntil, until, true);
 		const bool hasFrom = !record.validFrom.isEmpty() && parseTime(record.validFrom, from);
 		if (hasUntil && until < now)
 		{

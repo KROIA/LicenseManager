@@ -79,7 +79,7 @@ accept the license when at least *K of N* components still match.
 `setValidFrom()` / `setValidUntil()` take UTC strings in the form `YYYY-MM-DD` or
 `YYYY-MM-DD[T| ]HH:MM:SS` (years 1970..9999) and are part of the signed payload.
 `check()` enforces them and returns `notYetValid` or `expired`; any other format
-gives `malformed`. Because a fully offline app cannot trust the system clock, pass
+gives `malformed`. A date-only `validUntil` is inclusive (`T23:59:59`). Because a fully offline app cannot trust the system clock, pass
 a `ClockState` to `check()` (see
 [Hardening, layer 6](Hardening.md#6-anti-rollback-clock-check)).
 

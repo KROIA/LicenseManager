@@ -11,11 +11,11 @@ namespace LicenseTool
 	namespace
 	{
 		// Seconds since the epoch of "YYYY-MM-DD[THH:MM:SS]" (UTC); false when it is not a date.
-		bool epoch(const QString& iso, qint64& out)
+		bool epoch(const QString& iso, qint64& out, bool endOfDay = false)
 		{
 			if (iso.isEmpty())
 				return false;
-			const QDateTime t = QDateTime::fromString((iso.size() == 10 ? iso + "T00:00:00" : iso) + "Z", Qt::ISODate);
+			const QDateTime t = QDateTime::fromString((iso.size() == 10 ? iso + (endOfDay ? "T23:59:59" : "T00:00:00") : iso) + "Z", Qt::ISODate);
 			if (!t.isValid())
 				return false;
 			out = t.toSecsSinceEpoch();
@@ -47,7 +47,7 @@ namespace LicenseTool
 		int daysUntil(const QString& until, qint64 now)
 		{
 			qint64 u = 0;
-			if (!epoch(until, u))
+			if (!epoch(until, u, true))
 				return 1000000;
 			return int((u - now + 86399) / 86400);
 		}
@@ -194,7 +194,7 @@ namespace LicenseTool
 				return;
 			const int days = daysUntil(until, now);
 			qint64 u = 0;
-			if (!epoch(until, u) || u < now || days > withinDays)
+			if (!epoch(until, u, true) || u < now || days > withinDays)
 				return;
 			ExpiryRow r;
 			r.hash = rec ? rec->hash : srv->hash;
@@ -224,7 +224,7 @@ namespace LicenseTool
 	{
 		const qint64 now = nowSecs(nowIso);
 		qint64 end = 0;
-		const qint64 base = epoch(currentEnd, end) && end > now ? end : now;
+		const qint64 base = epoch(currentEnd, end, true) && end > now ? end : now;
 		return QDateTime::fromSecsSinceEpoch(base, Qt::UTC).date().addYears(1).toString(Qt::ISODate);
 	}
 
@@ -298,7 +298,7 @@ namespace LicenseTool
 					}
 			set(Verdict::crit, "Blocked since " + since, "revoked", "revoked");
 		}
-		else if (epoch(until, u) && u < now)
+		else if (epoch(until, u, true) && u < now)
 			set(Verdict::crit, "Expired on " + until.left(10), "expired", online ? "expired" : QString());
 		else if (epoch(from, f) && f > now)
 		{

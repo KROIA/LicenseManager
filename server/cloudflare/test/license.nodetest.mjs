@@ -211,7 +211,8 @@ test('dates: calendar, range, order', () => {
     bad(['add', '--until', d]);
   assert.doesNotThrow(() => P(['add', '--from', '2024-02-29', '--until', '9999-12-31T23:59:59']));
   bad(['add', '--from', '2027-01-01', '--until', '2026-01-01'], /after/);
-  bad(['validity', '--hash', H, '--from', '2027-01-01 10:00:00', '--until', '2027-01-01'], /after/);
+  bad(['validity', '--hash', H, '--from', '2027-01-02 10:00:00', '--until', '2027-01-01'], /after/);
+  assert.doesNotThrow(() => P(['validity', '--hash', H, '--from', '2027-01-01 10:00:00', '--until', '2027-01-01'])); // date-only end is inclusive
   assert.doesNotThrow(() => P(['validity', '--hash', H, '--from', '2027-01-01', '--until', '2027-01-01T00:00:00']));
   assert.doesNotThrow(() => P(['validity', '--hash', H, '--from', '2030-01-01'])); // single side: not comparable here
 });

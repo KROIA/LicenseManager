@@ -189,7 +189,8 @@ namespace LicenseManager
 		static std::string toString(VerificationResult result);
 
 		// "YYYY-MM-DD[T| ]HH:MM:SS" or "YYYY-MM-DD" (UTC) to Unix seconds. false if unparseable.
-		static bool isoToUnix(const std::string& iso, std::int64_t& out);
+		// A bare date is 00:00:00, or 23:59:59 with endOfDay (how validUntil is read).
+		static bool isoToUnix(const std::string& iso, std::int64_t& out, bool endOfDay = false);
 
 		// Anti-patch primitive: returns a value cryptographically derived from the
 		// *verified* license (a hash over the signature and `context`). Returns an

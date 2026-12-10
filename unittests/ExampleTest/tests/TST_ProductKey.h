@@ -83,15 +83,15 @@ private:
 	{
 		TEST_START;
 		std::set<std::string> seen;
+		bool good = true;
 		for (int i = 0; i < 1000; ++i)
 		{
 			std::string id = L::generateLicenseId();
-			TEST_ASSERT(id.size() == 25);
-			TEST_ASSERT(L::isProductKey(id));
-			TEST_ASSERT(L::normalizeLicenseId(id) == id);
-			TEST_ASSERT(L::normalizeLicenseId(L::formatProductKey(id)) == id);
+			good = good && id.size() == 25 && L::isProductKey(id) && L::normalizeLicenseId(id) == id
+				&& L::normalizeLicenseId(L::formatProductKey(id)) == id;   // one assert below: no per-iteration output
 			seen.insert(id);
 		}
+		TEST_ASSERT(good);
 		TEST_ASSERT(seen.size() == 1000);
 	}
 
