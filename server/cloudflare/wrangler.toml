@@ -1,0 +1,12 @@
+name = "license-server"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "license-db"
+database_id = "00000000-0000-0000-0000-000000000000" # replace with the id printed by `wrangler d1 create license-db`
+
+[vars]
+LEASE_DAYS = "14"
+MAX_RELEASES_PER_30_DAYS = "3"

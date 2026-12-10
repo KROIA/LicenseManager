@@ -1,0 +1,131 @@
+# License server (Cloudflare Worker)
+
+Issues short-lived signed **leases** for the LicenseManager library. A client calls the server while online, gets a fresh license file bound to its machine, and keeps working offline until the lease ends. The server counts seats (activations per license). Plain JS, no runtime dependencies, Cloudflare free plan.
+
+## Local test
+
+```
+npm install
+npm test
+```
+
+Runs the real handler against a local D1 (`@cloudflare/vitest-plugin`; test keys are generated in memory). `npm run fixture` regenerates `test/fixtures/interop.json` (throwaway key, private key discarded).
+
+## Deploy: one instance per application
+
+Each application gets its own **instance**: Worker `NAME` (own entry under Workers & Pages in the dashboard, own metrics, logs and secrets), D1 database `NAME-db`, keys in `%USERPROFILE%\LicenseManagerKeys\NAME`, and a generated config `instances/NAME/wrangler.toml` (account specific, gitignored). Instances share nothing. The base `wrangler.toml` (placeholder id) is only for tests and the local dev server.
+
+Double-click `setup-cloudflare.bat`. It asks for the application name (normalized, e.g. `My App` becomes `my-app`; default `licensemanager-test`), shows the plan (Worker, database, keys folder, account) and asks `Continue? [Y/n]`. The batch files take no parameters. Advanced / unattended use runs the Node script directly: `node scripts/setup.mjs --name my-app --yes --test-license`. Options: `--name NAME` (lowercase letters, digits, dashes; asked if missing, default `licensemanager-test`), `--keys-dir PATH` (must be outside the repository), `--yes` (skip the Continue question), `--no-app-key`, `--test-license` / `--no-test-license`, `--dry-run` (prints every step, changes nothing), `--help`.
+
+Steps: login (browser) -> create the D1 database and the instance config -> apply `schema.sql` -> create keys (existing key files are never overwritten or regenerated; a new signing key would invalidate every shipped application) -> upload secrets `SIGNING_KEY_PEM` / `APP_KEY_HEX` -> deploy -> optional test license -> summary with the URL. Re-running with the same name updates that instance; another name creates another one.
+
+Keys folder: `private-key.pem` (signing key, never share), `public-key.pem` (embedded in the application), `app-key.txt` (application key), `online-example-info.json` (for `examples/OnlineExample`, if a test license was made). Back it up; never put it in a repository.
+
+Manage licenses of an instance: `node scripts/license.mjs <command> --instance NAME ...` (always the remote DB; `node scripts/license.mjs` prints the usage). A license is addressed with `--id <licenseId>` or `--hash <64 hex>`.
+
+| Command | Options |
+|---|---|
+| `add` | `[--seats N] [--from D] [--until D] [--data JSON] [--name TEXT]`; `--hash H` restores a license from a local record |
+| `list`, `snapshot`, `activations --hash H` | licenses with seats in use / plus all activations and releases / those of one license |
+| `revoke`, `unrevoke` | |
+| `seats --seats N`, `validity [--from D] [--until D]` | empty value = open |
+| `data` | `--merge JSON` and/or `--remove key[,key]`, on one license or `--all` (property keys `^[a-z][a-z0-9_.]{0,39}# License server (Cloudflare Worker)
+
+Issues short-lived signed **leases** for the LicenseManager library. A client calls the server while online, gets a fresh license file bound to its machine, and keeps working offline until the lease ends. The server counts seats (activations per license). Plain JS, no runtime dependencies, Cloudflare free plan.
+
+## Local test
+
+```
+npm install
+npm test
+```
+
+Runs the real handler against a local D1 (`@cloudflare/vitest-plugin`; test keys are generated in memory). `npm run fixture` regenerates `test/fixtures/interop.json` (throwaway key, private key discarded).
+
+## Deploy: one instance per application
+
+Each application gets its own **instance**: Worker `NAME` (own entry under Workers & Pages in the dashboard, own metrics, logs and secrets), D1 database `NAME-db`, keys in `%USERPROFILE%\LicenseManagerKeys\NAME`, and a generated config `instances/NAME/wrangler.toml` (account specific, gitignored). Instances share nothing. The base `wrangler.toml` (placeholder id) is only for tests and the local dev server.
+
+Double-click `setup-cloudflare.bat`. It asks for the application name (normalized, e.g. `My App` becomes `my-app`; default `licensemanager-test`), shows the plan (Worker, database, keys folder, account) and asks `Continue? [Y/n]`. The batch files take no parameters. Advanced / unattended use runs the Node script directly: `node scripts/setup.mjs --name my-app --yes --test-license`. Options: `--name NAME` (lowercase letters, digits, dashes; asked if missing, default `licensemanager-test`), `--keys-dir PATH` (must be outside the repository), `--yes` (skip the Continue question), `--no-app-key`, `--test-license` / `--no-test-license`, `--dry-run` (prints every step, changes nothing), `--help`.
+
+Steps: login (browser) -> create the D1 database and the instance config -> apply `schema.sql` -> create keys (existing key files are never overwritten or regenerated; a new signing key would invalidate every shipped application) -> upload secrets `SIGNING_KEY_PEM` / `APP_KEY_HEX` -> deploy -> optional test license -> summary with the URL. Re-running with the same name updates that instance; another name creates another one.
+
+Keys folder: `private-key.pem` (signing key, never share), `public-key.pem` (embedded in the application), `app-key.txt` (application key), `online-example-info.json` (for `examples/OnlineExample`, if a test license was made). Back it up; never put it in a repository.
+
+, string values) |
+| `free` | `--hardware HWID` or `--all`: frees seats, not counted as releases |
+| `delete` | the license with its activations and releases |
+
+`--json` makes a command print exactly one JSON document on stdout (`{"ok":true,...}` or `{"ok":false,"error":"not_logged_in|unknown_instance|not_found|bad_argument|wrangler_failed","message":"..."}`, exit 0/1; wrangler output goes to stderr). The license id is a product key: 25 characters from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ` (no `0`, `O`, `1`, `I`), printed without dashes plus a grouped line `XXXXX-XXXXX-XXXXX-XXXXX-XXXXX` for typing. `--id` accepts the grouped form (dashes and spaces removed, upper-cased); older ids of other forms are used unchanged. An unknown license is `not_found` for every command that addresses one. Without `--json` the single-license commands print `changed: N` / `freed: N` / `deleted: N` or `error: license not found` (exit 1). If `add` fails after wrangler was started, the failure document (and the human message) carries `id` and `hash`, because the license may have been created. `add --hash H` removes leftover activations/releases of that hash first. Dates are checked as calendar dates (1970..9999) and `--from` must not be after `--until`; `--data` / `--merge` allow at most 64 properties. Limits: `snapshot` returns one JSON value per table (D1's 2 MB value limit is unverified remotely; upgrade path: paginate); `--merge` travels on the command line (Windows ~32k characters). This is the interface of the desktop tool, see `documentation/specs/LicenseManagementTool.md` 9.1. `npm run test:setup` runs every command against a local D1.
+
+Double-click `revoke-test-license.bat` to list an instance's licenses and revoke its test license (id from the keys folder's `online-example-info.json`); it prints how to undo it.
+
+### Delete an instance
+
+Double-click `delete-cloudflare.bat` (it lists the local instances and asks for the name; advanced: `node scripts/setup.mjs --delete --name NAME`). It deletes Worker `NAME` and database `NAME-db` including all licenses and activations, and the local `instances/NAME`. You must type the name to confirm (`--yes` skips that; `--dry-run` only prints). Things that are already gone are skipped. The keys folder is kept; remove it by hand when the instance is gone for good. Commands used: `wrangler delete NAME --force`, `wrangler d1 delete NAME-db --skip-confirmation`.
+
+### Using this for your own application
+
+1. Copy this `server/cloudflare` folder (or use it in place); the scripts depend on nothing else, and the account is whatever `wrangler login` selects.
+2. Double-click `setup-cloudflare.bat` and enter `<your-app>` (or `node scripts/setup.mjs --name <your-app>`). You get Worker `<your-app>`, database `<your-app>-db`, a key set in `%USERPROFILE%\LicenseManagerKeys\<your-app>` and the server URL. The summary tells you what to put into your application: the URL into `LicenseServer::Config::serverUrl`, `public-key.pem` into `Config::publicKey` (embedded with `EncryptedConstant::encrypt_string`); `app-key.txt` stays with you. Details: `documentation/OnlineLicensing.md` in the repository root.
+3. Licenses: `node scripts/license.mjs add|revoke|unrevoke|list --instance <your-app> ...`. If `instances/<your-app>/wrangler.toml` is missing (fresh copy), it is recreated from the account; if the database does not exist you are told to run setup.
+4. Remove everything again: double-click `delete-cloudflare.bat`.
+
+Free-plan limits that matter with several instances in one account (Cloudflare limits pages, checked 2026-12-10): 10 D1 databases per account (so at most 10 instances), 100 Workers per account, 500 MB per database, and the 100,000 requests/day limit applies to the account as a whole, not to each Worker.
+
+### Manual fallback (what the script does, for the default config)
+
+1. `npx wrangler login`
+2. `npx wrangler d1 create license-db` - paste the printed `database_id` into `wrangler.toml` (`[[d1_databases]]`).
+3. `npx wrangler d1 execute license-db --remote --file schema.sql`
+4. `npx wrangler secret put SIGNING_KEY_PEM` - RSA-2048 private key, PKCS#8 PEM (`-----BEGIN PRIVATE KEY-----`), e.g. from `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048`. The matching public key goes into the client library.
+5. Optional: `npx wrangler secret put APP_KEY_HEX` - 64 hex chars (32-byte application key). Unset means `wrappedKey` is `""`.
+6. `npx wrangler deploy`
+
+`LEASE_DAYS` (14) and `MAX_RELEASES_PER_30_DAYS` (3) are in `wrangler.toml` `[vars]`.
+
+## Local end-to-end server
+
+`npm run dev:server` starts the Worker on http://127.0.0.1:8787 with a fresh local D1 (`.wrangler/dev-state`, recreated on every start), a new in-memory RSA key pair and app key, and one demo license with 1 seat. It writes `.wrangler/dev-info.json` (`url`, `publicKeyPem`, `licenseId`, `appKeyHex`; gitignored, no private key) and runs until stopped: Ctrl+C, SIGTERM, or type/pipe the line `stop` on its stdin (for parents that cannot send Ctrl+C on Windows). Both stop `workerd` too. Each start uses a new `.wrangler/dev-state-*` directory; old ones are deleted best-effort. Set `DEV_PORT` to use another port; it refuses to start if the port already answers. Intended for testing the C++ client.
+
+## Manage licenses
+
+For the default local DB, apply the schema once first: `npx wrangler d1 execute license-db --local --file schema.sql` (state lands in `.wrangler/`). Without `--instance`: add `--remote` for a deployed DB (default is the local one), `--db NAME` if not `license-db`.
+
+```
+node scripts/license.mjs add --seats 2 --name "C-1042" --from 2026-01-01 --until 2027-01-01 --data '{"edition":"pro"}'
+node scripts/license.mjs revoke --id <licenseId>
+node scripts/license.mjs unrevoke --id <licenseId>
+node scripts/license.mjs list
+```
+
+`add` prints the license id once. It is the customer's license key; only its SHA-256 hash is stored, so it cannot be recovered.
+
+## API
+
+All bodies are JSON, max 2 KB. Errors are `{"error":"<code>"}`.
+
+`POST /v1/lease` `{licenseId, hardwareId, machineKey, nonce}` (activate or renew, idempotent)
+- `licenseId` `[A-Za-z0-9_-]{1,128}`, `hardwareId` 64 lowercase hex, `machineKey` `""` or 64 lowercase hex, `nonce` `[A-Za-z0-9_-]{16,64}`
+- 200 `{payload, signature, libraryInfo}` (payload and signature base64; signature is RSASSA-PKCS1-v1_5/SHA-256 over the decoded payload bytes)
+- 400 `bad_request`, 403 `revoked` / `expired`, 404 `unknown_license`, 409 `no_seats`, 500 `server_error`
+
+`POST /v1/release` `{licenseId, hardwareId}` (free a seat)
+- 200 `{"released":true}`
+- 400 `bad_request`, 404 `unknown_license` / `not_activated`, 429 `too_many_releases` (limit per license per 30 days)
+
+Anything else: 404 `not_found`.
+
+Lease `validUntil` = the earlier of the entitlement end and now + `LEASE_DAYS`. Times are UTC `YYYY-MM-DDTHH:MM:SS`.
+
+## Free-plan limits
+
+100,000 requests/day, 10 ms CPU per request, D1 100,000 row writes/day (each lease writes one row). When exceeded, the server answers with errors or refuses; clients keep working on their current lease and retry later.
+
+## What is stored
+
+Per license: SHA-256 hash of the id, `name`, `data`, seats, dates, revoked flag. Per activation: hardware id and timestamps. Per release: timestamp. `name` is your choice; a customer number is recommended over personal data. Request bodies, license ids and machine keys are never logged.
+
+## Watch CPU time
+
+`npx wrangler tail` streams live requests; CPU time and outcome are in the Cloudflare dashboard (Workers > license-server > Metrics).

@@ -1,0 +1,17 @@
+{
+  "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyuGHTx7rWAjH9PsBvdBS\nhxuXG2TSpD0RfoHLENrz6qt/KOrvU23Zz42jLDg8gp96Ji2KO5RhKvKYAAH1sFtU\na2WHXD1PX1izpcyQAtR9vlpMIovvYeiT/XkOt/ZAuS5ryu6nOgdlFWvhGtdufQqr\njUTpZEF/QeL2HuM4aW5EBgQjpk+lzz4fGax7+AHx13rGOVadhosX7Iyfuu3yIDEN\nJXlOjpbmGDRJbHvU/0CpyGr7MH9ZD+Llm9vCBAKgDcMBUOf5mEpk18gJFkIGfu92\nHFiaelEYJBomI+Wjbwi5/9+QZBbh+eUKal/REDMUyxoizQi6q/yJ6GS3O5ebhM2u\nDQIDAQAB\n-----END PUBLIC KEY-----\n",
+  "licenseId": "FixtureLicense_0123456789abcdef",
+  "hardwareId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+  "machineKey": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+  "appKeyHex": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+  "nonce": "fixtureNonce_0123456789",
+  "issuedAt": "2026-01-01T00:00:00",
+  "validUntil": "2026-01-15T00:00:00",
+  "nowIso": "2026-01-02T00:00:00",
+  "name": "Fixture Customer",
+  "licenseData": {
+    "edition": "pro",
+    "umlaut": "Grüße"
+  },
+  "licenseFile": "{\"payload\":\"eyJzY2hlbWEiOjMsImxpY2Vuc2VJZCI6IkZpeHR1cmVMaWNlbnNlXzAxMjM0NTY3ODlhYmNkZWYiLCJuYW1lIjoiRml4dHVyZSBDdXN0b21lciIsImxpY2Vuc2VEYXRhIjp7ImVkaXRpb24iOiJwcm8iLCJ1bWxhdXQiOiJHcsO8w59lIn0sImhhcmR3YXJlSWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExIiwidmFsaWRGcm9tIjoiIiwidmFsaWRVbnRpbCI6IjIwMjYtMDEtMTVUMDA6MDA6MDAiLCJpc3N1ZWRBdCI6IjIwMjYtMDEtMDFUMDA6MDA6MDAiLCJub25jZSI6ImZpeHR1cmVOb25jZV8wMTIzNDU2Nzg5Iiwid3JhcHBlZEtleSI6IldhRWRuTzVQYmxGMGZkelRsY2ZlOExpQzJSbEk2TVNwWjVSRzNudHVKME5JYmI1bU5mSXVYZC9Qc1N6NmJFbTdkM0tPTFhSb2lIQUppZTh3In0=\",\"signature\":\"Dh4m88LDX0ei8KnkQ+Fh/otGfOqLt2knXDObWBQ7S2mjCkk4tyKClugTMb50lHx+d416tN7esGkktrr67frVeUY8Dm2ohnqy1i+DcaAJLYvcwJvrr7r3PC+91wQm9RgkXZRN45Gw6pcKa5B/rm8jydWdUT+xV8jHWjcb5jpjq1mLylydj+fUnj1OdB6ZNgadg8Tj/fAukjIjL36Vf3BiKxpnGlyLBFPA9/Dakm6mi06u1Pdcv9c2H9hEwaobi5jGAYW+qMKbZVclFE7xe6bpbEBpmGd+/Md3ImX0sWNspaGoh6LPhI3iWC7Q97B0Txyk8VgVuy3HT+Lor94iCPp4gA==\",\"libraryInfo\":{\"version\":\"server-1\"}}"
+}
