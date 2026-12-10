@@ -337,10 +337,17 @@ namespace LicenseTool
 		if (bind)
 			body += "\t// Hardware id and machine key of this PC (from hardwareComponents and hardwareSalt).\n"
 					"\tinline std::string makeMachineId()\n\t{\n\t\treturn LicenseManager::HardwareId::generate(hardwareComponents, hardwareSalt());\n\t}\n"
-					"\tinline std::string makeMachineKey()\n\t{\n\t\treturn LicenseManager::HardwareId::generateMachineKey(hardwareComponents, hardwareSalt());\n\t}\n\n"
-					+ QString("\t// Request code of this machine; the customer sends it to get a license bound to the machine%1. \"\" if no hardware component is available.\n"
-							  "\tinline std::string makeLicenseRequest()\n\t{\n\t\treturn LicenseManager::HardwareId::%2(hardwareComponents, hardwareSalt());\n\t}\n\n")
-						  .arg(tpm ? " (with a TPM key; without a TPM the code has no TPM key)" : QString(), tpm ? "makeLicenseRequestTpm" : "makeLicenseRequest");
+					"\tinline std::string makeMachineKey()\n\t{\n\t\treturn LicenseManager::HardwareId::generateMachineKey(hardwareComponents, hardwareSalt());\n\t}\n\n";
+		if (bind || doc.onlineMode)
+		{
+			// Without offline components the request carries the online mask. A different online mask is added as the online hardware id (LM-53).
+			const bool offlineMask = doc.hardwareComponents != 0;
+			const bool addOnline = doc.onlineMode && offlineMask && effectiveOnlineComponents(doc) != static_cast<quint32>(doc.hardwareComponents);
+			body += QString("\t// Request code of this machine; the customer sends it to get a license bound to the machine%1. \"\" if no hardware component is available.\n"
+							"\tinline std::string makeLicenseRequest()\n\t{\n\t\treturn LicenseManager::HardwareId::%2(%3, hardwareSalt()%4);\n\t}\n\n")
+						.arg(tpm && bind ? " (with a TPM key; without a TPM the code has no TPM key)" : QString(), tpm && bind ? "makeLicenseRequestTpm" : "makeLicenseRequest",
+							 offlineMask ? "hardwareComponents" : "onlineComponents", addOnline ? ", onlineComponents" : "");
+		}
 		body += "\t// Typed product key (with or without dashes, any case) -> license id. Other text is returned unchanged.\n"
 				"\tinline std::string normalizeLicenseId(const std::string& text)\n\t{\n\t\treturn LicenseManager::License::normalizeLicenseId(text);\n\t}\n\n"
 				"\t// True when the text is a product key.\n"

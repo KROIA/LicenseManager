@@ -632,7 +632,7 @@ private:
 		TEST_ASSERT(back.toJson() == d.toJson());
 
 		QJsonObject wrongFormat = d.toJson();
-		wrongFormat["format"] = 2;
+		wrongFormat["format"] = 3;
 		TEST_ASSERT(!Doc::fromJson(wrongFormat, back, &error));
 		QJsonObject noFormat = d.toJson();
 		noFormat.remove("format");

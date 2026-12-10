@@ -17,7 +17,7 @@ namespace LicenseTool
 {
 	const int kMaxProperties = 64;
 	const int kMaxTextValue = 256;
-	const qint64 kMaxLicenseFile = 64 * 1024;   // a license or a cached lease is a few KB (spec 12): the one limit of every file check
+	const qint64 kMaxLicenseFile = 256 * 1024;   // a license with 250 PCs is about 50 KB, a lease a few KB: the one limit of every file check
 
 	QString currentIsoUtc();   // "YYYY-MM-DDTHH:MM:SS"
 
@@ -96,6 +96,17 @@ namespace LicenseTool
 	QString profileRefusal(const ProjectDocument& doc, const QString& validFrom, const QString& validUntil,
 						   bool bound, const QString& templateName = QString());
 
+	// One PC of a seat list. A new PC has a request code (or a bare hardware id); a PC kept on a re-issue has
+	// no request text and is found by its hardware id.
+	struct PcRequest
+	{
+		QString name;           // 1..64 characters, unique case-insensitive
+		QString requestText;
+		QString hardwareId;     // only for a kept PC (empty request text)
+	};
+	// "" when the list is fine, else a message that names the PC. existing = the PCs the license has already (re-issue).
+	QString validatePcRequests(const ProjectDocument& doc, const QList<PcRequest>& pcs, const QList<SeatPc>& existing = QList<SeatPc>());
+
 	struct OfflineIssue
 	{
 		QString customerId;    // "" = unassigned
@@ -108,6 +119,8 @@ namespace LicenseTool
 		QString validUntil;
 		QString templateName;  // for the record only
 		QMap<QString, QString> values;
+		// LM-53: a license (schema 4) for a list of PCs, 1..250. Exclusive with bind / requestText.
+		QList<PcRequest> pcs;
 	};
 	struct IssueResult
 	{
@@ -129,11 +142,17 @@ namespace LicenseTool
 		QMap<QString, QString> values;
 		bool setValidity = false;
 		QString validFrom, validUntil;
+		// LM-53: the new PC list of a license that has one: kept PCs without request text, new PCs with one, the rest is removed.
+		bool setPcs = false;
+		QList<PcRequest> pcs;
 	};
 	// New file from the stored record: same license id and hardware binding and wrapped key, new
 	// issuedAt and nonce. Legacy records (no license id) cannot be re-issued; neither can a license
 	// whose end has passed (change the validity in the same call).
 	IssueResult reissueOfflineLicense(ProjectDocument& doc, QString hash, const ReissueChanges& changes = ReissueChanges());
+
+	// Renames a PC of a license in the record only (no new file). The name must be unique in the license.
+	bool renamePc(ProjectDocument& doc, QString hash, QString hardwareId, QString name, QString* error = nullptr);
 
 	// Assign to a customer ("" = unassigned); history entry "assigned".
 	bool assignLicense(ProjectDocument& doc, QString hash, QString customerId, QString* error = nullptr);

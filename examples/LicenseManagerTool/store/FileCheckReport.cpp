@@ -32,7 +32,7 @@ namespace LicenseTool
 			bytes = f.read(kMaxLicenseFile + 1);   // never more than the limit and one byte
 		if (bytes.isEmpty() || bytes.size() > kMaxLicenseFile)
 		{
-			r.text = "The file cannot be read or is too large for a license (at most 64 KB).";
+			r.text = "The file cannot be read or is too large for a license (at most 256 KB).";
 			return r;
 		}
 		r.readable = true;

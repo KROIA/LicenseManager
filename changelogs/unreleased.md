@@ -17,6 +17,8 @@
 | ![feature] | Request codes (LMREQ1/LMREQ2) can carry the online hardware id (`o`, `om`) when the online mask differs. New `HardwareId::LicenseRequest` and `parseLicenseRequest` overload, and `makeLicenseRequest(..., onlineComponents)` overloads. Old codes and old tools keep working (LM-53). |
 | ![feature] | Server PC lists (`allowed_hardware` table). When a license has a list, only listed hardware ids can lease. Unlisted PCs get `no_seats` (`reason: not_listed`), and a PC removed from the list can't renew. New admin commands `license.mjs allow --set ids` / `allow --clear` and `add --allow ids`, with max 250 ids. Snapshot and backup include the list. Existing instances must be redeployed (setup applies the schema first) (LM-53). |
 
+| ![feature] | Tool (internal): licenses can hold a list of named PCs. Issuing creates one schema 4 file for all of them. On reissue, kept PCs keep their keys, and only new PCs need a request code. PC names stay in the project. Project files use format 2 only when PC lists exist, so older tools refuse them instead of dropping the lists. License file size limit raised to 256 KB. The generated `makeLicenseRequest` also includes the online hardware id when the online mask differs (LM-53). |
+
 ## UI / UX
 
 | Tag | Change |

@@ -278,6 +278,18 @@ namespace LicenseTool
 			o["hardwareId"] = l.hardwareId;
 			o["wrappedKey"] = l.wrappedKey;
 			o["file"] = l.file;
+			if (!l.pcs.isEmpty())
+			{
+				QJsonArray pa;
+				for (const SeatPc& p : l.pcs)
+				{
+					QJsonObject po;
+					po["name"] = p.name;
+					po["hardwareId"] = p.hardwareId;
+					pa.append(po);
+				}
+				o["pcs"] = pa;
+			}
 			o["blocked"] = l.blocked;
 			o["onServer"] = l.onServer;
 			if (l.legacy)
@@ -299,7 +311,10 @@ namespace LicenseTool
 		}
 
 		QJsonObject doc;
-		doc["format"] = currentFormat;
+		bool anyPcs = false;
+		for (const LicenseRecord& l : licenses)
+			anyPcs = anyPcs || !l.pcs.isEmpty();
+		doc["format"] = anyPcs ? currentFormat : 1;
 		doc["project"] = project;
 		doc["keys"] = keys;
 		doc["server"] = server;
@@ -324,7 +339,7 @@ namespace LicenseTool
 
 		// format first: nothing else is interpreted for another version
 		QJsonValue fit = json.value(key("format"));
-		if (!fit.isDouble() || fit.toDouble() != currentFormat)
+		if (!fit.isDouble() || (fit.toDouble() != 1 && fit.toDouble() != currentFormat))
 			return r.fail("unsupported format"), done(false);
 
 		QJsonObject project, modes, hardware, codegen, keys, server;
@@ -467,6 +482,31 @@ namespace LicenseTool
 				if (!r.str(ho, "at", h.at) || !r.str(ho, "action", h.action) || !r.str(ho, "detail", h.detail))
 					return done(false);
 				l.history.append(h);
+			}
+			if (o.contains("pcs"))
+			{
+				QJsonArray pa;
+				if (!r.array(o, "pcs", pa))
+					return done(false);
+				if (pa.size() > kMaxSeatPcs)
+					return r.fail("too many PCs in a license"), done(false);
+				for (const QJsonValue& pv : pa)
+				{
+					if (!pv.isObject())
+						return r.fail("pc must be an object"), done(false);
+					QJsonObject po = pv.toObject();
+					SeatPc p;
+					if (!r.str(po, "name", p.name, true) || !r.str(po, "hardwareId", p.hardwareId, true))
+						return done(false);
+					if (p.name != p.name.trimmed() || p.name.isEmpty() || p.name.size() > 64)
+						return r.fail("invalid PC name"), done(false);
+					if (!isHex64(p.hardwareId))
+						return r.fail("invalid PC hardware id"), done(false);
+					for (const SeatPc& q : l.pcs)
+						if (q.hardwareId == p.hardwareId || q.name.compare(p.name, Qt::CaseInsensitive) == 0)
+							return r.fail("duplicate PC"), done(false);
+					l.pcs.append(p);
+				}
 			}
 			d.licenses.append(l);
 		}

@@ -302,10 +302,10 @@ private:
 		TEST_ASSERT(!checkLicenseFileAt(d, dir.filePath("missing.lic")).readable);
 		QFile big(dir.filePath("big.lic"));
 		TEST_ASSERT(big.open(QIODevice::WriteOnly));
-		big.write(QByteArray(70 * 1024, 'x'));
+		big.write(QByteArray(300 * 1024, 'x'));
 		big.close();
 		FileCheckReport r = checkLicenseFileAt(d, dir.filePath("big.lic"));
-		TEST_ASSERT(!r.readable && r.text.contains("64 KB"));
+		TEST_ASSERT(!r.readable && r.text.contains("256 KB"));
 		QFile junk(dir.filePath("junk.lic"));
 		TEST_ASSERT(junk.open(QIODevice::WriteOnly));
 		junk.write("this is not a license");

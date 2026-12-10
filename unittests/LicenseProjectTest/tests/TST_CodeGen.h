@@ -36,6 +36,7 @@ public:
 		ADD_TEST(TST_CodeGen::clashes);
 		ADD_TEST(TST_CodeGen::problems);
 		ADD_TEST(TST_CodeGen::usageExample);
+		ADD_TEST(TST_CodeGen::requestCodeOnlineMask);
 		ADD_TEST(TST_CodeGen::profiles);
 		ADD_TEST(TST_CodeGen::referenceFile);
 		ADD_TEST(TST_CodeGen::referenceFileStrict);
@@ -391,6 +392,35 @@ private:
 		TEST_ASSERT(PD::fromJson(j, old) && old.codegenLastSavedPath.isEmpty());
 	}
 
+	// LM-53: the request code carries the online hardware id when the online mask differs; without offline components it uses the online mask.
+	TEST_FUNCTION(requestCodeOnlineMask)
+	{
+		TEST_START;
+		using LicenseTool::generateLicenseConfig;
+		PD d = sampleDocument();   // online, same mask
+		TEST_ASSERT(generateLicenseConfig(d).contains("makeLicenseRequest(hardwareComponents, hardwareSalt());"));
+		d.checks.onlineComponents = 3;
+		TEST_ASSERT(generateLicenseConfig(d).contains("makeLicenseRequest(hardwareComponents, hardwareSalt(), onlineComponents);"));
+		d.checks.tpmKey = "preferred";
+		TEST_ASSERT(generateLicenseConfig(d).contains("makeLicenseRequestTpm(hardwareComponents, hardwareSalt(), onlineComponents);"));
+		d = sampleDocument();
+		d.onlineMode = false;
+		d.checks.onlineComponents = 3;
+		TEST_ASSERT(generateLicenseConfig(d).contains("makeLicenseRequest(hardwareComponents, hardwareSalt());"));   // no online mode: unchanged
+
+		// online only, no binding: the request code exists and uses the online mask
+		d = sampleDocument();
+		d.offlineMode = false;
+		d.checks.binding = "off";
+		d.checks.tpmKey = "off";
+		d.hardwareComponents = 0;
+		d.checks.onlineComponents = 5;
+		const QString g = generateLicenseConfig(d);
+		TEST_ASSERT(g.contains("makeLicenseRequest(onlineComponents, hardwareSalt());") && !g.contains("makeMachineId"));
+		d.onlineMode = false;
+		TEST_ASSERT(!generateLicenseConfig(d).contains("inline std::string makeLicenseRequest"));
+	}
+
 	TEST_FUNCTION(usageExample)
 	{
 		TEST_START;
@@ -456,7 +486,8 @@ private:
 		// binding off: no machine functions, empty hardware id
 		d.checks.binding = "off";
 		t = generateLicenseConfig(d);
-		TEST_ASSERT(!t.contains("makeMachineId") && !t.contains("makeMachineKey") && !t.contains("makeLicenseRequest") && !t.contains("deriveSecret"));
+		TEST_ASSERT(!t.contains("makeMachineId") && !t.contains("makeMachineKey") && !t.contains("deriveSecret"));
+		TEST_ASSERT(t.contains("makeLicenseRequest(hardwareComponents, hardwareSalt());"));   // the online mode still has a request code
 		TEST_ASSERT(t.contains("license.check(offlinePublicKey(), std::string(), makeClockState(clockStatePath))"));
 		TEST_ASSERT(!LicenseTool::generateUsageExample(d).contains("makeLicenseRequest"));
 

@@ -463,6 +463,9 @@ namespace LicenseTool
 			match = match || (key.size() >= 4 && l.licenseId.contains(key));
 			match = match || (isHex && (l.hash.startsWith(text.toLower()) || (!l.hardwareId.isEmpty() && l.hardwareId.startsWith(text.toLower()))));
 			match = match || (isRequest && !l.hardwareId.isEmpty() && l.hardwareId == requestHardware);
+			for (const SeatPc& p : l.pcs)
+				match = match || p.name.contains(text, Qt::CaseInsensitive) || (isHex && p.hardwareId.startsWith(text.toLower())) ||
+						(isRequest && p.hardwareId == requestHardware);
 			if (match)
 				r.licenseHashes << l.hash;
 		}
@@ -533,6 +536,87 @@ namespace LicenseTool
 		};
 	}
 
+	namespace
+	{
+		struct ParsedPc
+		{
+			QString name, hardwareId;
+			std::string machineKey;   // "" for a bare hardware id or a kept PC
+			bool kept = false;
+		};
+		struct ParsedPcs
+		{
+			QList<ParsedPc> list;
+			~ParsedPcs()
+			{
+				for (ParsedPc& p : list)
+					wipeStd(p.machineKey);
+			}
+		};
+
+		bool validPcName(const QString& name) { return !name.isEmpty() && name.size() <= 64; }
+
+		bool recordBound(const LicenseRecord& rec) { return !rec.hardwareId.isEmpty() || !rec.pcs.isEmpty(); }
+
+		// Parses and checks a PC list; the message names the PC. existing: PCs a kept PC (no request text) may refer to.
+		QString parsePcRequests(const ProjectDocument& doc, const QList<PcRequest>& requests, const QList<SeatPc>& existing, ParsedPcs& out)
+		{
+			if (requests.isEmpty())
+				return "Add at least one PC";
+			if (requests.size() > kMaxSeatPcs)
+				return QString("A license holds at most %1 PCs (%2 given)").arg(kMaxSeatPcs).arg(requests.size());
+			for (int i = 0; i < requests.size(); ++i)
+			{
+				const PcRequest& r = requests[i];
+				ParsedPc p;
+				p.name = r.name.trimmed();
+				if (!validPcName(p.name))
+					return QString("PC %1: the name needs 1 to 64 characters").arg(i + 1);
+				const QString who = QString("PC '%1'").arg(p.name);
+				for (const ParsedPc& q : out.list)
+					if (q.name.compare(p.name, Qt::CaseInsensitive) == 0)
+						return who + ": the name is used twice";
+				const QString text = r.requestText.trimmed();
+				if (text.isEmpty())
+				{
+					bool known = false;
+					for (const SeatPc& e : existing)
+						known = known || e.hardwareId == r.hardwareId;
+					if (!known)
+						return who + ": paste the request code of this PC";
+					p.hardwareId = r.hardwareId;
+					p.kept = true;
+				}
+				else
+				{
+					HardwareId::LicenseRequest req;
+					HardwareId::RequestError err = HardwareId::RequestError::None;
+					const bool ok = HardwareId::parseLicenseRequest(text.toStdString(), req, &err);
+					p.hardwareId = QString::fromStdString(req.hardwareId);
+					p.machineKey = req.machineKey;
+					wipeStd(req.machineKey);
+					if (!ok)
+						return who + (err == HardwareId::RequestError::Checksum
+							? ": the request code contains a typo (checksum does not match), copy it again"
+							: ": this is not a request code or a hardware id");
+					if (req.components != 0 && req.components != static_cast<std::uint32_t>(doc.hardwareComponents))
+						return who + ": the request was made with other hardware components (app built with an old license header?)";
+				}
+				for (const ParsedPc& q : out.list)
+					if (q.hardwareId == p.hardwareId)
+						return who + QString(" has the same hardware id as PC '%1'").arg(q.name);
+				out.list.append(p);
+			}
+			return QString();
+		}
+	}
+
+	QString validatePcRequests(const ProjectDocument& doc, const QList<PcRequest>& pcs, const QList<SeatPc>& existing)
+	{
+		ParsedPcs parsed;
+		return parsePcRequests(doc, pcs, existing, parsed);
+	}
+
 	QString profileRefusal(const ProjectDocument& doc, const QString& validFrom, const QString& validUntil,
 						   bool bound, const QString& templateName)
 	{
@@ -569,10 +653,13 @@ namespace LicenseTool
 		if (!validateValues(doc, issue.values, &why) || !validateValidity(issue.validFrom, validUntil, &why) ||
 			!validateNotExpired(validUntil, &why))
 			return issueFail(why);
-		why = profileRefusal(doc, issue.validFrom, validUntil, issue.bind, issue.templateName);
+		const bool listed = !issue.pcs.isEmpty();
+		why = profileRefusal(doc, issue.validFrom, validUntil, issue.bind || listed, issue.templateName);
 		if (!why.isEmpty())
 			return issueFail(why);
 		const bool hasRequestText = !issue.requestText.trimmed().isEmpty();
+		if (listed && (issue.bind || hasRequestText))
+			return issueFail("Bind the license to one PC or to a list of PCs, not both");
 		if (issue.bind && !hasRequestText)
 			return issueFail("To bind the license, paste a request code or a hardware id");
 		if (!issue.bind && hasRequestText)
@@ -610,9 +697,31 @@ namespace LicenseTool
 		if (issue.bind && doc.checks.tpmKey == "preferred" && tpmDer.empty())
 			note = "Issued without a TPM key: the request had none (the app must be built with TPM binding, and the PC needs a TPM 2.0).";
 
+		// Seat list (LM-53): no TPM key in schema 4.
+		ParsedPcs parsedPcs;
+		if (listed)
+		{
+			if (doc.checks.tpmKey == "required")
+				return issueFail("The check profile requires a TPM key, which a license for a list of PCs cannot have");
+			why = parsePcRequests(doc, issue.pcs, QList<SeatPc>(), parsedPcs);
+			if (!why.isEmpty())
+				return issueFail(why);
+			if (doc.checks.tpmKey == "preferred")
+				note = "Issued without a TPM key: a license for a list of PCs has none.";
+			QStringList bare;
+			for (const ParsedPc& p : parsedPcs.list)
+				if (p.machineKey.empty())
+					bare << "'" + p.name + "'";
+			if (!bare.isEmpty())
+				note += QString(note.isEmpty() ? "" : " ") + "PC " + bare.join(", ") + " has a bare hardware id: the application key is not wrapped for it and deriveSecret does not work there.";
+		}
+		bool anyMachineKey = false;
+		for (const ParsedPc& p : parsedPcs.list)
+			anyMachineKey = anyMachineKey || !p.machineKey.empty();
+
 		// Work on a copy of the app key state: the document changes only when everything worked.
 		const bool hadAppKey = !doc.appKeyHex.isEmpty();
-		if ((!machineKey.empty() || useTpm) && !ensureAppKey(doc))
+		if ((!machineKey.empty() || useTpm || anyMachineKey) && !ensureAppKey(doc))
 			return issueFail("No application key could be created");
 
 		auto undo = [&]() { if (!hadAppKey) wipeString(doc.appKeyHex); };
@@ -634,6 +743,21 @@ namespace LicenseTool
 		lic.setHardwareId(hardwareId);
 		lic.setValidFrom(issue.validFrom.toStdString());
 		lic.setValidUntil(validUntil.toStdString());
+		if (listed)
+		{
+			lic.setSchema(4);
+			std::string app = doc.appKeyHex.toStdString();
+			bool added = true;
+			for (ParsedPc& p : parsedPcs.list)
+				added = added && (p.machineKey.empty() ? lic.addSeat(p.hardwareId.toStdString())
+														: lic.addSeat(p.hardwareId.toStdString(), app, p.machineKey));
+			wipeStd(app);
+			if (!added)
+			{
+				undo();
+				return issueFail("The PC list could not be added to the license");
+			}
+		}
 		if (!machineKey.empty() || useTpm)
 		{
 			std::string app = doc.appKeyHex.toStdString();
@@ -667,15 +791,18 @@ namespace LicenseTool
 		rec.customerId = issue.customerId;
 		rec.templateName = issue.templateName;
 		rec.values = issueValues;
-		rec.seats = 1;
+		rec.seats = listed ? static_cast<int>(parsedPcs.list.size()) : 1;
+		for (const ParsedPc& p : parsedPcs.list)
+			rec.pcs.append({ p.name, p.hardwareId });
 		rec.validFrom = issue.validFrom;
 		rec.validUntil = validUntil;
 		rec.hardwareId = QString::fromStdString(hardwareId);
-		rec.wrappedKey = !lic.getWrappedKey().empty();
+		rec.wrappedKey = !lic.getWrappedKey().empty() || anyMachineKey;
 		rec.file = QString::fromStdString(lic.saveToString());
 		rec.createdAt = currentIsoUtc();
 		appendHistory(rec, "created", issue.templateName);
-		appendHistory(rec, "file issued", rec.hardwareId.isEmpty() ? QString() : "bound to " + rec.hardwareId.left(12));
+		appendHistory(rec, "file issued", listed ? QString("bound to %1 PCs").arg(rec.pcs.size())
+												 : rec.hardwareId.isEmpty() ? QString() : "bound to " + rec.hardwareId.left(12));
 		doc.licenses.append(rec);
 
 		IssueResult r;
@@ -689,7 +816,7 @@ namespace LicenseTool
 	bool hardwareSettingsLocked(const ProjectDocument& doc)
 	{
 		for (const LicenseRecord& l : doc.licenses)
-			if (l.kind == "offline" && !l.legacy && !l.hardwareId.isEmpty())
+			if (l.kind == "offline" && !l.legacy && (!l.hardwareId.isEmpty() || !l.pcs.isEmpty()))
 				return true;
 		return false;
 	}
@@ -709,7 +836,7 @@ namespace LicenseTool
 		{
 			if (l.kind != "offline" || l.legacy)
 				continue;
-			bool bad = (profile.time == "required" && l.validUntil.isEmpty()) || (profile.binding == "required" && l.hardwareId.isEmpty());
+			bool bad = (profile.time == "required" && l.validUntil.isEmpty()) || (profile.binding == "required" && !recordBound(l));
 			if (!bad && profile.tpmKey == "required")
 			{
 				License lic;
@@ -735,16 +862,19 @@ namespace LicenseTool
 		if (doc.offlineKey.privatePem.isEmpty())
 			return issueFail("The project has no offline key");
 
+		const bool listed = !rec.pcs.isEmpty();
+		if (changes.setPcs && !listed)
+			return issueFail("Only a license with a PC list can change its PCs");
 		QMap<QString, QString> values = enabledValues(doc, changes.setValues ? changes.values : rec.values);
 		QString from = changes.setValidity ? changes.validFrom : rec.validFrom;
 		QString until = changes.setValidity ? endOfDay(changes.validUntil) : rec.validUntil;
 		QString why;
 		if (!validateValues(doc, values, &why) || !validateValidity(from, until, &why) || !validateNotExpired(until, &why))
 			return issueFail(why);
-		why = profileRefusal(doc, from, until, !rec.hardwareId.isEmpty());
+		why = profileRefusal(doc, from, until, recordBound(rec));
 		if (!why.isEmpty())
 		{
-			const bool bound = !rec.hardwareId.isEmpty();
+			const bool bound = recordBound(rec);
 			const bool bindingProblem = (doc.checks.binding == "off" && bound) || (doc.checks.binding == "required" && !bound) ||
 									  (doc.checks.tpmKey == "required" && !bound);
 			return issueFail(bindingProblem ? why + " This needs a new license with a request code." : why);
@@ -753,13 +883,56 @@ namespace LicenseTool
 		// The stored file carries name, binding and wrapped key; only values, validity,
 		// issuedAt and nonce change.
 		License lic;
-		if (!lic.loadFromString(rec.file.toStdString()) || lic.getSchema() != 3 ||
+		if (!lic.loadFromString(rec.file.toStdString()) || lic.getSchema() != (listed ? 4 : 3) ||
 			lic.getLicenseId() != rec.licenseId.toStdString())
 			return issueFail("The stored license file cannot be read");
 		// The TPM fields stay as they are; a profile that now requires the TPM cannot be met by a license without it.
 		if (doc.checks.tpmKey == "required" && lic.getTpmPolicy() != License::TpmPolicy::required)
 			return issueFail("The check profile requires a TPM key and this license has none. This needs a new license with a request code.");
 		const std::string wrappedBefore = lic.getWrappedKey();
+		const std::vector<License::SeatEntry> seatsBefore = lic.getSeats();
+		ParsedPcs parsedPcs;
+		QStringList added, removed, renamed;
+		QList<SeatPc> newPcs;
+		if (changes.setPcs)
+		{
+			why = parsePcRequests(doc, changes.pcs, rec.pcs, parsedPcs);
+			if (!why.isEmpty())
+				return issueFail(why);
+			bool anyNewKey = false;
+			for (const ParsedPc& p : parsedPcs.list)
+				anyNewKey = anyNewKey || (!p.kept && !p.machineKey.empty());
+			if (anyNewKey && !ensureAppKey(doc))
+				return issueFail("No application key could be created");
+			QSet<QString> keep;
+			for (const ParsedPc& p : parsedPcs.list)
+				keep.insert(p.hardwareId);
+			for (const SeatPc& e : rec.pcs)
+				if (!keep.contains(e.hardwareId))
+				{
+					removed << e.name;
+					lic.removeSeat(e.hardwareId.toStdString());
+				}
+			std::string app = doc.appKeyHex.toStdString();
+			bool ok = true;
+			for (ParsedPc& p : parsedPcs.list)
+			{
+				newPcs.append({ p.name, p.hardwareId });
+				if (p.kept)
+				{
+					for (const SeatPc& e : rec.pcs)
+						if (e.hardwareId == p.hardwareId && e.name != p.name)
+							renamed << e.name + " -> " + p.name;
+					continue;
+				}
+				added << p.name;
+				ok = ok && (p.machineKey.empty() ? lic.addSeat(p.hardwareId.toStdString())
+												 : lic.addSeat(p.hardwareId.toStdString(), app, p.machineKey));
+			}
+			wipeStd(app);
+			if (!ok)
+				return issueFail("The PC list could not be changed");
+		}
 		std::string nonceSource = License::generateAppKey();
 		if (nonceSource.size() < 32)
 			return issueFail("No random numbers available");
@@ -769,7 +942,7 @@ namespace LicenseTool
 		lic.setLicenseData(toStdMap(values));
 		lic.setValidFrom(from.toStdString());
 		lic.setValidUntil(until.toStdString());
-		if (!signWithProjectKey(doc, lic) || lic.getWrappedKey() != wrappedBefore)
+		if (!signWithProjectKey(doc, lic) || lic.getWrappedKey() != wrappedBefore || (!changes.setPcs && lic.getSeats() != seatsBefore))
 			return issueFail("The license could not be signed with the project's key");
 
 		QStringList keys = changedKeys(rec.values, values);
@@ -781,13 +954,55 @@ namespace LicenseTool
 		rec.validFrom = from;
 		rec.validUntil = until;
 		rec.file = QString::fromStdString(lic.saveToString());
+		IssueResult r;
+		if (changes.setPcs)
+		{
+			QStringList parts;
+			if (!added.isEmpty())
+				parts << "added " + added.join(", ");
+			if (!removed.isEmpty())
+				parts << "removed " + removed.join(", ");
+			if (!renamed.isEmpty())
+				parts << "renamed " + renamed.join(", ");
+			if (!parts.isEmpty())
+				appendHistory(rec, "PCs changed", parts.join("; "));
+			rec.pcs = newPcs;
+			rec.seats = static_cast<int>(newPcs.size());
+			if (!removed.isEmpty())
+				r.note = "Removed PCs keep working with the old license file until its end date: a file cannot be revoked offline.";
+		}
 		appendHistory(rec, "re-issued");
 
-		IssueResult r;
 		r.ok = true;
 		r.hash = rec.hash;
 		r.fileText = rec.file;
 		return r;
+	}
+
+	bool renamePc(ProjectDocument& doc, QString hash, QString hardwareId, QString name, QString* error)
+	{
+		int idx = licenseIndex(doc, hash);
+		if (idx < 0)
+			return fail(error, "No such license");
+		name = name.trimmed();
+		if (!validPcName(name))
+			return fail(error, "The name needs 1 to 64 characters");
+		LicenseRecord& rec = doc.licenses[idx];
+		SeatPc* target = nullptr;
+		for (SeatPc& p : rec.pcs)
+		{
+			if (p.hardwareId == hardwareId)
+				target = &p;
+			else if (p.name.compare(name, Qt::CaseInsensitive) == 0)
+				return fail(error, "Another PC of this license has this name");
+		}
+		if (!target)
+			return fail(error, "No such PC");
+		if (target->name == name)
+			return true;
+		appendHistory(rec, "PC renamed", target->name + " -> " + name);
+		target->name = name;
+		return true;
 	}
 
 	bool assignLicense(ProjectDocument& doc, QString hash, QString customerId, QString* error)
@@ -926,7 +1141,7 @@ namespace LicenseTool
 			return r;
 		}
 		License lic;
-		if (!lic.loadFromString(bytes.toStdString()) || (lic.getSchema() != 2 && lic.getSchema() != 3))
+		if (!lic.loadFromString(bytes.toStdString()) || (lic.getSchema() < 2 || lic.getSchema() > 4))
 		{
 			r.text = "This is not a license file";
 			return r;
@@ -951,7 +1166,7 @@ namespace LicenseTool
 		}
 		else
 			r.keyName = "offline key";
-		r.boundTo = QString::fromStdString(lic.getHardwareId()).left(12);
+		r.boundTo = lic.getSchema() == 4 ? QString("%1 PCs").arg(lic.getSeats().size()) : QString::fromStdString(lic.getHardwareId()).left(12);
 		const std::string hw = hardwareId.isEmpty() ? lic.getHardwareId() : hardwareId.toStdString();
 		r.result = pub.empty() ? License::VerificationResult::invalidSignature
 							   : lic.check(pub, hw, nowIso.toStdString());

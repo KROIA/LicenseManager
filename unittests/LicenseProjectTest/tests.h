@@ -5,6 +5,7 @@
 #include "tests/TST_ProjectImport.h"
 #include "tests/TST_ToolRules.h"
 #include "tests/TST_ProjectOps.h"
+#include "tests/TST_ProjectPcs.h"
 #include "tests/TST_RequestInfo.h"
 #include "tests/TST_CodeGen.h"
 #include "tests/TST_ServerAdmin.h"

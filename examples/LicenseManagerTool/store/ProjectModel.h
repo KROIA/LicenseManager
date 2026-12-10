@@ -49,6 +49,14 @@ namespace LicenseTool
 		QString id, name, company, email, orderRef, notes, created;
 	};
 
+	// A PC of a seat list (LM-53, schema 4 license). The name stays in the project, the file has only the hardware id.
+	struct SeatPc
+	{
+		QString name;          // 1..64 characters, unique case-insensitive within the license
+		QString hardwareId;    // 64 lowercase hex, unique within the license
+	};
+	const int kMaxSeatPcs = 250;
+
 	struct LicenseRecord
 	{
 		QString hash;              // 64 lowercase hex, SHA-256 of the license id
@@ -61,6 +69,7 @@ namespace LicenseTool
 		QString validFrom, validUntil, hardwareId;
 		bool wrappedKey = false;
 		QString file;              // issued offline license text, stored unchanged
+		QList<SeatPc> pcs;         // offline: the PCs of a schema 4 license (empty = a classic license); hardwareId is then ""
 		bool blocked = false;
 		bool onServer = false;
 		bool legacy = false;       // imported from the old generator without a licenseId
@@ -81,7 +90,7 @@ namespace LicenseTool
 
 	struct ProjectDocument
 	{
-		static const int currentFormat = 1;
+		static const int currentFormat = 2;   // written only when a license has pcs, else 1; 1 and 2 are read
 
 		// project
 		QString id, name, created;
