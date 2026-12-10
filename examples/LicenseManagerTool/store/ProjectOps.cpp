@@ -498,6 +498,29 @@ namespace LicenseTool
 		};
 	}
 
+	QString profileRefusal(const ProjectDocument& doc, const QString& validFrom, const QString& validUntil,
+						   bool bound, const QString& templateName)
+	{
+		const CheckProfile& c = doc.checks;
+		if (c.time == "off")
+		{
+			if (!validFrom.isEmpty() || !validUntil.isEmpty())
+				return "This project's check profile does not use dates (time checks are off).";
+			const int ti = templateName.isEmpty() ? -1 : templateIndex(doc, templateName);
+			if (ti >= 0 && doc.templates[ti].validDays > 0)
+				return "This template has a validity period, but the check profile does not use dates (time checks are off).";
+		}
+		else if (c.time == "required" && validUntil.isEmpty())
+			return "The check profile requires an end date.";
+		if (c.binding == "off" && bound)
+			return "The check profile does not use machine binding (binding is off).";
+		if (c.binding == "required" && !bound)
+			return "The check profile requires binding to a machine.";
+		if (bound && doc.hardwareComponents == 0)
+			return "The project has no hardware components selected, so a license cannot be bound.";
+		return QString();
+	}
+
 	IssueResult issueOfflineLicense(ProjectDocument& doc, const OfflineIssue& issue)
 	{
 		if (!doc.offlineMode)
@@ -508,6 +531,9 @@ namespace LicenseTool
 		QString why;
 		if (!validateValues(doc, issue.values, &why) || !validateValidity(issue.validFrom, validUntil, &why) ||
 			!validateNotExpired(validUntil, &why))
+			return issueFail(why);
+		why = profileRefusal(doc, issue.validFrom, validUntil, issue.bind, issue.templateName);
+		if (!why.isEmpty())
 			return issueFail(why);
 		const bool hasRequestText = !issue.requestText.trimmed().isEmpty();
 		if (issue.bind && !hasRequestText)
@@ -531,10 +557,13 @@ namespace LicenseTool
 		std::string hardwareId, machineKey;
 		WipeOnExit wipeMachineKey{ machineKey };
 		HardwareId::RequestError requestErr;
-		if (issue.bind && !HardwareId::parseLicenseRequest(issue.requestText.toStdString(), hardwareId, machineKey, &requestErr))
+		std::uint32_t requestMask = 0;
+		if (issue.bind && !HardwareId::parseLicenseRequest(issue.requestText.toStdString(), hardwareId, machineKey, &requestErr, &requestMask))
 			return issueFail(requestErr == HardwareId::RequestError::Checksum
 				? "The request code contains a typo (checksum does not match). Ask the customer to copy it again."
 				: "This is not a license request code or a hardware id");
+		if (issue.bind && requestMask != 0 && requestMask != static_cast<std::uint32_t>(doc.hardwareComponents))
+			return issueFail("This request was made with other hardware components (app built with an old license header?)");
 
 		// Work on a copy of the app key state: the document changes only when everything worked.
 		const bool hadAppKey = !doc.appKeyHex.isEmpty();
@@ -628,6 +657,13 @@ namespace LicenseTool
 		QString why;
 		if (!validateValues(doc, values, &why) || !validateValidity(from, until, &why) || !validateNotExpired(until, &why))
 			return issueFail(why);
+		why = profileRefusal(doc, from, until, !rec.hardwareId.isEmpty());
+		if (!why.isEmpty())
+		{
+			const bool bound = !rec.hardwareId.isEmpty();
+			const bool bindingProblem = (doc.checks.binding == "off" && bound) || (doc.checks.binding == "required" && !bound);
+			return issueFail(bindingProblem ? why + " This needs a new license with a request code." : why);
+		}
 
 		// The stored file carries name, binding and wrapped key; only values, validity,
 		// issuedAt and nonce change.

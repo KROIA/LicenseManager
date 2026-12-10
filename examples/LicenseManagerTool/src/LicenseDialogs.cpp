@@ -184,6 +184,33 @@ NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& cu
 	top->addWidget(m_offlineOnly);
 	top->addWidget(m_buttons);
 
+	// The check profile decides what the offline license may contain (off: hidden, required: forced).
+	const CheckProfile& checks = m_doc.checks;
+	if (checks.binding == "off")
+	{
+		m_unbound->setChecked(true);
+		m_bind->setEnabled(false);
+		m_bind->setVisible(false);
+		m_unbound->setEnabled(false);
+	}
+	else if (checks.binding == "required")
+	{
+		m_bind->setChecked(true);
+		m_unbound->setEnabled(false);
+		m_unbound->setVisible(false);
+	}
+	if (checks.time == "off")
+	{
+		m_from->setEnabled(false);
+		m_until->setEnabled(false);
+		m_from->setVisible(false);
+		m_until->setVisible(false);
+		form->labelForField(m_from)->setVisible(false);
+		form->labelForField(m_until)->setVisible(false);
+	}
+	else if (checks.time == "required")
+		m_until->setPlaceholderText("YYYY-MM-DD (required)");
+
 	connect(m_kind, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &NewLicenseDialog::applyKind);
 	connect(m_template, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &NewLicenseDialog::applyTemplate);
 	connect(m_request, &QPlainTextEdit::textChanged, this, &NewLicenseDialog::refreshRequest);
@@ -207,8 +234,11 @@ void NewLicenseDialog::prefillDeveloper(const QString& requestText, const QMap<Q
 	setWindowTitle("Developer license for this PC");
 	m_template->setCurrentIndex(0);
 	m_values->setup(m_doc, values);
-	m_bind->setChecked(true);
-	m_request->setPlainText(requestText);
+	if (m_doc.checks.binding != "off")
+	{
+		m_bind->setChecked(true);
+		m_request->setPlainText(requestText);
+	}
 }
 
 void NewLicenseDialog::applyKind()
@@ -242,8 +272,9 @@ void NewLicenseDialog::applyTemplate()
 	if (!name.isEmpty() && draftFromTemplate(m_doc, name, draft))
 	{
 		m_values->setup(m_doc, draft.values);
-		m_from->setText(draft.validFrom);
-		m_until->setText(draft.validUntil);
+		const bool noDates = m_doc.checks.time == "off";
+		m_from->setText(noDates ? QString() : draft.validFrom);
+		m_until->setText(noDates ? QString() : draft.validUntil);
 		m_seats->setValue(qMax(1, draft.seats));
 	}
 	else
@@ -264,7 +295,7 @@ void NewLicenseDialog::refreshRequest()
 	}
 	const bool bind = m_bind->isChecked();
 	m_request->setVisible(bind);
-	m_unboundWarning->setVisible(!bind);
+	m_unboundWarning->setVisible(!bind && m_doc.checks.binding != "off");
 	QString text;
 	bool ok = true;
 	if (!bind)

@@ -42,6 +42,7 @@ public:
 		ADD_TEST(TST_ProjectOps::oldProjectFileStillOpens);
 		ADD_TEST(TST_ProjectOps::argumentsMayAliasTheDocument);
 		ADD_TEST(TST_ProjectOps::bindRules);
+		ADD_TEST(TST_ProjectOps::checkProfileRules);
 		ADD_TEST(TST_ProjectOps::endOfDay);
 		ADD_TEST(TST_ProjectOps::endInThePastIsRefused);
 		ADD_TEST(TST_ProjectOps::failedIssueUndoesTheAppKey);
@@ -1034,6 +1035,80 @@ private:
 		TEST_ASSERT(back.open(path2, "a long enough password") == Store::Error::none);
 		TEST_ASSERT(back.document().licenses.size() == 1 && back.document().licenses[0].file == r.fileText);
 		TEST_ASSERT(LicenseTool::checkLicenseFile(back.document(), r.fileText).result == VR::valid);
+	}
+
+	TEST_FUNCTION(checkProfileRules)
+	{
+		TEST_START;
+		const QString request = QString::fromStdString(HW::makeLicenseRequest(HW::Default, salt()));
+		auto bound = [&]() { LicenseTool::OfflineIssue i; i.bind = true; i.requestText = request; return i; };
+
+		// time off: no dates, no template with validDays
+		Doc d = baseDoc();
+		d.hardwareComponents = HW::Default;
+		d.checks.time = "off";
+		LicenseTool::OfflineIssue i;
+		i.validUntil = "2999-12-31";
+		TEST_ASSERT(!LicenseTool::issueOfflineLicense(d, i).ok);
+		i.validUntil.clear();
+		i.validFrom = "2000-01-01";
+		TEST_ASSERT(!LicenseTool::issueOfflineLicense(d, i).ok);
+		LicenseTool::Template t;
+		t.name = "yearly";
+		t.kind = "offline";
+		t.validDays = 365;
+		TEST_ASSERT(LicenseTool::addTemplate(d, t));
+		LicenseTool::OfflineIssue fromTpl;
+		fromTpl.templateName = "yearly";
+		TEST_ASSERT(!LicenseTool::issueOfflineLicense(d, fromTpl).ok);
+		TEST_ASSERT(LicenseTool::issueOfflineLicense(d, LicenseTool::OfflineIssue()).ok);
+
+		// time required: an end date
+		d = baseDoc();
+		d.checks.time = "required";
+		TEST_ASSERT(!LicenseTool::issueOfflineLicense(d, LicenseTool::OfflineIssue()).ok);
+		LicenseTool::OfflineIssue dated;
+		dated.validUntil = "2999-12-31";
+		TEST_ASSERT(LicenseTool::issueOfflineLicense(d, dated).ok);
+
+		// binding off / required
+		d = baseDoc();
+		d.hardwareComponents = HW::Default;
+		d.checks.binding = "off";
+		TEST_ASSERT(!LicenseTool::issueOfflineLicense(d, bound()).ok);
+		TEST_ASSERT(LicenseTool::issueOfflineLicense(d, LicenseTool::OfflineIssue()).ok);
+		d = baseDoc();
+		d.hardwareComponents = HW::Default;
+		d.checks.binding = "required";
+		TEST_ASSERT(!LicenseTool::issueOfflineLicense(d, LicenseTool::OfflineIssue()).ok);
+		TEST_ASSERT(LicenseTool::issueOfflineLicense(d, bound()).ok);
+
+		// a bound license needs components in the project
+		d = baseDoc();
+		d.hardwareComponents = 0;
+		TEST_ASSERT(!LicenseTool::issueOfflineLicense(d, bound()).ok);
+
+		// request made with other components
+		d = baseDoc();
+		d.hardwareComponents = HW::Default;
+		LicenseTool::OfflineIssue other;
+		other.bind = true;
+		other.requestText = QString::fromStdString(HW::makeLicenseRequest(HW::Default ^ 1u, salt()));
+		LicenseTool::IssueResult r = LicenseTool::issueOfflineLicense(d, other);
+		TEST_ASSERT(!r.ok && r.error.contains("other hardware components"));
+		TEST_ASSERT(LicenseTool::issueOfflineLicense(d, bound()).ok);
+
+		// re-issue must conform: binding required, record unbound
+		d = baseDoc();
+		d.hardwareComponents = HW::Default;
+		LicenseTool::IssueResult first = LicenseTool::issueOfflineLicense(d, LicenseTool::OfflineIssue());
+		TEST_ASSERT(first.ok);
+		d.checks.binding = "required";
+		LicenseTool::IssueResult re = LicenseTool::reissueOfflineLicense(d, first.hash);
+		TEST_ASSERT(!re.ok && re.error.contains("new license with a request code"));
+		d.checks.binding = "optional";
+		d.checks.time = "required";
+		TEST_ASSERT(!LicenseTool::reissueOfflineLicense(d, first.hash).ok);
 	}
 };
 

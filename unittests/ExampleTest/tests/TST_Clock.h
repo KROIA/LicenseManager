@@ -39,6 +39,7 @@ public:
         ADD_TEST(TST_Clock::wrapper);
         ADD_TEST(TST_Clock::licenseClamping);
         ADD_TEST(TST_Clock::licenseIssuedAtFloor);
+        ADD_TEST(TST_Clock::undatedSkipsClock);
         ADD_TEST(TST_Clock::licenseSchema2);
         ADD_TEST(TST_Clock::farFutureClock);
         ADD_TEST(TST_Clock::fileTimeAhead);
@@ -228,12 +229,25 @@ private:
         TEST_START;
         std::string priv = L::generatePrivateKey();
         std::string pub = L::getPublicKeyFromPrivateKey(priv);
-        L lic = makeLicense(priv, 3, "", "", "2030-01-01T12:00:00");
+        L lic = makeLicense(priv, 3, "", "2031-01-01", "2030-01-01T12:00:00");
         AT::ClockState none;
         TEST_ASSERT(lic.check(pub, "", none, "2029-12-31T06:00:00") == VR::clockTampering);
         TEST_ASSERT(lic.check(pub, "", none, "2030-01-01T11:00:00") == VR::valid);
         // The three-argument overload behaves the same.
         TEST_ASSERT(lic.check(pub, "", "2029-12-31T06:00:00") == VR::clockTampering);
+    }
+
+    TEST_FUNCTION(undatedSkipsClock)
+    {
+        TEST_START;
+        std::string priv = L::generatePrivateKey();
+        std::string pub = L::getPublicKeyFromPrivateKey(priv);
+        Store st("undated", false);
+        L lic = makeLicense(priv, 3, "", "", "2030-01-01T12:00:00");
+        TEST_ASSERT(lic.check(pub, "", st.state, "2029-01-01T00:00:00") == VR::valid);
+        TEST_ASSERT(!QFile::exists(QString::fromStdString(st.state.filePath)));
+        L dated = makeLicense(priv, 3, "", "2031-01-01", "2030-01-01T12:00:00");
+        TEST_ASSERT(dated.check(pub, "", st.state, "2029-01-01T00:00:00") == VR::clockTampering);
     }
 
     TEST_FUNCTION(fileTimeAhead)

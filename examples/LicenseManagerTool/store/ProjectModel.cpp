@@ -181,6 +181,14 @@ namespace LicenseTool
 		QJsonObject hardware;
 		hardware["components"] = hardwareComponents;
 		hardware["salt"] = hardwareSalt;
+		QJsonObject checksJson;
+		checksJson["time"] = checks.time;
+		checksJson["binding"] = checks.binding;
+		checksJson["tpmKey"] = checks.tpmKey;
+		checksJson["clock"] = checks.clock;
+		checksJson["clockRegistry"] = checks.clockRegistry;
+		checksJson["tpmClock"] = checks.tpmClock;
+		checksJson["onlineComponents"] = checks.onlineComponents;
 		QJsonObject codegen;
 		codegen["fileName"] = codegenFileName;
 		codegen["namespace"] = codegenNamespace;
@@ -193,6 +201,7 @@ namespace LicenseTool
 		project["created"] = created;
 		project["modes"] = modes;
 		project["hardware"] = hardware;
+		project["checks"] = checksJson;
 		project["deliveryText"] = deliveryText;
 		project["codegen"] = codegen;
 		project["lastBackup"] = lastBackup;
@@ -327,9 +336,30 @@ namespace LicenseTool
 			return done(false);
 		if (!r.object(project, "modes", modes) || !r.boolean(modes, "offline", d.offlineMode) || !r.boolean(modes, "online", d.onlineMode))
 			return done(false);
-		if (!r.object(project, "hardware", hardware) || !r.integer(hardware, "components", d.hardwareComponents, 0, 0x7fffffff) ||
+		if (!r.object(project, "hardware", hardware) || !r.integer(hardware, "components", d.hardwareComponents, 0, 0x1FF) ||
 			!r.str(hardware, "salt", d.hardwareSalt))
 			return done(false);
+		{
+			QJsonObject checks;
+			auto oneOf = [&](const char* k, QString& out, std::initializer_list<const char*> allowed) {
+				if (!r.str(checks, k, out))
+					return false;
+				for (const char* a : allowed)
+					if (out == a)
+						return true;
+				return r.fail(QString("'%1' has an unknown value").arg(k));
+			};
+			if (!r.object(project, "checks", checks, false) ||
+				!oneOf("time", d.checks.time, {"off", "optional", "required"}) ||
+				!oneOf("binding", d.checks.binding, {"off", "optional", "required"}) ||
+				!oneOf("tpmKey", d.checks.tpmKey, {"off", "preferred", "required"}) ||
+				!r.boolean(checks, "clock", d.checks.clock) || !r.boolean(checks, "clockRegistry", d.checks.clockRegistry) ||
+				!r.boolean(checks, "tpmClock", d.checks.tpmClock) ||
+				!r.integer(checks, "onlineComponents", d.checks.onlineComponents, 0, 0x1FF))
+				return done(false);
+			if (d.checks.tpmKey != "off" && d.checks.binding == "off")
+				return r.fail("'tpmKey' needs binding"), done(false);
+		}
 		if (!r.object(project, "codegen", codegen) || !r.str(codegen, "fileName", d.codegenFileName) ||
 			!r.str(codegen, "namespace", d.codegenNamespace) || !r.str(codegen, "saveDir", d.codegenSaveDir) ||
 			!r.str(codegen, "lastSavedPath", d.codegenLastSavedPath) || !r.str(codegen, "lastSavedAt", d.codegenLastSavedAt))

@@ -206,6 +206,8 @@ the current clock and the mark, so a rollback inside the tolerance does not
 revive an expired license. The tolerance exists because legitimate clocks jump
 by hours (timezone corrections, dual boot, first time synchronisation).
 
+The clock step runs only for licenses with `validFrom` or `validUntil`. An undated license skips it completely (no `clockTampering`, no store write); the dates are signed, so this cannot be forged.
+
 Two more checks need no `ClockState` and apply to **every** `check()`, including
 the three-argument one, and a third needs a state file:
 * The signed `issuedAt` of a schema-3 license is a floor: a time more than 24

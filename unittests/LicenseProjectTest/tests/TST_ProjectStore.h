@@ -46,6 +46,7 @@ public:
 		ADD_TEST(TST_ProjectStore::trailingNewlineRejected);
 		ADD_TEST(TST_ProjectStore::createNeedsKeys);
 		ADD_TEST(TST_ProjectStore::modelJson);
+		ADD_TEST(TST_ProjectStore::checkProfile);
 	}
 
 private:
@@ -589,6 +590,54 @@ private:
 		keys["appKeyHex"] = QString("xyz");
 		badApp["keys"] = keys;
 		TEST_ASSERT(!Doc::fromJson(badApp, back, &error));
+	}
+
+	TEST_FUNCTION(checkProfile)
+	{
+		TEST_START;
+		Doc d = sampleDoc();
+		d.checks.time = "required";
+		d.checks.binding = "required";
+		d.checks.tpmKey = "preferred";
+		d.checks.clock = false;
+		d.checks.clockRegistry = true;
+		d.checks.tpmClock = true;
+		d.checks.onlineComponents = 0x1FF;
+		Doc back;
+		QString error;
+		TEST_ASSERT(Doc::fromJson(d.toJson(), back, &error));
+		TEST_ASSERT(back.checks.time == "required" && back.checks.binding == "required" && back.checks.tpmKey == "preferred");
+		TEST_ASSERT(!back.checks.clock && back.checks.clockRegistry && back.checks.tpmClock && back.checks.onlineComponents == 0x1FF);
+
+		// missing object: defaults (an old file)
+		QJsonObject j = d.toJson();
+		QJsonObject project = j["project"].toObject();
+		project.remove("checks");
+		j["project"] = project;
+		TEST_ASSERT(Doc::fromJson(j, back, &error));
+		TEST_ASSERT(back.checks.time == "optional" && back.checks.binding == "optional" && back.checks.tpmKey == "off");
+		TEST_ASSERT(back.checks.clock && !back.checks.clockRegistry && !back.checks.tpmClock && back.checks.onlineComponents == 0);
+
+		auto withChecks = [&](const char* k, const QJsonValue& v) {
+			QJsonObject jj = d.toJson();
+			QJsonObject pr = jj["project"].toObject();
+			QJsonObject c = pr["checks"].toObject();
+			c[k] = v;
+			pr["checks"] = c;
+			jj["project"] = pr;
+			return jj;
+		};
+		TEST_ASSERT(!Doc::fromJson(withChecks("time", QString("sometimes")), back, &error));
+		TEST_ASSERT(!Doc::fromJson(withChecks("binding", QString("maybe")), back, &error));
+		TEST_ASSERT(!Doc::fromJson(withChecks("tpmKey", QString("on")), back, &error));
+		TEST_ASSERT(!Doc::fromJson(withChecks("onlineComponents", 0x200), back, &error));
+		QJsonObject hw = d.toJson();
+		QJsonObject pr = hw["project"].toObject();
+		QJsonObject h = pr["hardware"].toObject();
+		h["components"] = 0x200;
+		pr["hardware"] = h;
+		hw["project"] = pr;
+		TEST_ASSERT(!Doc::fromJson(hw, back, &error));
 	}
 };
 

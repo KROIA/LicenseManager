@@ -69,6 +69,16 @@ namespace LicenseTool
 		QList<HistoryEntry> history;
 	};
 
+	// Which opt-in checks the project's licenses use (LM-33). The defaults equal the behaviour before the profile existed.
+	struct CheckProfile
+	{
+		QString time = "optional";     // off / optional / required: validFrom / validUntil
+		QString binding = "optional";  // off / optional / required: node-lock to a machine
+		QString tpmKey = "off";        // off / preferred / required (only with binding != off)
+		bool clock = true, clockRegistry = false, tpmClock = false;
+		int onlineComponents = 0;      // 0 = same as hardware.components
+	};
+
 	struct ProjectDocument
 	{
 		static const int currentFormat = 1;
@@ -79,6 +89,7 @@ namespace LicenseTool
 		bool onlineMode = false;
 		int hardwareComponents = 0;
 		QString hardwareSalt;
+		CheckProfile checks;
 		QString deliveryText;
 		QString codegenFileName = "LicenseConfig.h";
 		QString codegenNamespace = "AppLicense";

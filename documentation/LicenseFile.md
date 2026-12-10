@@ -154,6 +154,8 @@ The public key is stored in the application and the signature is stored in the l
 	}
 ```
 
+A license without `validFrom` and `validUntil` is not time dependent: `check()` skips the clock step completely (no `clockTampering`, nothing written to the clock store).
+
 ## License data check
 **The validation check does not check if the user is permitted to use the software!**<br>
 You have to implement the code that checks the license data, for example the expiryDate.

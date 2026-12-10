@@ -470,6 +470,11 @@ namespace LicenseManager
 
 		// 3) Clock. The floor is signed evidence that time has passed (issuedAt)
 		//    and, for the real clock, what this process has already seen.
+		//    An undated license has no time dependence (the dates are signed, so this cannot be
+		//    forged): no clock check and no store write.
+		if (m_validFrom.empty() && m_validUntil.empty())
+			return VerificationResult::valid;
+
 		std::int64_t now = 0;
 		if (nowIso.empty())
 			now = AntiTamper::nowUnix();

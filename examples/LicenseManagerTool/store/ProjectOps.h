@@ -84,6 +84,13 @@ namespace LicenseTool
 	// The project's application key, created once if the document has none. false: no random numbers.
 	bool ensureAppKey(ProjectDocument& doc);
 
+	// The reason the project's check profile (project.checks, LM-33) forbids a license with these
+	// dates / binding, "" if it conforms. time off: no dates and no template with validDays;
+	// time required: an end date; binding off: not bound; binding required: bound; a bound license
+	// needs hardware components in the project.
+	QString profileRefusal(const ProjectDocument& doc, const QString& validFrom, const QString& validUntil,
+						   bool bound, const QString& templateName = QString());
+
 	struct OfflineIssue
 	{
 		QString customerId;    // "" = unassigned

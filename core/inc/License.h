@@ -185,6 +185,8 @@ namespace LicenseManager
 		// process. Returns clockTampering on a rollback / tampered state; expiry
 		// uses the clamped time. With an empty ClockState only the last two apply
 		// (this is what the three-argument overload does).
+		// A license without validFrom and validUntil skips the clock step entirely
+		// (no clockTampering, nothing written to the clock store).
 		VerificationResult check(const std::string& publicKey,
 								 const std::string& currentHardwareId,
 								 const AntiTamper::ClockState& clockState,
