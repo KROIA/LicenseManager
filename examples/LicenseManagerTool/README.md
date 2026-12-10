@@ -1,7 +1,6 @@
 # License Manager Tool
 
-Vendor-side tool of the LicenseManager library: keys, licenses and, optionally, the online license server of one application. Everything lives in one password-encrypted project file (`.lmproj`). Specification: [LicenseManagementTool.md](../../documentation/specs/LicenseManagementTool.md).
-
+Vendor-side tool of the LicenseManager library: keys, licenses and, optionally, the online license server of one application. Everything lives in one password-encrypted project file (`.lmproj`).
 ## Start
 
 Build with `build.bat` and run `build/<Config>/LicenseManagerTool.exe`.

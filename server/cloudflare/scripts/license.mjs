@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Vendor admin tool; with --json it is the interface of the desktop tool (documentation/specs/LicenseManagementTool.md 9.1).
+// Vendor admin tool; with --json it is the interface of the License Management Tool (examples/LicenseManagerTool).
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
