@@ -140,6 +140,16 @@ if (AppLicense::checkLicenseFile(licensePath, license, clockStatePath) == Licens
 
 Without the tool, the same can be done with the library directly: [LicenseFile.md](LicenseFile.md) shows how to create and verify a license in code.
 
+## One license for several PCs (e.g. a school)
+Instead of one license file per PC you can issue one file that works on a named list of PCs.
+1. Make sure the project's hardware binding is on (Checks page).
+2. Each PC shows its request code (`AppLicense::makeLicenseRequest()`). Collect the codes.
+3. In the tool: Licenses page, issue an offline license, tick "Bind seats to PCs", and add every PC with a name (for you, e.g. "Room 12 PC 3") and its request code. At most 250 PCs per license in the tool. The names stay in your project; they are not in the file and never sent to a server.
+4. Send the one `.lic` file to the customer. It works on the listed PCs only; any other PC gets `wrongMachine`.
+5. To add or remove PCs later, re-issue the license and change its PC list. PCs that stay keep working with their keys. A removed PC keeps working with the old file until its end date, because an offline file cannot be revoked.
+
+An online license works the same way: choose "Bind seats to PCs" when you create it, and later use "Edit PCs...". The server then lets only these PCs take a seat. This needs a server that was redeployed after the update; until then the tool does not send lists. Licenses for several PCs have no TPM key. Details: [LicenseFile.md](LicenseFile.md#one-license-for-several-pcs-schema-4).
+
 ## Where to go next
 * [API.md](API.md): every public class and function.
 * [OnlineLicensing.md](OnlineLicensing.md): protocol, limits, server administration.

@@ -29,30 +29,7 @@ Manage licenses of an instance: `node scripts/license.mjs <command> --instance N
 | `list`, `snapshot`, `activations --hash H` | licenses with seats in use / plus all activations and releases / those of one license |
 | `revoke`, `unrevoke` | |
 | `seats --seats N`, `validity [--from D] [--until D]` | empty value = open |
-| `data` | `--merge JSON` and/or `--remove key[,key]`, on one license or `--all` (property keys `^[a-z][a-z0-9_.]{0,39}# License server (Cloudflare Worker)
-
-Issues short-lived signed **leases** for the LicenseManager library. A client calls the server while online, gets a fresh license file bound to its machine, and keeps working offline until the lease ends. The server counts seats (activations per license). Plain JS, no runtime dependencies, Cloudflare free plan.
-
-## Local test
-
-```
-npm install
-npm test
-```
-
-Runs the real handler against a local D1 (`@cloudflare/vitest-plugin`; test keys are generated in memory). `npm run fixture` regenerates `test/fixtures/interop.json` (throwaway key, private key discarded).
-
-## Deploy: one instance per application
-
-Each application gets its own **instance**: Worker `NAME` (own entry under Workers & Pages in the dashboard, own metrics, logs and secrets), D1 database `NAME-db`, keys in `%USERPROFILE%\LicenseManagerKeys\NAME`, and a generated config `instances/NAME/wrangler.toml` (account specific, gitignored). Instances share nothing. The base `wrangler.toml` (placeholder id) is only for tests and the local dev server.
-
-Double-click `setup-cloudflare.bat`. It asks for the application name (normalized, e.g. `My App` becomes `my-app`; default `licensemanager-test`), shows the plan (Worker, database, keys folder, account) and asks `Continue? [Y/n]`. The batch files take no parameters. Advanced / unattended use runs the Node script directly: `node scripts/setup.mjs --name my-app --yes --test-license`. Options: `--name NAME` (lowercase letters, digits, dashes; asked if missing, default `licensemanager-test`), `--keys-dir PATH` (must be outside the repository), `--yes` (skip the Continue question), `--no-app-key`, `--test-license` / `--no-test-license`, `--dry-run` (prints every step, changes nothing), `--help`.
-
-Steps: login (browser) -> create the D1 database and the instance config -> apply `schema.sql` -> create keys (existing key files are never overwritten or regenerated; a new signing key would invalidate every shipped application) -> upload secrets `SIGNING_KEY_PEM` / `APP_KEY_HEX` -> deploy -> optional test license -> summary with the URL. Re-running with the same name updates that instance; another name creates another one.
-
-Keys folder: `private-key.pem` (signing key, never share), `public-key.pem` (embedded in the application), `app-key.txt` (application key), `online-example-info.json` (for `examples/OnlineExample`, if a test license was made; the example passes once per test license on a deployed server, add another with `node scripts/license.mjs add ...` for a new run). Back it up; never put it in a repository.
-
-, string values) |
+| `data` | `--merge JSON` and/or `--remove key[,key]`, on one license or `--all` (property keys `^[a-z][a-z0-9_.]{0,39}$`, string values) |
 | `allow` | `(--set ID,ID,.. \| --clear)`: PC list of a license (see below) |
 | `free` | `--hardware HWID` or `--all`: frees seats, not counted as releases |
 | `delete` | the license with its activations and releases |

@@ -67,6 +67,19 @@ Decoded `payload`:
 }
 ```
 
+### One license for several PCs (schema 4)
+Schema 4 binds one license file to a list of named PCs (for example a school). It is used only when you ask for it (`setSchema(4)`, or "Bind seats to PCs" in the tool). Instead of `hardwareId` and `wrappedKey` the signed payload holds `seats`:
+```
+"schema": 4,
+"seats": [ { "h": "<hardware id, 64 lowercase hex>", "k": "" }, { "h": "...", "k": "<base64 wrapped key>" } ]
+```
+* `h`: hardware id of one PC. `k`: empty, or the base64 AES-256-GCM wrap of the application key under that PC's machine key (one wrap per PC, same scheme as `wrappedKey`).
+* 1..1000 entries, sorted strictly ascending by `h` (no duplicates). `addSeat` keeps the order.
+* `hardwareId`, `wrappedKey` and all `tpm*` fields must be absent. Schema 4 has no TPM binding.
+* Loading is strict: any violation makes the file `malformed`. A PC that is not listed gets `wrongMachine`; the list is not secret, every holder of the file can read all hardware ids.
+* Libraries without schema 4 support reject the file as `malformed`.
+* API: `setSchema(4)`, `addSeat(hardwareId, appKeyHex = "", machineKeyHex = "")`, `removeSeat(hardwareId)`, `getSeats()`; see [API](API.md#construction-and-data).
+
 ### Older files (schema 2)
 Schema-2 files (fields in clear text, signature over a canonical re-serialization)
 still load and verify. `License::getSchema()` returns the loaded schema. Call
@@ -216,3 +229,4 @@ The product key functions give the same results as `server/cloudflare/scripts/li
 * `LMREQ1:` + base64url (no padding) of `{"h":"<hardwareId>","k":"<machineKey>","m":<component mask>}` (h, k: 64 lowercase hex) + check suffix; at most 512 characters before the suffix. Codes of older library versions have no `m` and no suffix and are still accepted (mask reads as 0).
 * Check suffix: `.` + the first 8 hex chars (case-insensitive) of SHA-256(`"LMREQCHK1\x1e"` + the code text before the dot). `parseLicenseRequest` verifies it before decoding; a mismatch fails with `HardwareId::RequestError::Checksum` (typo / mis-copied code), anything else with `Malformed`. Surrounding whitespace and line breaks are ignored.
 * `LMREQ2:` + base64url (no padding) of `{"h":..,"k":..,"n":"<TPM key name>","t":"<base64url DER SubjectPublicKeyInfo>","m":<component mask>}` + check suffix (required here); at most 1024 characters before the suffix. `n` matches `[A-Za-z0-9_-]{1,64}`, `t` is exactly one RSA-2048 key (e = 65537, odd modulus) with no trailing bytes. Anything else is rejected. The key name is `"LM-" + first 32 hex of SHA-256("LMTPMKEY1\x1e" + salt)`, so every application (salt) has its own key.
+* Both codes may carry `"o":"<online hardware id, 64 lowercase hex>","om":<online component mask>`, written only when the online mask differs from the offline mask `m` (and is not 0). Both keys or neither, otherwise `Malformed`. The check suffix is calculated as before. Without `o`/`om` the online id equals `h`. A PC bound by a schema 4 file uses `h` offline; the online server identifies it by `o`.

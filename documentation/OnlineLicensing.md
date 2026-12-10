@@ -125,6 +125,11 @@ After every successful request the server time resets the clock state
 (`AntiTamper::setTrustedTime`), so a wrongly set clock is corrected by the next
 lease. Read `serverResult` for the message to show the user.
 
+## Seats bound to PCs
+A license can carry a list of 1 to 250 allowed hardware ids (the online hardware ids of the PCs, see the `o` / `om` fields of the [request code](LicenseFile.md#request-code-formats)). With a list, only these PCs get a lease, also for renewals; any other PC gets `409 no_seats` (reason `not_listed`), which `checkLease` reports as `noSeats` like a full license. A PC that is removed from the list can no longer renew; its cached lease runs until it expires. The seats of such a license equal the number of PCs.
+
+Set the list with `node scripts/license.mjs add --allow ID,ID,..` (new license) or `allow --set ID,ID,..` / `allow --clear` (existing license), or with "Edit PCs..." in the tool. The server needs the schema with the table `allowed_hardware` and the matching Worker code: redeploy an instance that was deployed earlier (the setup applies the schema first) before you use lists. Details: [server/cloudflare/README.md](../server/cloudflare/README.md).
+
 ## Releasing a seat
 `LicenseServer::release(config)` frees this machine's seat so the license can move
 to another PC, and deletes the cached lease file. The example server limits

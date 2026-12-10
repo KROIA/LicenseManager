@@ -45,7 +45,12 @@ Order of checks: schema, signature, TPM key (`required` only), machine, then (on
 | `setLicenseId` / `getLicenseId`, `setNonce` / `getNonce` | Signed schema-3 fields |
 | `setIssuedAt` / `getIssuedAt` | UTC issue time; `signLicense` fills it if empty |
 | `getWrappedKey()` | Machine-wrapped application key (set it with `wrapAppKey`) |
-| `getSchema()` / `setSchema(2 or 3)` | Default 3; other values are ignored; 0 after loading an unusable file |
+| `getSchema()` / `setSchema(2, 3 or 4)` | Default 3; other values are ignored; 0 after loading an unusable file. Schema 4 = seats bound to PCs, see below |
+| `addSeat(hardwareId, appKeyHex = "", machineKeyHex = "")` | Schema 4 only. Adds a PC (sorted; an existing entry is replaced). The two keys (64 hex each) are both given (the entry gets a wrapped key) or both empty. `false`, nothing changed, on invalid input, other schema, or more than `kMaxSeatEntries` (1000) |
+| `removeSeat(hardwareId)` | `false` if the PC is not listed |
+| `getSeats()` | `std::vector<SeatEntry>` (`hardwareId`, `wrappedKey`), sorted by hardware id. `getHardwareId()` is `""` in schema 4; `isNodeLocked()` is true when seats exist |
+
+Schema 4 file format and rules: [LicenseFile.md](LicenseFile.md#one-license-for-several-pcs-schema-4). `wrapAppKey` and `wrapAppKeyTpm` return `false` for schema 4 (use `addSeat`).
 | `getTpmPolicy()`, `getTpmKeyName()`, `getTpmPublicKeyFingerprint()` | TPM binding fields (opt-in) |
 
 Every setter of a signed field invalidates the signature until `signLicense` runs again.
@@ -199,6 +204,7 @@ enum class RequestError { None, Malformed, Checksum };
 * `makeLicenseRequest`: `LMREQ1:<base64url>.<8 hex check>` for this machine; `""` if no component is available. Customer side.
 * `makeLicenseRequestTpm`: opt-in; also carries the key of a user-scope, non-exportable TPM key, created on first use (can take seconds). Falls back to the `LMREQ1` code without a TPM or when the key cannot be created.
 * `parseLicenseRequest`: vendor side, untrusted text. Accepts `LMREQ1`, `LMREQ2` and a bare 64-char hardware id (machine key then empty). Whitespace is ignored. The checksum is verified before decoding (required for `LMREQ2`). Returns `false` and clears all outputs on failure; `err` tells a checksum mismatch (typo) from a malformed code. `components` gets the mask the customer used (0 if absent).
+* Online id (schema 4 seats): `makeLicenseRequest(mask, salt, onlineComponents)` and `makeLicenseRequestTpm(mask, salt, onlineComponents)` add `o` (online hardware id) and `om` (online mask) to the code, only when `onlineComponents` is not 0 and differs from `mask`. `parseLicenseRequest(text, HardwareId::LicenseRequest& out, err = nullptr)` returns everything in one struct (`hardwareId`, `machineKey`, `tpmKeyName`, `tpmPublicKeyDer`, `components`, `onlineHardwareId`, `onlineComponents`); without `o`/`om` the online values equal `hardwareId` / `components`. `o` without `om` or the reverse is `Malformed`.
 
 ---
 ## AntiTamper

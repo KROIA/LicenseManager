@@ -28,6 +28,7 @@
 | ![improvement] | Property editor: the Key field only accepts the allowed characters (a-z, 0-9, _ and ., starting with a letter), and every field has a tooltip that explains what it is for (LM-48). |
 | ![bugfix] | No more small window flashing up when saving a property or template or when opening a license: buttons were shown before they had a parent (LM-49). |
 | ![bugfix] | A retired property is no longer passed on to new licenses made from a template; the template keeps its value for when the property is un-retired (LM-50). |
+| ![bugfix] | Server README: the license command table had a pasted copy of the README's beginning inside the `data` row (LM-53). |
 | ![bugfix] | "Copy delivery text" no longer copies an empty text: without a project text a built-in default is used, and the new "Edit delivery text..." button edits the project's text with placeholder list, live preview and reset (LM-52). |
 
 [feature]:     https://img.shields.io/badge/feature-10b981?style=flat-square

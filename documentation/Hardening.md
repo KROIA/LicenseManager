@@ -376,6 +376,8 @@ customer who owns a valid license can still extract the application key on their
 own machine. The wrapped key needs an exact hardware match (no K-of-N tolerance);
 a hardware change needs a new license.
 
+**Several PCs (schema 4).** A license for a list of PCs holds one wrap per PC: each `seats` entry has its own AES-256-GCM wrap of the application key under that PC's machine key (`License::addSeat`), and `deriveSecret` unwraps the entry of the running PC. An entry may have no wrap (`k` empty): the PC passes `check` but `deriveSecret` returns `""` for it. A PC that is not listed gets `wrongMachine`. Schema 4 has no TPM binding (`tpm*` fields are not allowed), see [LicenseFile.md](LicenseFile.md#one-license-for-several-pcs-schema-4).
+
 ---
 ### TPM key binding (opt-in)
 

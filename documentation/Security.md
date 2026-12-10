@@ -76,6 +76,12 @@ license holds one combined fingerprint that is compared exactly, so a changed
 component needs a re-issued license (`generatePerComponent()` / `countMatching()`
 are only helpers for your own stored data, see [Hardening, layer 4](Hardening.md#4-fuzzy-node-locking)).
 
+### Licenses for several PCs (schema 4)
+* Removing a PC from a license file does not revoke anything. The old file keeps working on that PC until its end date. Only a re-issued file stops listing it; an offline file cannot be revoked. Online, the server refuses a removed PC at its next contact (its lease runs out).
+* The seat list is signed but not encrypted: everyone who holds the file can read all hardware ids of the license. They are salted hashes, but treat them as customer data.
+* PC names exist only in the vendor's project. They are never written to the file or sent to the server.
+* Schema 4 has no TPM binding.
+
 ## Validity window
 `setValidFrom()` / `setValidUntil()` take UTC strings in the form `YYYY-MM-DD` or
 `YYYY-MM-DD[T| ]HH:MM:SS` (years 1970..9999) and are part of the signed payload.
