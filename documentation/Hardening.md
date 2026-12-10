@@ -343,6 +343,22 @@ libraries from the Shining Light "Win64 OpenSSL v3" *full* package
 point `OPENSSL_ROOT_DIR` at it. If none is found, configuration falls back to the
 DLL and prints a warning.
 
+Own build (no installer, no admin rights), from a Developer Command Prompt with
+Strawberry Perl and NASM on the PATH, in the unpacked official source:
+
+```
+perl Configure VC-WIN64A no-shared no-tests no-apps no-docs --prefix=<root> --openssldir=<root>\ssl
+nmake build_libs
+nmake install_dev
+```
+
+Then copy `<root>\lib\libcrypto.lib` to both `<root>\lib\VC\x64\MD\libcrypto_static.lib`
+and `<root>\lib\VC\x64\MDd\libcrypto_static.lib` (OpenSSL compiles its static
+library with `/MT /Zl`, without a default C runtime, so one build serves the
+release and the debug runtime) and configure with `-DOPENSSL_ROOT_DIR=<root>`.
+Check the result with `dumpbin /dependents <your>.exe`: no `libcrypto-*.dll`
+may be listed.
+
 **Raises the cost of.** Bypassing the signature check by replacing
 `libcrypto-3-x64.dll` (or `LicenseManager.dll`) with a forged one whose
 `EVP_DigestVerify` always returns 1, which would make every forged license verify
