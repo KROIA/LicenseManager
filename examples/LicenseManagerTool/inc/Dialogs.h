@@ -53,6 +53,19 @@ private:
 	QLabel* m_error;
 };
 
+// Asks for the project password (restore of a server backup); the field is wiped with clearPassword().
+class PasswordPromptDialog : public QDialog
+{
+	Q_OBJECT
+public:
+	PasswordPromptDialog(const QString& title, const QString& text, QWidget* parent = nullptr);
+	QString password() const;
+	void clearPassword();
+
+private:
+	QLineEdit* m_pw;
+};
+
 class ChangePasswordDialog : public QDialog
 {
 	Q_OBJECT

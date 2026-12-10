@@ -24,6 +24,8 @@ namespace LicenseTool
 		badArgument,      // script: bad_argument, or refused by the tool before starting
 		notLoggedIn,
 		unknownInstance,
+		notEmpty,         // script backup.mjs import: the target database holds data and --replace was not given
+		schemaMismatch,   // script backup.mjs: the backup does not match this server version's tables
 		wranglerFailed,   // script: wrangler_failed (also unknown codes)
 		nodeMissing,
 		scriptsMissing,
@@ -116,6 +118,13 @@ namespace LicenseTool
 		quint64 runSetup(const QString& instance, int leaseDays, int maxReleases, const QString& signingKeyPem, const QString& appKeyHex);
 		// setup.mjs --delete --name N --yes --json. Not cancelable. Result: { name, worker, database }.
 		quint64 runDelete(const QString& instance);
+		// backup.mjs export --instance N --out FILE --json: the plain SQL dump of the license database is written to `file`
+		// (the caller owns it and deletes it). Read only. Result: { instance, rows: { licenses, activations, releases } }.
+		quint64 runBackupExport(const QString& instance, const QString& file);
+		// backup.mjs import --instance N --in FILE [--replace] --json. Without replace the script refuses a target that holds
+		// data (ServerError::notEmpty, rows in the document: failure documents only carry `message`, so it names the counts).
+		// Not cancelable. Result: { instance, replaced, rows }.
+		quint64 runBackupImport(const QString& instance, const QString& file, bool replace);
 		// `npm ci --no-audit --no-fund` in the root (installs the packages of package-lock.json, wrangler among them). The
 		// output goes to progress(); result: { ok } or an error. Cancelable, 30 minutes at most.
 		quint64 runInstall();

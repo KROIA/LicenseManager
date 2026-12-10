@@ -199,6 +199,29 @@ One server instance per application:
 
 The Worker was deployed and verified end to end (HTTPS, seats, release, revocation) on a test instance.
 
+## Custom domain and moving the license server
+
+The server URL is compiled into the application (`LicenseServer::Config::serverUrl`, usually through the generated `LicenseConfig.h`). A `*.workers.dev` address belongs to one Worker, so a server that moves to another instance or account gets a new address, and every shipped build would have to be replaced. Serve the Worker on your own domain from day one instead: the application only knows `https://license.example.com`, and you decide which Worker answers there.
+
+Add a custom domain to the Worker in the Cloudflare dashboard (the domain's DNS must be on Cloudflare):
+
+1. Dashboard > Workers & Pages > select your instance (the Worker named like your application).
+2. Settings > Domains & Routes > Add > Custom Domain.
+3. Enter a host name such as `license.example.com` and confirm. Cloudflare creates the DNS record and the certificate. (Alternative: Add > Route with a pattern like `license.example.com/*` on a zone that already has a proxied DNS record.)
+4. Put `https://license.example.com` into the project's server URL (Tool: project settings / Server page) and generate the code again before you ship.
+
+The `workers.dev` address keeps working in parallel; you can switch it off in the same settings page.
+
+**Moving the license server** (new instance name, new Cloudflare account, or a rebuilt server) keeps all seat data:
+
+1. Back up the old instance: Server page > "Download server backup..." (or `node scripts/backup.mjs export`). The file is encrypted with the project password. Take a fresh backup right before the move.
+2. Deploy the new instance from the same project (Server page > "Set up / Deploy again", with the instance name changed if needed). Same project means the same signing key and application key, so licenses and leases already issued stay valid.
+3. Restore the backup into the new instance: "Restore server backup...". It only writes into an empty database unless you explicitly confirm "Replace".
+4. Move the custom domain: remove it from the old Worker (Settings > Domains & Routes) and add it to the new one. Applications then reach the new server without a new build.
+5. Delete the old instance.
+
+Without a custom domain the move works as well, but every application must be rebuilt with the new URL; customers cannot renew leases until they have it. Seats taken after the backup are not in it; those machines take a seat again with their next lease request. Known limit: if the tool or the computer crashes during a backup or restore, the plain SQL may stay in the tool's temporary folder; delete it by hand. Details of the scripts: `server/cloudflare/README.md`.
+
 ## Practical notes
 * `https` is required. Plain `http` is accepted only for `localhost` /
   `127.0.0.1`, for local testing.

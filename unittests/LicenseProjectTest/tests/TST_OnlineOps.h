@@ -549,6 +549,8 @@ private:
 			QFile file(dir.filePath(f));
 			TEST_ASSERT(file.open(QIODevice::WriteOnly));
 		}
+		TEST_ASSERT(!isScriptsFolder(dir.path()));   // backup.mjs is required too
+		TEST_ASSERT(QFile(dir.filePath("scripts/backup.mjs")).open(QIODevice::WriteOnly));
 		TEST_ASSERT(isScriptsFolder(dir.path()));
 		TEST_ASSERT(!isScriptsFolder(""));
 		// a relative path is refused even when it resolves to a valid folder from the current directory

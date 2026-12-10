@@ -205,6 +205,7 @@ namespace LicenseTool
 		project["deliveryText"] = deliveryText;
 		project["codegen"] = codegen;
 		project["lastBackup"] = lastBackup;
+		project["lastServerBackup"] = lastServerBackup;
 		project["changedAt"] = changedAt;
 
 		QJsonObject off, srv;
@@ -331,6 +332,8 @@ namespace LicenseTool
 			return done(false);
 		if (!r.str(project, "id", d.id) || !r.str(project, "name", d.name, true) || !r.str(project, "created", d.created) ||
 			!r.str(project, "deliveryText", d.deliveryText) || !r.str(project, "lastBackup", d.lastBackup))
+			return done(false);
+		if (project.contains("lastServerBackup") && !r.str(project, "lastServerBackup", d.lastServerBackup))   // optional: earlier files have none
 			return done(false);
 		if (project.contains("changedAt") && !r.str(project, "changedAt", d.changedAt))   // optional: files of earlier versions have none
 			return done(false);

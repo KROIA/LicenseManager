@@ -8,9 +8,11 @@
 #include <QJsonObject>
 #include <QObject>
 #include <functional>
+#include <memory>
 
 class Session;
 struct Preferences;
+class QTemporaryDir;
 class QWidget;
 
 class OnlineAdmin : public QObject
@@ -22,7 +24,7 @@ public:
 	OnlineAdmin(Session* session, Preferences* prefs, QObject* parent = nullptr);
 	~OnlineAdmin() override;
 
-	// scripts/license.mjs, scripts/setup.mjs and package.json exist in the folder.
+	// scripts/license.mjs, scripts/setup.mjs, scripts/backup.mjs and package.json exist in the folder.
 	static bool validScriptsFolder(const QString& dir);
 
 	// Screenshot mode: no server call is ever made; the given view is shown.
@@ -61,6 +63,14 @@ public:
 	// from the open project; without them nothing starts (a message is shown). Progress lines arrive through progress().
 	enum class ServerAction { login, setup, remove };
 	bool runServer(QWidget* parent, ServerAction action, int leaseDays, int maxReleases, Done done);
+	// Server backup (spec: moving the server): export writes the plain SQL dump of `instance` to `file`, import reads it into
+	// `instance` (refused with ServerError::notEmpty when the target has data and replace is false). The caller owns and deletes
+	// the plain file. Same rules as runServer(); an import cannot be canceled.
+	bool runBackup(QWidget* parent, bool restore, const QString& instance, const QString& file, bool replace, Done done);
+	// Restore that replaces the data of `instance`: first exports the instance, encrypts it with the project key into safetyFile
+	// (the plain dump lives in tmp only), and only then imports dumpFile with --replace. When the safety backup fails nothing is
+	// replaced and done() gets the failure. tmp must outlive the call (the caller's temp folder).
+	bool runSafeReplace(QWidget* parent, const QString& instance, const QString& dumpFile, const QString& safetyFile, std::shared_ptr<QTemporaryDir> tmp, Done done);
 	// Takes a result of runStatus / runLogin as the current login state (chip and status panel).
 	void acceptStatus(const LicenseTool::ScriptResult& r);
 	// The last successful status document ({} when none).

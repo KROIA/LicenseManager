@@ -137,6 +137,64 @@ namespace LicenseTool
 #endif
 			return c;
 		}
+
+		// Envelope bytes for plain: {magic, format, kdf, cipher, iv, data}; empty on failure.
+		QByteArray sealEnvelope(const QString& magic, const QByteArray& plain, const QByteArray& key, const QByteArray& salt)
+		{
+			QByteArray iv = randomBytes(kIvSize);
+			QJsonObject kdf = kdfObject(salt);
+			QByteArray aad = buildAad(magic, kFormat, kdf);
+			QByteArray cipher, tag;
+			if (iv.isEmpty() || !gcm(true, key, iv, aad, plain, cipher, tag))
+				return QByteArray();
+			QJsonObject env;
+			env["magic"] = magic;
+			env["format"] = kFormat;
+			env["kdf"] = kdf;
+			env["cipher"] = QString("AES-256-GCM");
+			env["iv"] = QString::fromLatin1(iv.toBase64());
+			env["data"] = QString::fromLatin1((cipher + tag).toBase64());
+			return QJsonDocument(env).toJson(QJsonDocument::Compact);
+		}
+
+		// Strict reader of an envelope with the given magic. Every problem with the envelope is
+		// reported like a wrong password. On success plain, key (derived with the file's own N)
+		// and salt are set; the caller wipes them.
+		ProjectStore::Error openEnvelope(const QByteArray& bytes, const QString& magic, const QString& password,
+										 QByteArray& plain, QByteArray& key, QByteArray& salt, quint64& n)
+		{
+			using Error = ProjectStore::Error;
+			const Error bad = Error::wrongPasswordOrDamaged;
+			QJsonParseError pe;
+			QJsonDocument jd = QJsonDocument::fromJson(bytes, &pe);
+			if (pe.error != QJsonParseError::NoError || !jd.isObject())
+				return bad;
+			QJsonObject env = jd.object();
+			QJsonValue magicV = env.value("magic"), formatV = env.value("format"), kdfV = env.value("kdf");
+			if (env.size() != 6 || !magicV.isString() || magicV.toString() != magic || !formatV.isDouble() ||
+				formatV.toDouble() != kFormat || !kdfV.isObject() || env.value("cipher") != QJsonValue(QString("AES-256-GCM")))
+				return bad;
+			QJsonObject kdf = kdfV.toObject();
+			if (kdf.value("name") != QJsonValue(QString("scrypt")) || !acceptedN(kdf.value("N").toDouble()) ||
+				kdf.value("r").toDouble() != static_cast<double>(kR) || kdf.value("p").toDouble() != static_cast<double>(kP))
+				return bad;
+			QByteArray iv, data;
+			if (!decodeBase64(kdf.value("salt"), salt) || salt.size() != kSaltSize || !decodeBase64(env.value("iv"), iv) ||
+				iv.size() != kIvSize || !decodeBase64(env.value("data"), data) || data.size() < kTagSize)
+				return bad;
+
+			n = static_cast<quint64>(kdf.value("N").toDouble());
+			if (!deriveKey(password, salt, n, key))
+				return Error::ioError;
+			QByteArray tag = data.right(kTagSize);
+			QByteArray cipher = data.left(data.size() - kTagSize);
+			if (!gcm(false, key, iv, buildAad(magic, kFormat, kdf), cipher, plain, tag))
+			{
+				wipeBytes(key);
+				return bad;
+			}
+			return Error::none;
+		}
 	}
 
 	QString ProjectStore::errorText(Error error)
@@ -210,23 +268,10 @@ namespace LicenseTool
 		// ponytail: the whole document is encrypted and rewritten on every save; fine for several
 		// thousand licenses. Upgrade path if it gets slow: an encrypted SQLite database (SQLCipher).
 		QByteArray plain = QJsonDocument(doc.toJson()).toJson(QJsonDocument::Compact);
-		QByteArray iv = randomBytes(kIvSize);
-		QJsonObject kdf = kdfObject(salt);
-		QByteArray aad = buildAad(kMagic, kFormat, kdf);
-		QByteArray cipher, tag;
-		bool ok = !iv.isEmpty() && gcm(true, key, iv, aad, plain, cipher, tag);
+		QByteArray bytes = sealEnvelope(kMagic, plain, key, salt);
 		wipeBytes(plain);
-		if (!ok)
+		if (bytes.isEmpty())
 			return Error::ioError;
-
-		QJsonObject env;
-		env["magic"] = QString(kMagic);
-		env["format"] = kFormat;
-		env["kdf"] = kdf;
-		env["cipher"] = QString("AES-256-GCM");
-		env["iv"] = QString::fromLatin1(iv.toBase64());
-		env["data"] = QString::fromLatin1((cipher + tag).toBase64());
-		QByteArray bytes = QJsonDocument(env).toJson(QJsonDocument::Compact);
 
 		QSaveFile file(path);
 		if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size())
@@ -284,37 +329,11 @@ namespace LicenseTool
 		QByteArray bytes = f.readAll();
 		f.close();
 
-		// Every problem with the envelope is reported like a wrong password.
-		const Error bad = Error::wrongPasswordOrDamaged;
-		QJsonParseError pe;
-		QJsonDocument jd = QJsonDocument::fromJson(bytes, &pe);
-		if (pe.error != QJsonParseError::NoError || !jd.isObject())
-			return bad;
-		QJsonObject env = jd.object();
-		QJsonValue magicV = env.value("magic"), formatV = env.value("format"), kdfV = env.value("kdf");
-		if (env.size() != 6 || !magicV.isString() || magicV.toString() != kMagic || !formatV.isDouble() ||
-			formatV.toDouble() != kFormat || !kdfV.isObject() || env.value("cipher") != QJsonValue(QString("AES-256-GCM")))
-			return bad;
-		QJsonObject kdf = kdfV.toObject();
-		if (kdf.value("name") != QJsonValue(QString("scrypt")) || !acceptedN(kdf.value("N").toDouble()) ||
-			kdf.value("r").toDouble() != static_cast<double>(kR) || kdf.value("p").toDouble() != static_cast<double>(kP))
-			return bad;
-		QByteArray salt, iv, data;
-		if (!decodeBase64(kdf.value("salt"), salt) || salt.size() != kSaltSize || !decodeBase64(env.value("iv"), iv) ||
-			iv.size() != kIvSize || !decodeBase64(env.value("data"), data) || data.size() < kTagSize)
-			return bad;
-
-		QByteArray key;
-		if (!deriveKey(password, salt, static_cast<quint64>(kdf.value("N").toDouble()), key))
-			return Error::ioError;
-		QByteArray tag = data.right(kTagSize);
-		QByteArray cipher = data.left(data.size() - kTagSize);
-		QByteArray plain;
-		if (!gcm(false, key, iv, buildAad(kMagic, kFormat, kdf), cipher, plain, tag))
-		{
-			wipeBytes(key);
-			return bad;
-		}
+		QByteArray plain, key, salt;
+		quint64 n = 0;
+		Error opened = openEnvelope(bytes, kMagic, password, plain, key, salt, n);
+		if (opened != Error::none)
+			return opened;
 
 		QJsonParseError pe2;
 		QJsonDocument doc = QJsonDocument::fromJson(plain, &pe2);
@@ -328,7 +347,7 @@ namespace LicenseTool
 		// Invariant: m_key is always scrypt(password, m_salt, kdfN). A file written with another
 		// cost gets a fresh salt and a key of the current cost here; the next save upgrades it
 		// (open() itself writes nothing).
-		if (static_cast<quint64>(kdf.value("N").toDouble()) != kdfN)
+		if (n != kdfN)
 		{
 			QByteArray newSalt = randomBytes(kSaltSize), newKey;
 			if (newSalt.isEmpty() || !deriveKey(password, newSalt, kdfN, newKey))
@@ -411,6 +430,49 @@ namespace LicenseTool
 
 		m_doc.lastBackup = QDateTime::currentDateTimeUtc().toString("yyyy-MM-ddTHH:mm:ss");
 		return save();
+	}
+
+	QByteArray ProjectStore::serverBackupPlain(const ProjectDocument& doc, const QString& instance, const QByteArray& sql)
+	{
+		QJsonObject h;
+		h["format"] = 1;
+		h["project"] = doc.id;
+		h["projectName"] = doc.name;
+		h["instance"] = instance;
+		h["created"] = QDateTime::currentDateTimeUtc().toString("yyyy-MM-ddTHH:mm:ss");
+		return QJsonDocument(h).toJson(QJsonDocument::Compact) + '\n' + sql;
+	}
+
+	bool ProjectStore::splitServerBackup(const QByteArray& plain, QJsonObject& header, QByteArray& sql)
+	{
+		const int nl = plain.indexOf('\n');
+		QJsonParseError pe;
+		const QJsonDocument d = nl > 0 ? QJsonDocument::fromJson(plain.left(nl), &pe) : QJsonDocument();
+		if (nl <= 0 || pe.error != QJsonParseError::NoError || !d.isObject())
+			return false;
+		const QJsonObject h = d.object();
+		if (h.value("format").toInt() != 1 || !h.value("project").isString() || !h.value("instance").isString() || !h.value("created").isString())
+			return false;
+		header = h;
+		sql = plain.mid(nl + 1);
+		return true;
+	}
+
+	ProjectStore::Error ProjectStore::encryptBlob(const QString& magic, const QByteArray& plain, QByteArray& out) const
+	{
+		if (!m_open)
+			return Error::notOpen;
+		out = sealEnvelope(magic, plain, m_key, m_salt);
+		return out.isEmpty() ? Error::ioError : Error::none;
+	}
+
+	ProjectStore::Error ProjectStore::decryptBlob(const QString& magic, const QByteArray& bytes, const QString& password, QByteArray& plain)
+	{
+		QByteArray key, salt;
+		quint64 n = 0;
+		Error e = openEnvelope(bytes, magic, password, plain, key, salt, n);
+		wipeBytes(key);
+		return e;
 	}
 
 	void ProjectStore::lock()

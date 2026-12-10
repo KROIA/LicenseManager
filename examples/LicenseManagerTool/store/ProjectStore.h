@@ -52,6 +52,17 @@ namespace LicenseTool
 		// Saves, writes the encrypted file atomically to destPath, and only then records the
 		// date. The project file and its .bak are refused as destination.
 		Error exportBackup(const QString& destPath);
+		// Other encrypted files of the tool (server backup) use the project's envelope (scrypt,
+		// AES-256-GCM) with their own magic. encryptBlob uses the open project's key; decryptBlob
+		// derives the key from password and the salt in the file (a backup made before a password
+		// change needs the old password). The caller wipes plain.
+		static QString serverBackupMagic() { return QStringLiteral("LMSRVBAK"); }   // magic of the .lmserverbackup file
+		// Plaintext of a server backup: one compact JSON line {format, project, projectName, instance, created}, a line break,
+		// then the SQL dump. splitServerBackup() refuses anything without that header (also older files).
+		static QByteArray serverBackupPlain(const ProjectDocument& doc, const QString& instance, const QByteArray& sql);
+		static bool splitServerBackup(const QByteArray& plain, QJsonObject& header, QByteArray& sql);
+		Error encryptBlob(const QString& magic, const QByteArray& plain, QByteArray& out) const;
+		static Error decryptBlob(const QString& magic, const QByteArray& bytes, const QString& password, QByteArray& plain);
 		// Wipes the derived key and the decrypted document from memory. Best effort: it does
 		// not reach Qt's JSON internals and does not work while anything else shares a copy.
 		void lock();

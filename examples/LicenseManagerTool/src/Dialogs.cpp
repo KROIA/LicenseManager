@@ -218,6 +218,30 @@ void UnlockDialog::showError(const QString& text)
 	m_pw->setFocus();
 }
 
+// ---------------------------------------------------------------- PasswordPromptDialog
+
+PasswordPromptDialog::PasswordPromptDialog(const QString& title, const QString& text, QWidget* parent)
+	: QDialog(parent)
+{
+	setWindowTitle(title);
+	setMinimumWidth(480);
+	m_pw = passwordEdit();
+	m_pw->setObjectName("promptPw");
+	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+	QVBoxLayout* top = new QVBoxLayout(this);
+	top->setContentsMargins(18, 16, 18, 14);
+	top->setSpacing(10);
+	top->addWidget(label(text));
+	top->addWidget(m_pw);
+	top->addWidget(buttons);
+	connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+	m_pw->setFocus();
+}
+
+QString PasswordPromptDialog::password() const { return m_pw->text(); }
+void PasswordPromptDialog::clearPassword() { wipeEdit(m_pw); }
+
 // ---------------------------------------------------------------- ChangePasswordDialog
 
 ChangePasswordDialog::ChangePasswordDialog(QWidget* parent)

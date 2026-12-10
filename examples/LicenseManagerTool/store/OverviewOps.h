@@ -32,9 +32,14 @@ namespace LicenseTool
 	// 30 days and the project changed after it.
 	bool backupOverdue(const ProjectDocument& doc, const QString& nowIso = QString(), int* daysSince = nullptr);
 
+	// Server backup reminder: an online project whose server was deployed from the tool and has had no server backup
+	// (Server page) for more than 30 days (counted from the deployment when there never was one). The server data changes
+	// all the time, so unlike the project backup there is no "changed since" test.
+	bool serverBackupOverdue(const ProjectDocument& doc, const QString& nowIso = QString(), int* daysSince = nullptr);
+
 	struct AttentionItem
 	{
-		enum Kind { expiring, seatsFull, serverOnly, localOnly, backup, notLoggedIn };
+		enum Kind { expiring, seatsFull, serverOnly, localOnly, backup, serverBackup, notLoggedIn };
 		Kind kind = expiring;
 		QString chip;   // short label
 		QString text;

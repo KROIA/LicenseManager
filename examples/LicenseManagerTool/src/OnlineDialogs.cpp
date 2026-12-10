@@ -85,8 +85,8 @@ QString ScriptsFolderDialog::path() const { return QDir::cleanPath(m_path->text(
 void ScriptsFolderDialog::refresh()
 {
 	const bool ok = OnlineAdmin::validScriptsFolder(path());
-	m_state->setText(ok ? "The folder holds scripts/license.mjs, scripts/setup.mjs and package.json."
-						: "Not a scripts folder: give the full path of a folder that contains scripts/license.mjs, scripts/setup.mjs and package.json.");
+	m_state->setText(ok ? "The folder holds scripts/license.mjs, scripts/setup.mjs, scripts/backup.mjs and package.json."
+						: "Not a scripts folder: give the full path of a folder that contains scripts/license.mjs, scripts/setup.mjs, scripts/backup.mjs and package.json.");
 	m_state->setObjectName(ok ? "muted" : "crit");
 	m_state->style()->unpolish(m_state);
 	m_state->style()->polish(m_state);

@@ -50,6 +50,7 @@ public:
 		ADD_TEST(TST_ServerAdmin::commandLineLimit);
 		ADD_TEST(TST_ServerAdmin::buildersMatchTheScript);
 		ADD_TEST(TST_ServerAdmin::setupLoginDelete);
+		ADD_TEST(TST_ServerAdmin::backupJobs);
 		ADD_TEST(TST_ServerAdmin::connectionTestRules);
 		ADD_TEST(TST_ServerAdmin::liveInstance);
 	}
@@ -773,6 +774,41 @@ console.log(JSON.stringify(out));
 		for (const QJsonValue& v : r.doc.value("args").toArray())
 			out << v.toString();
 		return out;
+	}
+
+	// backup.mjs export / import through a fake script: arguments, refusal codes, no cancel of an import
+	TEST_FUNCTION(backupJobs)
+	{
+		TEST_START;
+		if (!haveNode())
+			return;
+		Fake f;
+		Fake::write(f.root + "/scripts/backup.mjs", R"JS(
+const a = process.argv.slice(2);
+const inst = a[a.indexOf('--instance') + 1];
+const out = (o) => console.log(JSON.stringify(o));
+if (inst === 'full' && !a.includes('--replace')) { out({ ok: false, error: 'not_empty', message: 'the target database is not empty (licenses: 2)', rows: { licenses: 2 } }); process.exitCode = 1; }
+else if (inst === 'oldschema') { out({ ok: false, error: 'schema_mismatch', message: 'columns differ' }); process.exitCode = 1; }
+else out({ ok: true, args: a, instance: inst, rows: { licenses: 1, activations: 0, releases: 0 } });
+)JS");
+		SA a;
+		a.setScriptsRoot(f.root);
+		Result e = wait(a, a.runBackupExport("my-app", f.root + "/dump.sql"));
+		TEST_ASSERT_M(e.ok(), e.message.toStdString());
+		const QStringList wantExport = { "export", "--instance", "my-app", "--out", QDir::toNativeSeparators(f.root + "/dump.sql"), "--json" };
+		TEST_ASSERT(argsOf(e) == wantExport);
+		quint64 id = a.runBackupImport("my-app", f.root + "/dump.sql", false);
+		TEST_ASSERT(!a.cancel(id));   // a half-finished import must not be killed
+		Result i = wait(a, id);
+		TEST_ASSERT(i.ok() && argsOf(i) == QStringList({ "import", "--instance", "my-app", "--in", QDir::toNativeSeparators(f.root + "/dump.sql"), "--json" }));
+		TEST_ASSERT(argsOf(wait(a, a.runBackupImport("my-app", "x.sql", true))).contains("--replace"));
+		TEST_ASSERT(wait(a, a.runBackupImport("full", "x.sql", false)).error == SE::notEmpty);
+		Result r = wait(a, a.runBackupImport("full", "x.sql", true));
+		TEST_ASSERT(r.ok());
+		TEST_ASSERT(wait(a, a.runBackupImport("oldschema", "x.sql", false)).error == SE::schemaMismatch);
+		TEST_ASSERT(wait(a, a.runBackupExport("a b", "x.sql")).error == SE::badArgument);
+		TEST_ASSERT(wait(a, a.runBackupImport("-x;", "x.sql", false)).error == SE::badArgument);
+		TEST_ASSERT(LicenseTool::serverErrorName(SE::notEmpty) == "not_empty" && LicenseTool::serverErrorName(SE::schemaMismatch) == "schema_mismatch");
 	}
 
 	TEST_FUNCTION(setupLoginDelete)

@@ -30,6 +30,8 @@ public:
 	Error save();
 	Error changePassword(const QString& oldPassword, const QString& newPassword);
 	Error exportBackup(const QString& destPath);
+	// Encrypts data with the open project's key (server backup file); see ProjectStore::encryptBlob.
+	Error encryptBlob(const QString& magic, const QByteArray& plain, QByteArray& out) const { return m_store.encryptBlob(magic, plain, out); }
 	// Wipes key and document; lastPath() keeps naming the file. close() forgets it.
 	void lock();
 	void close();

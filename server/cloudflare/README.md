@@ -84,6 +84,20 @@ Free-plan limits that matter with several instances in one account (Cloudflare l
 
 `LEASE_DAYS` (14) and `MAX_RELEASES_PER_30_DAYS` (3) are in `wrangler.toml` `[vars]`.
 
+## Moving the license server
+
+Backup and restore of the license data (licenses, activations, seat releases; not the keys): `node scripts/backup.mjs export --instance NAME --out FILE.sql [--json]` (read only; `wrangler d1 export --remote --no-schema`) and `node scripts/backup.mjs import --instance NAME --in FILE.sql [--replace] [--json]`. The dump holds data only; an import applies `schema.sql` (`IF NOT EXISTS`) first, so it also fills a fresh database. Before anything is changed the whole dump is parsed with a strict grammar: every statement must be exactly `PRAGMA defer_foreign_keys=TRUE;` or `INSERT INTO "table" ("col",...) VALUES(literal,...);` with the known tables and exactly their columns, and literals only of the forms wrangler writes (quoted text, numbers, `NULL`, `X'..'`, `replace(...,'\n',char(10))`). Comments, other statements, other quoting or a truncated file are refused (`bad_argument`; `schema_mismatch` for tables or columns). An import into a database that holds data is refused (`not_empty`, the counts are in the message) unless `--replace` is given; an unreadable row count is an error (`wrangler_failed`), never "empty". With `--replace` the tables are cleared and refilled by one `d1 execute --file`; atomicity of that remote import is not verified, so a failed import can leave the target partly cleared. The License Manager Tool therefore saves an encrypted safety backup of the target first (`<target>-before-restore-<date-time>.lmserverbackup`, next to the chosen backup file); restoring that file is the recovery. The plain SQL contains the license hashes and hardware ids: keep it private and delete it. The License Manager Tool does this through "Download server backup..." and "Restore server backup..." on its Server page and keeps the file encrypted with the project password (`.lmserverbackup`). Tests use a local database: `--db NAME --local-dir DIR` (`test/backup.nodetest.mjs`).
+
+To move a server to another instance (new name or new Cloudflare account):
+
+1. Back up the old instance (Tool: Server page, "Download server backup...").
+2. Deploy the new instance from the same project (same signing key and application key, so issued licenses and leases stay valid). It is empty.
+3. Restore the backup into the new instance (Tool: "Restore server backup..."). Check the licenses and seats in the online view.
+4. Re-point your custom domain or route from the old Worker to the new one (see below). Applications keep working without a new build.
+5. Delete the old instance (`delete-cloudflare.bat`) once nothing uses it any more.
+
+Seats taken between the backup and the switch are not in the backup; those machines take a seat again with their next lease request. The URL is compiled into the application (`LicenseConfig.h`), so serve the Worker on your own domain from the start: see "Custom domain" in `documentation/OnlineLicensing.md`.
+
 ## Local end-to-end server
 
 `npm run dev:server` starts the Worker on http://127.0.0.1:8787 with a fresh local D1 (`.wrangler/dev-state`, recreated on every start), a new in-memory RSA key pair and app key, and one demo license with 1 seat. It writes `.wrangler/dev-info.json` (`url`, `publicKeyPem`, `licenseId`, `appKeyHex`; gitignored, no private key) and runs until stopped: Ctrl+C, SIGTERM, or type/pipe the line `stop` on its stdin (for parents that cannot send Ctrl+C on Windows). Both stop `workerd` too. Each start uses a new `.wrangler/dev-state-*` directory; old ones are deleted best-effort. Set `DEV_PORT` to use another port; it refuses to start if the port already answers. Intended for testing the C++ client.

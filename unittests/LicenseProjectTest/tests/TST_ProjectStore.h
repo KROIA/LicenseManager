@@ -47,6 +47,7 @@ public:
 		ADD_TEST(TST_ProjectStore::createNeedsKeys);
 		ADD_TEST(TST_ProjectStore::modelJson);
 		ADD_TEST(TST_ProjectStore::checkProfile);
+		ADD_TEST(TST_ProjectStore::serverBackupEnvelope);
 	}
 
 private:
@@ -558,6 +559,67 @@ private:
 		QString path = dir.filePath("p.lmproj");
 		TEST_ASSERT(Store().create(path, d, pw()) == Err::invalidDocument);
 		TEST_ASSERT(!QFile::exists(path));
+	}
+
+	// The server backup file (LMSRVBAK): the project's envelope with another magic.
+	TEST_FUNCTION(serverBackupEnvelope)
+	{
+		TEST_START;
+		QTemporaryDir dir;
+		QString path = dir.filePath("p.lmproj");
+		Store s;
+		TEST_ASSERT(s.create(path, sampleDoc(), pw()) == Err::none);
+		const QByteArray sql = "INSERT INTO \"releases\" (\"license_hash\",\"released_at\") VALUES('h','2026-01-05');\n";
+		const QString magic = Store::serverBackupMagic();
+		TEST_ASSERT(magic == "LMSRVBAK");
+		QByteArray file, plain;
+		TEST_ASSERT(s.encryptBlob(magic, sql, file) == Err::none);
+		TEST_ASSERT(!file.contains("INSERT") && !file.contains("releases"));   // nothing in plain
+		TEST_ASSERT(QJsonDocument::fromJson(file).object().value("magic").toString() == "LMSRVBAK");
+		// the same text gets a new IV every time
+		QByteArray file2;
+		TEST_ASSERT(s.encryptBlob(magic, sql, file2) == Err::none && file2 != file);
+		// round trip with the project password, also without the project open
+		TEST_ASSERT(Store::decryptBlob(magic, file, pw(), plain) == Err::none && plain == sql);
+		s.lock();
+		QByteArray none;
+		TEST_ASSERT(s.encryptBlob(magic, sql, none) == Err::notOpen);
+		// wrong password, wrong magic (a project file is no backup and the other way round), tampered files
+		plain.clear();
+		TEST_ASSERT(Store::decryptBlob(magic, file, "another password!", plain) == Err::wrongPasswordOrDamaged && plain.isEmpty());
+		TEST_ASSERT(Store::decryptBlob(magic, readAll(path), pw(), plain) == Err::wrongPasswordOrDamaged);
+		TEST_ASSERT(Store::decryptBlob("LMPROJ", file, pw(), plain) == Err::wrongPasswordOrDamaged);
+		writeAll(path, file);
+		TEST_ASSERT(Store().open(path, pw()) == Err::wrongPasswordOrDamaged);   // not a project
+		const char* fields[] = { "data", "iv" };
+		for (const char* field : fields)
+		{
+			writeAll(path, file);
+			tamper(path, [&](QJsonObject& e) { flipByte(e, field, false); });
+			TEST_ASSERT(Store::decryptBlob(magic, readAll(path), pw(), plain) == Err::wrongPasswordOrDamaged);
+		}
+		writeAll(path, file);
+		tamper(path, [](QJsonObject& e) { e["magic"] = QString("LMSRVBAX"); });
+		TEST_ASSERT(Store::decryptBlob(magic, readAll(path), pw(), plain) == Err::wrongPasswordOrDamaged);
+		TEST_ASSERT(Store::decryptBlob(magic, file.left(file.size() / 2), pw(), plain) == Err::wrongPasswordOrDamaged);
+		TEST_ASSERT(Store::decryptBlob(magic, "garbage", pw(), plain) == Err::wrongPasswordOrDamaged);
+		// header line: project, instance and time travel inside the sealed text; a file without it is refused
+		const QByteArray withHeader = Store::serverBackupPlain(sampleDoc(), "my-app", sql);
+		QJsonObject header;
+		QByteArray body;
+		TEST_ASSERT(Store::splitServerBackup(withHeader, header, body) && body == sql);
+		TEST_ASSERT(header.value("project").toString() == sampleDoc().id && header.value("instance").toString() == "my-app" && header.value("created").toString().size() == 19);
+		TEST_ASSERT(!Store::splitServerBackup(sql, header, body) && !Store::splitServerBackup("{}\nx", header, body) && !Store::splitServerBackup("", header, body));
+		// the project's lastServerBackup date survives the document round trip, files without it still read
+		Doc d = sampleDoc();
+		d.lastServerBackup = "2026-12-10T10:00:00";
+		Doc back;
+		TEST_ASSERT(Doc::fromJson(d.toJson(), back) && back.lastServerBackup == d.lastServerBackup);
+		QJsonObject j = sampleDoc().toJson();
+		QJsonObject project = j.value("project").toObject();
+		project.remove("lastServerBackup");
+		j.insert("project", project);
+		TEST_ASSERT(Doc::fromJson(j, back) && back.lastServerBackup.isEmpty());
 	}
 
 	TEST_FUNCTION(modelJson)

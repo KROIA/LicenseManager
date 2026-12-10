@@ -28,6 +28,7 @@ namespace LicenseTool
 	{
 		const char* kLicenseScript = "license.mjs";
 		const char* kSetupScript = "setup.mjs";
+		const char* kBackupScript = "backup.mjs";
 
 		QString sanitize(const QString& text)
 		{
@@ -148,6 +149,8 @@ namespace LicenseTool
 			if (code == "bad_argument") return ServerError::badArgument;
 			if (code == "not_logged_in") return ServerError::notLoggedIn;
 			if (code == "unknown_instance") return ServerError::unknownInstance;
+			if (code == "not_empty") return ServerError::notEmpty;
+			if (code == "schema_mismatch") return ServerError::schemaMismatch;
 			return ServerError::wranglerFailed;
 		}
 	}
@@ -161,6 +164,8 @@ namespace LicenseTool
 			case ServerError::badArgument: return "bad_argument";
 			case ServerError::notLoggedIn: return "not_logged_in";
 			case ServerError::unknownInstance: return "unknown_instance";
+			case ServerError::notEmpty: return "not_empty";
+			case ServerError::schemaMismatch: return "schema_mismatch";
 			case ServerError::wranglerFailed: return "wrangler_failed";
 			case ServerError::nodeMissing: return "node_missing";
 			case ServerError::scriptsMissing: return "scripts_missing";
@@ -483,6 +488,30 @@ namespace LicenseTool
 		o.treeKill = true;
 		o.timeoutMs = m_longTimeoutMs;
 		return start(kSetupScript, { "--delete", "--name", instance, "--yes", "--json" }, o);
+	}
+
+	quint64 ServerAdmin::runBackupExport(const QString& instance, const QString& file)
+	{
+		if (!validInstance(instance))
+			return failEarly(ServerError::badArgument, "Bad instance name");
+		StartOptions o;
+		o.timeoutMs = m_longTimeoutMs;
+		o.treeKill = true;
+		return start(kBackupScript, { "export", "--instance", instance, "--out", QDir::toNativeSeparators(file), "--json" }, o);
+	}
+
+	quint64 ServerAdmin::runBackupImport(const QString& instance, const QString& file, bool replace)
+	{
+		if (!validInstance(instance))
+			return failEarly(ServerError::badArgument, "Bad instance name");
+		QStringList args = { "import", "--instance", instance, "--in", QDir::toNativeSeparators(file), "--json" };
+		if (replace)
+			args << "--replace";
+		StartOptions o;
+		o.nonCancelable = true;   // a half-finished import must not be killed
+		o.timeoutMs = m_longTimeoutMs;
+		o.treeKill = true;
+		return start(kBackupScript, args, o);
 	}
 
 	quint64 ServerAdmin::runInstall()

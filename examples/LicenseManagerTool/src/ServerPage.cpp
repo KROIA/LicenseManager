@@ -1,14 +1,26 @@
 #include "ServerPage.h"
 
+#include "Dialogs.h"
 #include "OnlineAdmin.h"
 #include "OnlineDialogs.h"
 #include "PageUtil.h"
 #include "ProjectOps.h"
 #include "Session.h"
+#include "ToolRules.h"
 
+#include <QDate>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
+#include <QInputDialog>
+#include <QJsonObject>
+#include <QLineEdit>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QTemporaryDir>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -49,6 +61,8 @@ ServerPage::ServerPage(Session* session, OnlineAdmin* online, QWidget* parent)
 	m_deployed = value();
 	m_settings = value();
 	m_folder = value();
+	m_lastBackup = value();
+	m_lastBackup->setProperty("testId", "serverLastBackup");
 	m_result = label(QString(), "muted");
 	m_modeNote = label(QString(), "muted");
 	QFormLayout* form = new QFormLayout;
@@ -62,6 +76,7 @@ ServerPage::ServerPage(Session* session, OnlineAdmin* online, QWidget* parent)
 	form->addRow("Server URL (project)", m_url);
 	form->addRow("Deployed from this tool", m_deployed);
 	form->addRow("Lease / releases (project)", m_settings);
+	form->addRow("Last server backup", m_lastBackup);
 	form->addRow("Server scripts", m_folder);
 
 	m_cancelBtn = new QPushButton("Cancel");
@@ -74,6 +89,12 @@ ServerPage::ServerPage(Session* session, OnlineAdmin* online, QWidget* parent)
 	m_setupBtn->setObjectName("primary");
 	m_settingsBtn = new QPushButton("Change settings...");
 	m_deleteBtn = new QPushButton("Delete server...");
+	m_backupBtn = new QPushButton("Download server backup...");
+	m_backupBtn->setObjectName("serverBackup");
+	m_backupBtn->setToolTip("Saves the licenses, activations and releases of the server, encrypted with the project password");
+	m_restoreBtn = new QPushButton("Restore server backup...");
+	m_restoreBtn->setObjectName("serverRestore");
+	m_restoreBtn->setToolTip("Writes a server backup into an instance (to move the server, or after a loss)");
 	m_folderBtn = new QPushButton("Scripts folder (advanced)...");
 	QHBoxLayout* row1 = new QHBoxLayout;
 	for (QPushButton* b : {m_refreshBtn, m_loginBtn, m_testBtn, m_dashBtn, m_cancelBtn})
@@ -83,6 +104,11 @@ ServerPage::ServerPage(Session* session, OnlineAdmin* online, QWidget* parent)
 	for (QPushButton* b : {m_setupBtn, m_settingsBtn, m_deleteBtn, m_folderBtn})
 		row2->addWidget(b);
 	row2->addStretch(1);
+
+	QHBoxLayout* row3 = new QHBoxLayout;
+	row3->addWidget(m_backupBtn);
+	row3->addWidget(m_restoreBtn);
+	row3->addStretch(1);
 
 	m_log = new QPlainTextEdit;
 	m_log->setReadOnly(true);
@@ -105,6 +131,11 @@ ServerPage::ServerPage(Session* session, OnlineAdmin* online, QWidget* parent)
 	top->addLayout(row2);
 	top->addWidget(label("Set up and deploy again use the keys of this project and are safe to repeat. The keys travel to the script through its "
 						 "environment only; they are never shown, logged or written to a folder. Delete removes the Worker and the database from your account.", "muted"));
+	top->addWidget(label("SERVER BACKUP", "h2"));
+	top->addLayout(row3);
+	top->addWidget(label("The backup holds the license data of the server (seats, activations), not the keys: they are in the project. To move the server, deploy the new "
+						 "instance from this project, then restore. Tip: serve the Worker on your own domain (Cloudflare: custom domain or route) so the URL compiled into "
+						 "your application survives a move. See \"Moving the license server\" in documentation/OnlineLicensing.md.", "muted"));
 	top->addWidget(m_result);
 	top->addWidget(label("LOG", "h2"));
 	top->addWidget(m_log, 1);
@@ -117,6 +148,8 @@ ServerPage::ServerPage(Session* session, OnlineAdmin* online, QWidget* parent)
 	connect(m_setupBtn, &QPushButton::clicked, this, [this]() { deploy(false); });
 	connect(m_settingsBtn, &QPushButton::clicked, this, [this]() { deploy(true); });
 	connect(m_deleteBtn, &QPushButton::clicked, this, &ServerPage::deleteServer);
+	connect(m_backupBtn, &QPushButton::clicked, this, &ServerPage::backupServer);
+	connect(m_restoreBtn, &QPushButton::clicked, this, &ServerPage::restoreServer);
 	connect(m_folderBtn, &QPushButton::clicked, this, &ServerPage::chooseScriptsFolder);
 	connect(m_online, &OnlineAdmin::progress, this, [this](const QString& line) { m_log->appendPlainText(line); });
 	connect(m_online, &OnlineAdmin::statusChanged, this, &ServerPage::refresh);
@@ -183,7 +216,8 @@ void ServerPage::refresh()
 	m_folder->setText(m_online->scriptsRoot().isEmpty() ? "built into the tool, extracted to " + QDir::toNativeSeparators(m_online->builtInFolder())
 														: "your folder: " + QDir::toNativeSeparators(m_online->scriptsRoot()));
 	const bool busy = m_online->busy() || m_online->statusRunning();
-	for (QPushButton* b : {m_refreshBtn, m_loginBtn, m_testBtn, m_setupBtn, m_settingsBtn, m_deleteBtn})
+	m_lastBackup->setText(d && !d->lastServerBackup.isEmpty() ? QString(d->lastServerBackup).replace('T', ' ') + " UTC" : QString("never"));
+	for (QPushButton* b : {m_refreshBtn, m_loginBtn, m_testBtn, m_setupBtn, m_settingsBtn, m_deleteBtn, m_backupBtn, m_restoreBtn})
 		b->setEnabled(online && !busy);
 	if (m_online->connectionTestRunning())
 		m_testBtn->setEnabled(false);
@@ -364,6 +398,197 @@ void ServerPage::deleteServer()
 		self->setResult("Deleted. Local license records stay and show as \"local only\"; the keys stay in the project.", false);
 		self->m_online->checkStatus(self, false);
 	});
+}
+
+void ServerPage::backupServer()
+{
+	if (jobBlocked() || !m_session->isOpen())
+		return;
+	const QString name = m_online->instance();
+	const QFileInfo project(m_session->path());
+	const QString suggestion = project.absolutePath() + "/" + name + "-" + QDate::currentDate().toString("yyyy-MM-dd") + ".lmserverbackup";
+	const QString dest = QFileDialog::getSaveFileName(this, "Download server backup", suggestion, "Server backup (*.lmserverbackup)");
+	if (dest.isEmpty())
+		return;
+	if (isInsideGitWorkingTree(dest) &&
+		QMessageBox::warning(this, "Git working tree", "The backup would be written inside a git working tree. Do not commit backups to a repository.\n\nWrite it here anyway?",
+							 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+		return;
+	// The plain SQL only ever exists in this private temp folder; the folder is removed when the job is over, whatever the outcome.
+	auto tmp = std::make_shared<QTemporaryDir>();
+	if (!tmp->isValid())
+	{
+		afterFailure("Backup failed", "No private temporary folder could be created.");
+		return;
+	}
+	const QString dump = tmp->filePath("dump.sql");
+	startLog("Downloading the backup of " + name + "...");
+	QPointer<ServerPage> self(this);
+	m_online->runBackup(this, false, name, dump, false, [self, tmp, dump, dest, name](const ScriptResult& r) {
+		if (!self)
+			return;
+		if (!r.ok())
+		{
+			self->afterFailure("Backup failed", self->m_online->friendlyMessage(r));
+			return;
+		}
+		QByteArray plain, sealed;
+		QFile f(dump);
+		const bool read = f.open(QIODevice::ReadOnly) && (plain = f.readAll(), true);
+		f.close();
+		QFile::remove(dump);
+		const ProjectStore::Error e = read ? self->m_session->encryptBlob(ProjectStore::serverBackupMagic(), ProjectStore::serverBackupPlain(self->m_session->document(), name, plain), sealed) : ProjectStore::Error::ioError;
+		wipeBytes(plain);
+		QSaveFile out(dest);   // atomic: an older backup at this path survives a failure
+		if (e != ProjectStore::Error::none || !out.open(QIODevice::WriteOnly) || out.write(sealed) != sealed.size() || !out.commit())
+		{
+			self->afterFailure("Backup failed", "The backup could not be written to " + QDir::toNativeSeparators(dest) + ".");
+			return;
+		}
+		self->m_session->document().lastServerBackup = currentIsoUtc();
+		self->m_session->markChanged();
+		self->setResult("Server backup written to " + QDir::toNativeSeparators(dest) + " (encrypted with the project password).", false);
+	});
+}
+
+void ServerPage::restoreServer()
+{
+	if (jobBlocked() || !m_session->isOpen())
+		return;
+	const QString file = QFileDialog::getOpenFileName(this, "Restore server backup", QFileInfo(m_session->path()).absolutePath(), "Server backup (*.lmserverbackup)");
+	if (file.isEmpty())
+		return;
+	QFile f(file);
+	if (!f.open(QIODevice::ReadOnly) || f.size() > 256LL * 1024 * 1024)
+	{
+		PageUtil::messagePlain(this, QMessageBox::Warning, "Restore failed", "The file could not be read.");
+		return;
+	}
+	const QByteArray bytes = f.readAll();
+	f.close();
+	PasswordPromptDialog prompt("Restore server backup", "Project password (the one the backup was made with):", this);
+	if (prompt.exec() != QDialog::Accepted)
+		return;
+	QString password = prompt.password();
+	QByteArray sealedPlain;
+	const ProjectStore::Error e = ProjectStore::decryptBlob(ProjectStore::serverBackupMagic(), bytes, password, sealedPlain);
+	wipeString(password);
+	prompt.clearPassword();
+	QJsonObject header;
+	QByteArray plain;
+	if (e == ProjectStore::Error::none && !ProjectStore::splitServerBackup(sealedPlain, header, plain))
+	{
+		wipeBytes(sealedPlain);
+		PageUtil::messagePlain(this, QMessageBox::Warning, "Restore failed", "This backup has no header (it was not made by this version of the tool) and is refused.");
+		return;
+	}
+	wipeBytes(sealedPlain);
+	if (e != ProjectStore::Error::none)
+	{
+		PageUtil::messagePlain(this, QMessageBox::Warning, "Restore failed", ProjectStore::errorText(e));
+		return;
+	}
+	const ProjectDocument& open = m_session->document();
+	if (header.value("project").toString() != open.id)
+	{
+		QMessageBox other(QMessageBox::Warning, "Backup of another project",
+						  "This backup belongs to the project \"" + header.value("projectName").toString() + "\" (" + header.value("project").toString() + "), but the open project is \"" +
+						  open.name + "\" (" + open.id + ").\n\nRestoring it into an instance of this project mixes up licenses of two applications.", QMessageBox::NoButton, this);
+		other.setTextFormat(Qt::PlainText);
+		QPushButton* anyway = other.addButton("Restore anyway", QMessageBox::DestructiveRole);
+		other.addButton(QMessageBox::Cancel);
+		other.setDefaultButton(QMessageBox::Cancel);
+		other.exec();
+		if (other.clickedButton() != anyway)
+		{
+			wipeBytes(plain);
+			return;
+		}
+	}
+	bool ok = false;
+	const QString instance = QInputDialog::getText(this, "Restore server backup", "Target instance (Worker name):", QLineEdit::Normal, m_online->instance(), &ok).trimmed();
+	if (!ok)
+	{
+		wipeBytes(plain);
+		return;
+	}
+	static const QRegularExpression valid(QRegularExpression::anchoredPattern("[a-z0-9][a-z0-9-]{0,53}"));
+	if (!valid.match(instance).hasMatch())
+	{
+		wipeBytes(plain);
+		PageUtil::messagePlain(this, QMessageBox::Warning, "Restore failed", "Not an instance name: lowercase letters, digits and dashes.");
+		return;
+	}
+	QMessageBox box(QMessageBox::Question, "Restore server backup",
+					"Restore the backup of the instance \"" + header.value("instance").toString() + "\" (made " + header.value("created").toString().replace('T', ' ') +
+					" UTC) into the instance \"" + instance + "\" in your Cloudflare account?\n\nThe instance must already be deployed (same project, same keys). "
+					"If it holds data, you are asked again before anything is replaced.", QMessageBox::NoButton, this);
+	box.setTextFormat(Qt::PlainText);
+	QPushButton* go = box.addButton("Restore", QMessageBox::AcceptRole);
+	box.addButton(QMessageBox::Cancel);
+	box.setDefaultButton(QMessageBox::Cancel);
+	box.exec();
+	if (box.clickedButton() != go)
+	{
+		wipeBytes(plain);
+		return;
+	}
+	auto tmp = std::make_shared<QTemporaryDir>();
+	const QString dump = tmp->filePath("restore.sql");
+	QFile out(dump);
+	const bool written = tmp->isValid() && out.open(QIODevice::WriteOnly) && out.write(plain) == plain.size();
+	out.close();
+	wipeBytes(plain);
+	if (!written)
+	{
+		afterFailure("Restore failed", "The decrypted backup could not be written to a private temporary folder.");
+		return;
+	}
+	runRestore(instance, dump, file, tmp);
+}
+
+void ServerPage::runRestore(const QString& instance, const QString& dump, const QString& backupFile, std::shared_ptr<QTemporaryDir> tmp, const QString& safetyFile)
+{
+	startLog(safetyFile.isEmpty() ? "Restoring into " + instance + "..." : "Saving a safety backup of " + instance + ", then restoring into it...");
+	QPointer<ServerPage> self(this);
+	const bool replace = !safetyFile.isEmpty();
+	const QString safetyNote = replace ? "\n\nThe safety backup of the previous data is " + QDir::toNativeSeparators(safetyFile) + " (if it exists)." : QString();
+	auto done = [self, instance, dump, backupFile, tmp, safetyFile, replace, safetyNote](const ScriptResult& r) {
+		if (!self)
+			return;
+		if (r.error == ServerError::notEmpty && !replace)
+		{
+			QMessageBox box(QMessageBox::Warning, "Replace the data of the instance?",
+							"The instance \"" + instance + "\" already holds data:\n" + r.message + "\n\nReplace ALL its licenses, activations and releases with the backup? "
+							"Before that the tool saves the current data as an encrypted safety backup next to the chosen file.", QMessageBox::NoButton, self);
+			box.setTextFormat(Qt::PlainText);
+			QPushButton* go = box.addButton("Replace", QMessageBox::DestructiveRole);
+			box.addButton(QMessageBox::Cancel);
+			box.setDefaultButton(QMessageBox::Cancel);
+			box.exec();
+			const QString safety = QFileInfo(backupFile).absolutePath() + "/" + instance + "-before-restore-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss") + ".lmserverbackup";
+			if (box.clickedButton() == go && isInsideGitWorkingTree(safety) &&
+				QMessageBox::warning(self, "Git working tree", "The safety backup would be written inside a git working tree. Do not commit backups to a repository.\n\nWrite it here anyway?",
+									 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+				self->setResult("Restore canceled; nothing was changed.", false);
+			else if (box.clickedButton() == go)
+				self->runRestore(instance, dump, backupFile, tmp, safety);
+			else
+				self->setResult("Restore canceled; nothing was changed.", false);
+			return;
+		}
+		if (!r.ok())
+		{
+			self->afterFailure("Restore failed", self->m_online->friendlyMessage(r) + "\n\nThe state of the instance is not known. Refresh the online view and look at the log." + safetyNote);
+			return;
+		}
+		self->setResult("Restored into " + instance + "." + (replace ? " Safety backup of the previous data: " + QDir::toNativeSeparators(safetyFile) : QString()), false);
+		self->m_online->refresh(self);
+	};
+	if (replace)
+		m_online->runSafeReplace(this, instance, dump, safetyFile, tmp, done);
+	else
+		m_online->runBackup(this, true, instance, dump, false, done);
 }
 
 void ServerPage::connectionTest()

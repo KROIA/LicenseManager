@@ -363,6 +363,7 @@ namespace LicenseTool
 		if (dir.isEmpty() || !QFileInfo(dir).isAbsolute())
 			return false;
 		return QFileInfo(dir + "/scripts/license.mjs").isFile() && QFileInfo(dir + "/scripts/setup.mjs").isFile() &&
+			   QFileInfo(dir + "/scripts/backup.mjs").isFile() &&
 			   QFileInfo(dir + "/package.json").isFile();
 	}
 

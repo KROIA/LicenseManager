@@ -10,7 +10,10 @@
 
 #include <QClipboard>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
+#include <QTemporaryDir>
 #include <QGuiApplication>
 #include <QMessageBox>
 #include <QThread>
@@ -406,6 +409,64 @@ bool OnlineAdmin::runServer(QWidget* parent, ServerAction action, int leaseDays,
 											 r.doc.value("url").toString().left(200));
 		  }) : nullptr, done);
 	return true;
+}
+
+bool OnlineAdmin::runBackup(QWidget* parent, bool restore, const QString& instanceName, const QString& file, bool replace, Done done)
+{
+	if (m_canned)
+	{
+		emit notice("Screenshot mode: no server calls.", true);
+		return false;
+	}
+	if (m_busy || !m_session->isOpen())
+		return false;
+	if (!m_prefs->scriptsRoot.isEmpty() && !QFileInfo(m_prefs->scriptsRoot + "/scripts/backup.mjs").isFile())
+	{
+		QMessageBox::warning(parent, "Server scripts", "Your scripts folder has no scripts/backup.mjs, which the server backup needs. Copy it from server/cloudflare/scripts or switch back to the built-in scripts (Server page, Scripts folder).");
+		return false;
+	}
+	if (!ensureReady(parent))
+		return false;
+	m_nonCancelable = restore;
+	setBusy(true);
+	const quint64 job = restore ? m_admin.runBackupImport(instanceName, file, replace) : m_admin.runBackupExport(instanceName, file);
+	track(job, nullptr, done);
+	return true;
+}
+
+bool OnlineAdmin::runSafeReplace(QWidget* parent, const QString& instanceName, const QString& dumpFile, const QString& safetyFile, std::shared_ptr<QTemporaryDir> tmp, Done done)
+{
+	const QString plainFile = tmp->filePath("safety.sql");
+	return runBackup(parent, false, instanceName, plainFile, false, [this, parent, instanceName, dumpFile, safetyFile, plainFile, tmp, done](const ScriptResult& r) {
+		auto fail = [&done](const QString& message) {
+			ScriptResult x;
+			x.error = ServerError::startFailed;
+			x.message = message;
+			done(x);
+		};
+		if (!r.ok())
+		{
+			ScriptResult x = r;
+			x.message = "The safety backup of the instance failed, nothing was replaced: " + r.message;
+			done(x);
+			return;
+		}
+		QByteArray plain, sealed;
+		QFile f(plainFile);
+		const bool read = f.open(QIODevice::ReadOnly) && (plain = f.readAll(), true);
+		f.close();
+		QFile::remove(plainFile);
+		const ProjectStore::Error e = read ? m_session->encryptBlob(ProjectStore::serverBackupMagic(), ProjectStore::serverBackupPlain(m_session->document(), instanceName, plain), sealed) : ProjectStore::Error::ioError;
+		wipeBytes(plain);
+		QSaveFile out(safetyFile);
+		if (e != ProjectStore::Error::none || !out.open(QIODevice::WriteOnly) || out.write(sealed) != sealed.size() || !out.commit())
+		{
+			fail("The safety backup could not be written, nothing was replaced.");
+			return;
+		}
+		if (!runBackup(parent, true, instanceName, dumpFile, true, done))
+			fail("The restore could not be started; nothing was replaced.");
+	});
 }
 
 void OnlineAdmin::track(quint64 job, std::function<void(const ScriptResult&)> late, Done done)

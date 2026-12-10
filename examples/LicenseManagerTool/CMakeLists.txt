@@ -44,7 +44,7 @@ include_directories("${CMAKE_CURRENT_SOURCE_DIR}/store")
 # Only what the scripts read: no node_modules, tests, instances, .wrangler, .dev.vars or .env files.
 set(SERVER_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../../server/cloudflare")
 file(GLOB_RECURSE SERVER_SRC_FILES CONFIGURE_DEPENDS RELATIVE "${SERVER_SRC}" "${SERVER_SRC}/src/*.js")
-set(SERVER_FILES scripts/instance.mjs scripts/license.mjs scripts/setup.mjs package.json package-lock.json schema.sql wrangler.toml ${SERVER_SRC_FILES})
+set(SERVER_FILES scripts/instance.mjs scripts/license.mjs scripts/setup.mjs scripts/backup.mjs package.json package-lock.json schema.sql wrangler.toml ${SERVER_SRC_FILES})
 set(SERVER_QRC_TEXT "<RCC><qresource prefix=\"/server\">\n")
 foreach(F ${SERVER_FILES})
     string(APPEND SERVER_QRC_TEXT "<file alias=\"${F}\">${SERVER_SRC}/${F}</file>\n")

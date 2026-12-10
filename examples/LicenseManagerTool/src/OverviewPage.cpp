@@ -117,12 +117,12 @@ void OverviewPage::refresh()
 		chip->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);   // as wide as its text
 		att->addWidget(chip, i, 0, Qt::AlignTop | Qt::AlignLeft);
 		att->addWidget(label(a.text), i, 1);
-		QPushButton* b = new QPushButton(a.kind == AttentionItem::backup ? "Export backup..." : a.kind == AttentionItem::notLoggedIn ? "Open server page" : "Open license");
+		QPushButton* b = new QPushButton(a.kind == AttentionItem::backup ? "Export backup..." : a.kind == AttentionItem::notLoggedIn || a.kind == AttentionItem::serverBackup ? "Open server page" : "Open license");
 		att->addWidget(b, i, 2, Qt::AlignTop);
 		const QString hash = a.hash;
 		if (a.kind == AttentionItem::backup)
 			connect(b, &QPushButton::clicked, this, &OverviewPage::exportBackupRequested);
-		else if (a.kind == AttentionItem::notLoggedIn)
+		else if (a.kind == AttentionItem::notLoggedIn || a.kind == AttentionItem::serverBackup)
 			connect(b, &QPushButton::clicked, this, &OverviewPage::openServerRequested);
 		else
 			connect(b, &QPushButton::clicked, this, [this, hash]() { emit openLicenseRequested(hash); });

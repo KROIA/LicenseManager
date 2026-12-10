@@ -137,6 +137,17 @@ namespace LicenseTool
 		return days > 30 && (doc.lastBackup.isEmpty() ? changed >= ref : changed > ref);
 	}
 
+	bool serverBackupOverdue(const ProjectDocument& doc, const QString& nowIso, int* daysSince)
+	{
+		qint64 ref = 0;
+		if (!doc.onlineMode || !epoch(doc.lastServerBackup.isEmpty() ? doc.serverDeployedAt : doc.lastServerBackup, ref))
+			return false;
+		const int days = int((nowSecs(nowIso) - ref) / 86400);
+		if (daysSince)
+			*daysSince = days;
+		return days > 30;
+	}
+
 	QList<AttentionItem> attentionItems(const ProjectDocument& doc, const ServerSnapshot* snap, bool loginKnown, bool loggedIn, const QString& nowIso)
 	{
 		QList<AttentionItem> out;
@@ -178,6 +189,9 @@ namespace LicenseTool
 		if (backupOverdue(doc, nowIso, &days))
 			add(AttentionItem::backup, "Backup overdue",
 				(doc.lastBackup.isEmpty() ? QString("No backup yet") : "Last backup " + doc.lastBackup.left(10)) + QString(" (%1 days ago), project changed since.").arg(days), QString());
+		if (serverBackupOverdue(doc, nowIso, &days))
+			add(AttentionItem::serverBackup, "Server backup overdue",
+				(doc.lastServerBackup.isEmpty() ? QString("No server backup yet") : "Last server backup " + doc.lastServerBackup.left(10)) + QString(" (%1 days ago).").arg(days), QString());
 		if (doc.onlineMode && loginKnown && !loggedIn)
 			add(AttentionItem::notLoggedIn, "Not logged in", "Online functions need the Cloudflare login.", QString());
 		return out;

@@ -102,7 +102,7 @@ namespace LicenseTool
 	// The project's server instance, else the normalized project name ("" when neither gives a valid name).
 	QString instanceNameFor(const ProjectDocument& doc);
 
-	// The confirmed scripts folder: an absolute path holding scripts/license.mjs, scripts/setup.mjs and package.json.
+	// The confirmed scripts folder: an absolute path holding scripts/license.mjs, scripts/setup.mjs, scripts/backup.mjs and package.json.
 	// A relative path is refused: it would be resolved against whatever the working directory is later.
 	bool isScriptsFolder(const QString& dir);
 

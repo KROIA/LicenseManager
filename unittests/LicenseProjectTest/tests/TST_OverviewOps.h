@@ -19,6 +19,7 @@ public:
 		: Test("TST_OverviewOps")
 	{
 		ADD_TEST(TST_OverviewOps::backupReminder);
+		ADD_TEST(TST_OverviewOps::serverBackupReminder);
 		ADD_TEST(TST_OverviewOps::countsAttentionExpiry);
 		ADD_TEST(TST_OverviewOps::verdicts);
 		ADD_TEST(TST_OverviewOps::developerCustomer);
@@ -103,6 +104,26 @@ private:
 		Doc old;
 		TEST_ASSERT_M(Doc::fromJson(j, old, &error), error.toStdString());
 		TEST_ASSERT(old.changedAt.isEmpty());
+	}
+
+	TEST_FUNCTION(serverBackupReminder)
+	{
+		TEST_START;
+		using namespace LicenseTool;
+		Doc d = baseDoc();
+		auto listed = [&d]() { for (const AttentionItem& a : attentionItems(d, nullptr, false, false, now())) if (a.kind == AttentionItem::serverBackup) return true; return false; };
+		int days = 0;
+		TEST_ASSERT(!serverBackupOverdue(d, now()) && !listed());              // never deployed from the tool: no server to back up
+		d.serverDeployedAt = "2026-02-20T00:00:00";                            // deployed 23 days ago
+		TEST_ASSERT(!serverBackupOverdue(d, now()) && !listed());
+		d.serverDeployedAt = "2026-01-20T00:00:00";                            // 54 days, no backup yet
+		TEST_ASSERT(serverBackupOverdue(d, now(), &days) && days == 54 && listed());
+		d.lastServerBackup = "2026-03-01T00:00:00";                            // backed up 14 days ago
+		TEST_ASSERT(!serverBackupOverdue(d, now()) && !listed());
+		d.lastServerBackup = "2026-01-30T00:00:00";                            // 44 days
+		TEST_ASSERT(serverBackupOverdue(d, now(), &days) && days == 44 && listed());
+		d.onlineMode = false;                                                  // offline project: no server
+		TEST_ASSERT(!serverBackupOverdue(d, now()) && !listed());
 	}
 
 	TEST_FUNCTION(countsAttentionExpiry)
