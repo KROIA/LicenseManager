@@ -341,7 +341,13 @@ namespace LicenseTool
 		LicenseDraft d;
 		d.kind = t.kind;
 		d.templateName = t.name;
-		d.values = t.values;
+		// A retired property is off for new licenses: the template keeps its value (back when un-retired) but does not pass it on.
+		for (auto it = t.values.begin(); it != t.values.end(); ++it)
+		{
+			const int p = propertyIndex(doc, it.key());
+			if (p >= 0 && !doc.properties[p].retired)
+				d.values.insert(it.key(), it.value());
+		}
 		d.seats = t.seats;
 		if (t.validDays > 0)
 		{

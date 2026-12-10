@@ -277,6 +277,14 @@ private:
 		TEST_ASSERT(draft.validUntil.isEmpty() && draft.seats == 3 && draft.kind == "online");
 		TEST_ASSERT(!LicenseTool::draftFromTemplate(d, "missing", draft, &err));
 
+		// a retired property is not passed on to new licenses; the template keeps the value for un-retiring
+		TEST_ASSERT(LicenseTool::setPropertyRetired(d, "edition.pro", true, &err));
+		TEST_ASSERT(LicenseTool::draftFromTemplate(d, "Pro, 1 year", draft, &err));
+		TEST_ASSERT(!draft.values.contains("edition.pro"));
+		TEST_ASSERT(d.templates[0].values.value("edition.pro") == "1");
+		TEST_ASSERT(LicenseTool::setPropertyRetired(d, "edition.pro", false, &err));
+		TEST_ASSERT(LicenseTool::draftFromTemplate(d, "Pro, 1 year", draft, &err) && draft.values.value("edition.pro") == "1");
+
 		// a license made from the template is not touched by later template changes
 		LicenseTool::draftFromTemplate(d, "Pro, 1 year", draft, &err);
 		LicenseTool::OfflineIssue is;

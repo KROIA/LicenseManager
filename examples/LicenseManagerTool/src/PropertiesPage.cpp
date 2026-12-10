@@ -278,7 +278,8 @@ void PropertiesPage::showProperty()
 	tip(label_, "Readable name shown in the license editors and as comment in the generated code. "
 				"Not stored in licenses; can be changed at any time. Empty = the key is shown.");
 	tip(desc, "Your own note about the property. Only kept in the project file.");
-	tip(retired, "Hides the property in the license editors. Existing licenses keep their value.");
+	tip(retired, "Hides the property in the license editors, and new licenses made from a template no longer get it. "
+				  "Existing licenses keep their value; templates keep theirs for when the property is un-retired.");
 	v->addLayout(form);
 	if (locked)
 		v->addWidget(label("Key and type are locked: the project has licenses." +
