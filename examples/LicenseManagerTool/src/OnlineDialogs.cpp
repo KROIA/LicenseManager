@@ -51,7 +51,7 @@ static QDialogButtonBox* okCancel(QDialog* d, const QString& okText)
 ScriptsFolderDialog::ScriptsFolderDialog(const QString& candidate, QWidget* parent)
 	: QDialog(parent)
 {
-	setWindowTitle("Scripts folder");
+	setWindowTitle("Scripts folder (advanced)");
 	setMinimumWidth(620);
 	m_path = new QLineEdit(candidate);
 	m_path->setAccessibleName("Scripts folder");
@@ -59,6 +59,8 @@ ScriptsFolderDialog::ScriptsFolderDialog(const QString& candidate, QWidget* pare
 	QPushButton* browse = new QPushButton("Browse...");
 	m_state = label(QString(), "muted");
 	m_buttons = okCancel(this, "Use this folder");
+	QPushButton* builtIn = m_buttons->addButton("Use the built-in scripts", QDialogButtonBox::ActionRole);
+	connect(builtIn, &QPushButton::clicked, this, [this]() { done(UseBuiltIn); });
 
 	QHBoxLayout* row = new QHBoxLayout;
 	row->addWidget(m_path, 1);
@@ -66,11 +68,10 @@ ScriptsFolderDialog::ScriptsFolderDialog(const QString& candidate, QWidget* pare
 	QVBoxLayout* v = new QVBoxLayout(this);
 	v->setContentsMargins(18, 16, 18, 14);
 	v->setSpacing(8);
-	v->addWidget(label("Scripts folder", "h1"));
-	v->addWidget(label("The online functions run the Node.js scripts of the Cloudflare server from one folder (server/cloudflare). "
-					   "They run with your user rights and use your Cloudflare login. Confirm only a folder you trust. "
-					   "Nothing is run before you confirm.", "muted"));
-	v->addWidget(label(candidate.isEmpty() ? "No folder was found automatically. Choose it." : "Found automatically:", "h2"));
+	v->addWidget(label("Scripts folder (advanced)", "h1"));
+	v->addWidget(label("The tool contains the server scripts and needs no folder. Only if you edit the scripts yourself, run them from your own "
+					   "server/cloudflare folder. They run with your user rights and use your Cloudflare login. Confirm only a folder you trust.", "muted"));
+	v->addWidget(label("Folder (full path):", "h2"));
 	v->addLayout(row);
 	v->addWidget(m_state);
 	v->addWidget(m_buttons);

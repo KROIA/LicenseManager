@@ -324,8 +324,7 @@ int runScreenshots(const QString& folderArg)
 			ServerSettingsDialog set("sample-app", 14, 3);
 			set.resize(set.sizeHint().expandedTo(QSize(520, 0)));
 			ok &= save(set, folder, "server-settings" + suffix, out);
-			ServerAdmin finder;
-			ScriptsFolderDialog sf(finder.autoScriptsRoot());
+			ScriptsFolderDialog sf{ QString() };
 			sf.resize(sf.sizeHint().expandedTo(QSize(620, 0)));
 			ok &= save(sf, folder, "scripts-folder" + suffix, out);
 		}

@@ -6,7 +6,7 @@ Vendor-side tool of the LicenseManager library: keys, licenses and, optionally, 
 
 Build with `build.bat` and run `build/<Config>/LicenseManagerTool.exe`.
 
-* Start page: new project, open project, recent projects, import of an old generator project folder and of a keys folder written by `setup-cloudflare.bat`. An import shows its notes and the plain-text files to delete by hand (the tool deletes nothing), then asks for the new project file and password.
+* Start page: new project, open project, recent projects, import of an old generator project folder and of a keys folder written by the old `setup-cloudflare.bat`. An import shows its notes and the plain-text files to delete by hand (the tool deletes nothing), then asks for the new project file and password.
 * Project menu (`Ctrl+N` new, `Ctrl+O` open, `Ctrl+S` save, `Ctrl+L` lock), change password, export backup. There is no password recovery.
 * Main window: the pages Overview, Customers, Licenses, Properties and templates, Server (online projects only), Code, Diagnostics.
   * Overview: counts, items that need attention, server summary, expiry list with "Extend…", backup reminder (last backup older than 30 days and the project changed since).
@@ -15,9 +15,13 @@ Build with `build.bat` and run `build/<Config>/LicenseManagerTool.exe`.
   * Server: Cloudflare status, log in, set up / deploy again with the project's keys, lease days and release limit, delete the server, connection test. Set up never replaces the keys of an instance that already exists without warning.
   * Code: generates `LicenseConfig.h` for the application (public keys, server URL, hardware settings, one typed read function per property; no private key, application key or license id).
   * Diagnostics: support lookup with a verdict in plain words, license file and lease check, connection test, consistency counts.
-* Online administration runs the scripts in `server/cloudflare/scripts/` with your Cloudflare login (Node.js needed). The scripts folder is confirmed once (full path) before anything runs. While a server call runs, the project cannot be locked, closed or switched.
+* Online administration runs the server scripts with your Cloudflare login. The scripts (`server/cloudflare`: `scripts/*.mjs`, `src/`, `package.json`, `package-lock.json`, `schema.sql`, `wrangler.toml`) are embedded in `LicenseManagerTool.exe` and need no folder. While a server call runs, the project cannot be locked, closed or switched.
+  * Extraction: before every job the tool compares each embedded file with `%LOCALAPPDATA%\LicenseManagerTool\server\` (size and SHA-256) and rewrites missing or changed files. The folder is stable (no version in the path): the scripts keep their state inside it (`instances/<name>/wrangler.toml`, `.wrangler/`, `node_modules/`), so an update of the tool replaces only the embedded files and keeps that state. Keys are not stored there; they stay in your project (and, for the old batch files, in `%USERPROFILE%\LicenseManagerKeys`).
+  * Node.js is looked up as: the path in the settings, `node\node.exe` next to the tool (installer), then the PATH. Without it the tool says where to get it.
+  * Cloudflare tools: if `node_modules/wrangler` is missing the tool asks once whether to run `npm ci --no-audit --no-fund` (downloads the packages of `package-lock.json` from the npm registry, about 300 MB, into the folder above). A yes is remembered; the output appears in the log of the Server page and the install can be canceled.
+  * Advanced: the Server page has "Scripts folder (advanced)..." to run your own edited `server/cloudflare` instead (full path, confirmed; an old `scriptsRoot` setting counts as this override). "Use the built-in scripts" switches back.
 * A date-only end date means "valid through that day (UTC)". Binding a license to a machine is an explicit choice: paste the customer's request code (`LMREQ1:...`) or hardware id.
-* Settings (recent projects, theme, last folder, scripts folder) are paths and UI choices only.
+* Settings (recent projects, theme, last folder, optional scripts folder override, the tools-install choice) are paths and UI choices only.
 
 ## Screenshots (developer switch)
 
@@ -28,3 +32,12 @@ Build with `build.bat` and run `build/<Config>/LicenseManagerTool.exe`.
 * `store/`: encrypted project file, data model, imports, small rules (`ToolRules`); Qt Core only, unit-tested in `unittests/LicenseProjectTest`.
 * `store/` also holds the online layer without widgets: `ServerAdmin` (runs the scripts), `OnlineOps` (snapshot, join, calls), `OverviewOps`, `ConnectionTest`, `FileCheckReport`.
 * `inc/`, `src/`: `Session` (owns the open project and the unsaved flag), `OnlineAdmin` (one server job at a time), `ToolWindow`, pages, dialogs, `Theme`.
+
+## Installer
+
+`installer/build-installer.bat` builds `build/installer/LicenseManagerTool-Setup-<version>.exe` (version from `LIBRARY_VERSION` in `CMakeLists.txt`) with [Inno Setup 6](https://jrsoftware.org/isinfo.php); `build-installer.bat nobuild` reuses `build/Release`. Needs Inno Setup 6 (`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`, or set `ISCC`), the Qt 5.15.2 `windeployqt` (set `QT_BIN` for another Qt) and the Node.js zip `build/installer-cache/node-v24.24.0-win-x64.zip` (its SHA-256 is checked).
+
+* Per user, no administrator rights; default folder `%LOCALAPPDATA%\Programs\LicenseManagerTool`; Start menu entry, optional desktop icon, uninstaller. Not code-signed.
+* Contents: the tool, its Qt DLLs (windeployqt), the MSVC runtime app-local, and `node\` (Node.js with npm and its LICENSE) which the tool finds by itself. The server scripts are inside the exe. The Cloudflare tools (wrangler) are not included; the tool installs them on first online use.
+* The uninstaller removes the program files and only the `node_modules` and `.wrangler` caches under `%LOCALAPPDATA%\LicenseManagerTool\server`. Projects, instance configurations and keys stay.
+* If you compile the tool yourself, install the Node.js LTS version from https://nodejs.org (or put `node.exe` into a `node` folder next to the exe).

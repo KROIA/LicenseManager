@@ -166,6 +166,7 @@ void ToolWindow::buildProjectView(QWidget* view)
 	m_licenses->setPreferences(&m_prefs);
 	m_licenses->setOnline(m_online);
 	connect(m_online, &OnlineAdmin::statusChanged, this, &ToolWindow::updateCloudChip);
+	connect(m_online, &OnlineAdmin::openServerPageRequested, this, [this]() { showPage(Server); });
 	connect(m_cloud, &QPushButton::clicked, this, [this]() {
 		m_online->checkStatus(this, true);
 		if (!m_online->statusDetail().isEmpty() && !m_online->loggedIn() && m_online->statusText() != "Cloudflare: checking...")

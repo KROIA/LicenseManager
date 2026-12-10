@@ -24,12 +24,14 @@ public:
 			addSetting(darkTheme);
 			addSetting(lastFolder);
 			addSetting(scriptsRoot);
+			addSetting(installToolsAllowed);
 		}
 
 		AppSettings::Setting recentProjects = AppSettings::Setting("recentProjects", "");   // paths, one per line
 		AppSettings::Setting darkTheme = AppSettings::Setting("darkTheme", false);
 		AppSettings::Setting lastFolder = AppSettings::Setting("lastFolder", "");
-		AppSettings::Setting scriptsRoot = AppSettings::Setting("scriptsRoot", "");   // confirmed folder server/cloudflare ("" = not confirmed)
+		AppSettings::Setting scriptsRoot = AppSettings::Setting("scriptsRoot", "");   // advanced override: a confirmed folder server/cloudflare ("" = the embedded scripts)
+		AppSettings::Setting installToolsAllowed = AppSettings::Setting("installToolsAllowed", false);   // the user agreed to npm ci
 	};
 
 	static AppSettingsImpl& instance();
@@ -47,7 +49,8 @@ struct Preferences
 	QStringList recent;
 	bool dark = false;
 	QString lastFolder;
-	QString scriptsRoot;   // the user confirmed this folder to run the Node scripts from
+	QString scriptsRoot;   // advanced override, confirmed by the user: run the Node scripts from this folder instead of the embedded ones
+	bool installToolsAllowed = false;   // the user agreed to download the Cloudflare tools (wrangler) with npm
 	bool persistent = true;
 
 	void load();

@@ -1,5 +1,5 @@
 #pragma once
-// The tool's link to the server scripts (spec 9): confirmed scripts folder, login status, the last
+// The tool's link to the server scripts (spec 9): embedded scripts (or an advanced override folder), tools install, login status, the last
 // snapshot and one running license job at a time. No page logic; pages ask it to run calls.
 
 #include "OnlineOps.h"
@@ -37,14 +37,21 @@ public:
 	bool loggedIn() const { return m_loggedIn; }
 	QString lastLog() const { return m_log; }
 	QString instance() const;
-	QString scriptsRoot() const { return m_admin.scriptsRoot(); }
+	// The advanced override folder ("" = the embedded scripts) and the folder that runs the jobs.
+	QString scriptsRoot() const;
+	QString builtInFolder() const { return m_admin.serverDir(); }   // where the embedded scripts are extracted
+	// The user text of a failed result: the tool's own wording for "not set up" and "not logged in".
+	QString friendlyMessage(const LicenseTool::ScriptResult& r) const;
+	// Sets (confirmed by the caller) or clears the override and saves it.
+	void setScriptsOverride(const QString& dir);
 
-	// A new or closed project: forgets snapshot and status; for an online project with a confirmed
-	// folder the login status is read.
+	// A new or closed project: forgets snapshot and status; for an online project with the tools installed
+	// the login status is read.
 	void projectChanged();
-	// Asks the user to confirm the scripts folder when none is confirmed. False: not confirmed (canceled) or node is missing.
+	// True when node and the Cloudflare tools are there. Otherwise a message is shown, or the installation of the tools is
+	// offered (once; the yes is remembered) and started: the caller does nothing, the status is read when it is done.
 	bool ensureReady(QWidget* parent);
-	// Reads the login status (asks for the folder first when interactive).
+	// Reads the login status (interactive: may offer the tools installation first).
 	void checkStatus(QWidget* parent, bool interactive);
 	// Reads a snapshot. False when nothing was started.
 	bool refresh(QWidget* parent);
@@ -88,10 +95,13 @@ signals:
 	void logChanged();
 	void notice(const QString& text, bool error);
 	void connectionTestChanged();
-	void progress(const QString& line);   // stderr of the running login / set up / delete job
+	void progress(const QString& line);   // stderr of the running login / set up / delete / install job
+	void openServerPageRequested();       // a message offered to go to the Server page
 
 private:
 	void setBusy(bool busy);
+	void applyPrefs();
+	void offerInstall(QWidget* parent);
 	void lateAdd(const LicenseTool::ScriptResult& r);
 	void track(quint64 job, std::function<void(const LicenseTool::ScriptResult&)> late, Done done);
 

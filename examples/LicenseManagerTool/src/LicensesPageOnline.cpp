@@ -181,14 +181,22 @@ bool LicensesPage::failed(const ScriptResult& r)
 {
 	if (r.ok())
 		return false;
-	QString text = r.message.isEmpty() ? serverErrorName(r.error) : r.message;
+	const QString text = m_online->friendlyMessage(r);
+	const bool setupIssue = r.error == ServerError::notLoggedIn || r.error == ServerError::unknownInstance;
 	if (r.error == ServerError::notLoggedIn)
-	{
-		text += "\n\nLog in first: run setup-cloudflare.bat in the scripts folder (a browser window opens), then try again.";
 		m_online->checkStatus(this, false);
+	showNotice(text, true);
+	if (setupIssue)
+	{
+		QMessageBox box(QMessageBox::Warning, "Server call failed", text, QMessageBox::Ok, this);
+		box.setTextFormat(Qt::PlainText);
+		QPushButton* open = box.addButton("Open Server page", QMessageBox::ActionRole);
+		box.exec();
+		if (box.clickedButton() == open)
+			emit m_online->openServerPageRequested();
 	}
-	showNotice(r.message, true);
-	PageUtil::messagePlain(this, QMessageBox::Warning, "Server call failed", text);
+	else
+		PageUtil::messagePlain(this, QMessageBox::Warning, "Server call failed", text);
 	return true;
 }
 

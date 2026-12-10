@@ -21,7 +21,8 @@ void Preferences::load()
 	recent.removeAll(QString());
 	dark = w.darkTheme.getValue().toBool();
 	lastFolder = w.lastFolder.getValue().toString();
-	scriptsRoot = w.scriptsRoot.getValue().toString();
+	scriptsRoot = w.scriptsRoot.getValue().toString();   // an old setting is the override
+	installToolsAllowed = w.installToolsAllowed.getValue().toBool();
 }
 
 void Preferences::save() const
@@ -33,5 +34,6 @@ void Preferences::save() const
 	w.darkTheme = dark;
 	w.lastFolder = lastFolder;
 	w.scriptsRoot = scriptsRoot;
+	w.installToolsAllowed = installToolsAllowed;
 	AppSettingsImpl::save();
 }

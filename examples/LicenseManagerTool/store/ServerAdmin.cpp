@@ -3,8 +3,10 @@
 #include "ProjectModel.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -12,6 +14,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QTimer>
 
@@ -161,6 +164,7 @@ namespace LicenseTool
 			case ServerError::wranglerFailed: return "wrangler_failed";
 			case ServerError::nodeMissing: return "node_missing";
 			case ServerError::scriptsMissing: return "scripts_missing";
+			case ServerError::toolsMissing: return "tools_missing";
 			case ServerError::startFailed: return "start_failed";
 			case ServerError::timeout: return "timeout";
 			case ServerError::canceled: return "canceled";
@@ -256,11 +260,6 @@ namespace LicenseTool
 		return QString();
 	}
 
-	QString ServerAdmin::autoScriptsRoot() const
-	{
-		return findScriptsRoot(QCoreApplication::applicationDirPath());
-	}
-
 	int ServerAdmin::commandLineLength(const QStringList& args)
 	{
 		int n = 0;
@@ -275,24 +274,103 @@ namespace LicenseTool
 		if (!m_nodePath.isEmpty())
 			node = QFileInfo(m_nodePath).isFile() ? m_nodePath : QString();
 		else
-			node = QStandardPaths::findExecutable("node");
+		{
+			const QString bundled = QCoreApplication::applicationDirPath() + "/node/node.exe";   // installer layout
+			node = QFileInfo(bundled).isFile() ? bundled : QStandardPaths::findExecutable("node");
+		}
 		if (node.isEmpty() && error)
-			*error = m_nodePath.isEmpty() ? "Node.js was not found on the PATH. Install Node.js (LTS) to use the online functions."
+			*error = m_nodePath.isEmpty() ? "Node.js was not found. Install the LTS version from https://nodejs.org or use the installer of the License Management Tool, which includes it."
 										  : "The configured Node.js program does not exist: " + m_nodePath;
 		return node;
 	}
 
-	QString ServerAdmin::resolveScriptsRoot(QString* error) const
+	QString ServerAdmin::resolveNpm(QString* error) const
 	{
-		const QString root = m_scriptsRoot;
-		if (root.isEmpty() || !QFileInfo::exists(root + "/scripts/license.mjs") || !QFileInfo::exists(root + "/scripts/setup.mjs"))
+		const QString node = resolveNode(error);
+		if (node.isEmpty())
+			return QString();
+#ifdef Q_OS_WIN
+		const QString npm = QFileInfo(node).absolutePath() + "/npm.cmd";
+#else
+		const QString npm = QFileInfo(node).absolutePath() + "/npm";
+#endif
+		if (!QFileInfo(npm).isFile())
 		{
 			if (error)
-				*error = root.isEmpty() ? "The server scripts folder (server/cloudflare) is not set. Set it in the settings."
-										: "The scripts folder does not contain scripts/license.mjs and scripts/setup.mjs: " + root;
+				*error = "npm was not found next to Node.js (" + npm + ").";
 			return QString();
 		}
-		return QDir::cleanPath(root);
+		return npm;
+	}
+
+	QString ServerAdmin::defaultServerDir()
+	{
+		return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/LicenseManagerTool/server";
+	}
+
+	bool ServerAdmin::extractServer(const QString& dest, QString* error, const QString& source)
+	{
+		auto fail = [error](const QString& m) { if (error) *error = m; return false; };
+		const QString src = QDir::cleanPath(source);
+		QDirIterator it(src, QDir::Files, QDirIterator::Subdirectories);
+		int count = 0;
+		while (it.hasNext())
+		{
+			const QString path = it.next();
+			++count;
+			QFile in(path);
+			if (!in.open(QIODevice::ReadOnly))
+				return fail("Cannot read the embedded server file " + path);
+			const QByteArray data = in.readAll();
+			const QString target = dest + "/" + path.mid(src.size() + 1);
+			QFile cur(target);
+			if (cur.exists() && cur.size() == data.size() && cur.open(QIODevice::ReadOnly))
+			{
+				if (QCryptographicHash::hash(cur.readAll(), QCryptographicHash::Sha256) == QCryptographicHash::hash(data, QCryptographicHash::Sha256))
+					continue;
+				cur.close();
+			}
+			if (!QDir().mkpath(QFileInfo(target).absolutePath()))
+				return fail("Cannot create the folder of " + target);
+			QSaveFile out(target);
+			if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size() || !out.commit())
+				return fail("Cannot write " + target);
+		}
+		return count > 0 || fail("The tool contains no embedded server scripts.");
+	}
+
+	QString ServerAdmin::effectiveRoot(QString* error) const
+	{
+		if (!m_scriptsRoot.isEmpty())
+		{
+			const QString root = m_scriptsRoot;
+			if (!QFileInfo::exists(root + "/scripts/license.mjs") || !QFileInfo::exists(root + "/scripts/setup.mjs"))
+			{
+				if (error)
+					*error = "The scripts folder does not contain scripts/license.mjs and scripts/setup.mjs: " + root;
+				return QString();
+			}
+			return QDir::cleanPath(root);
+		}
+		QString err;
+		if (!extractServer(m_serverDir, &err))
+		{
+			if (error)
+				*error = err;
+			return QString();
+		}
+		return QDir::cleanPath(m_serverDir);
+	}
+
+	QString ServerAdmin::resolveScriptsRoot(QString* error) const
+	{
+		return effectiveRoot(error);
+	}
+
+	bool ServerAdmin::toolsInstalled() const
+	{
+		const QString root = effectiveRoot();
+		return !root.isEmpty() && QFileInfo::exists(root + "/node_modules/wrangler/bin/wrangler.js");
 	}
 
 	quint64 ServerAdmin::failEarly(ServerError e, const QString& message)
@@ -387,6 +465,18 @@ namespace LicenseTool
 		return start(kSetupScript, { "--delete", "--name", instance, "--yes", "--json" }, o);
 	}
 
+	quint64 ServerAdmin::runInstall()
+	{
+		QString err;
+		const QString npm = resolveNpm(&err);
+		if (npm.isEmpty())
+			return failEarly(ServerError::nodeMissing, err);
+		StartOptions o;
+		o.program = npm;
+		o.timeoutMs = 30 * 60 * 1000;
+		return start(QString(), installArguments(), o);
+	}
+
 	QString ServerAdmin::cleanLine(QString line, const QStringList& redact) const
 	{
 		static const QRegularExpression ansi("\\x1b\\[[0-9;?]*[A-Za-z]");
@@ -406,14 +496,13 @@ namespace LicenseTool
 		const QString node = resolveNode(&err);
 		if (node.isEmpty())
 			return failEarly(ServerError::nodeMissing, err);
-		const QString root = resolveScriptsRoot(&err);
+		const QString root = effectiveRoot(&err);
 		if (root.isEmpty())
-		{
-			const bool candidate = m_scriptsRoot.isEmpty() && !autoScriptsRoot().isEmpty();
-			return failEarly(candidate ? ServerError::scriptsNotConfirmed : ServerError::scriptsMissing,
-							 candidate ? "The scripts folder " + autoScriptsRoot() + " was found but is not confirmed. Confirm it in the settings." : err);
-		}
-		if (commandLineLength(QStringList{ node, root + "/scripts/" + script } + args) > kMaxCommandLine)
+			return failEarly(ServerError::scriptsMissing, err);
+		if (options.program.isEmpty() && !QFileInfo::exists(root + "/node_modules/wrangler/bin/wrangler.js"))
+			return failEarly(ServerError::toolsMissing, "The Cloudflare tools (wrangler) are not installed in " + root + ".");
+		const QStringList command = options.program.isEmpty() ? QStringList{ node, root + "/scripts/" + script } : QStringList{ options.program };
+		if (commandLineLength(command + args) > kMaxCommandLine)
 			return failEarly(ServerError::badArgument, "The command line would be too long (the Windows limit is about 32,000 characters). Use fewer or shorter properties.");
 
 		const quint64 id = m_next++;
@@ -421,6 +510,7 @@ namespace LicenseTool
 		job->isAdd = options.isAdd;
 		job->nonCancelable = options.nonCancelable;
 		job->treeKill = options.treeKill;
+		job->rawOutput = !options.program.isEmpty();
 		// every line of the key and the application key: nothing of them may reach a log pane even if a script echoed it
 		for (auto it = options.env.begin(); it != options.env.end(); ++it)
 		{
@@ -448,6 +538,8 @@ namespace LicenseTool
 		env.remove("LM_APP_KEY_HEX");
 		for (auto it = job->secretEnv.begin(); it != job->secretEnv.end(); ++it)
 			env.insert(it.key(), it.value());   // only the setup job: the contract of section 10 (the process keeps its own copy)
+		if (job->rawOutput)   // npm.cmd and the install scripts of packages find node through the PATH
+			env.insert("PATH", QDir::toNativeSeparators(QFileInfo(node).absolutePath()) + QDir::listSeparator() + env.value("PATH"));
 		p->setProcessEnvironment(env);
 #ifdef Q_OS_WIN
 		p->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* a) { a->flags |= CREATE_NO_WINDOW; });
@@ -509,7 +601,10 @@ namespace LicenseTool
 			killJob(it.value());
 		});
 
-		p->start(node, QStringList{ root + "/scripts/" + script } + args);
+		if (job->rawOutput)
+			p->start(options.program, args);
+		else
+			p->start(node, QStringList{ root + "/scripts/" + script } + args);
 		p->closeWriteChannel();   // nothing can be answered on stdin
 #ifdef Q_OS_WIN
 		if (!options.nonCancelable && !options.noJobObject && p->state() != QProcess::NotRunning)
@@ -573,6 +668,26 @@ namespace LicenseTool
 		{
 			r.error = ServerError::startFailed;
 			r.message = "The script process did not start";
+		}
+		else if (j->rawOutput)
+		{
+			if (j->canceled)
+			{
+				r.error = ServerError::canceled;
+				r.message = "Canceled";
+			}
+			else if (j->timedOut)
+			{
+				r.error = ServerError::timeout;
+				r.message = "The installation did not finish in time";
+			}
+			else if (j->proc->exitStatus() != QProcess::NormalExit || j->proc->exitCode() != 0)
+			{
+				r.error = ServerError::wranglerFailed;
+				r.message = sanitize("npm failed (exit code " + QString::number(j->proc->exitCode()) + "). See the log.");
+			}
+			else
+				r.doc = QJsonObject{ { "ok", true } };
 		}
 		else
 		{

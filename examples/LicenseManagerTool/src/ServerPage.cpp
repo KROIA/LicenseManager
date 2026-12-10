@@ -7,6 +7,8 @@
 #include "Session.h"
 
 #include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -60,7 +62,7 @@ ServerPage::ServerPage(Session* session, OnlineAdmin* online, QWidget* parent)
 	form->addRow("Server URL (project)", m_url);
 	form->addRow("Deployed from this tool", m_deployed);
 	form->addRow("Lease / releases (project)", m_settings);
-	form->addRow("Scripts folder", m_folder);
+	form->addRow("Server scripts", m_folder);
 
 	m_cancelBtn = new QPushButton("Cancel");
 	m_cancelBtn->setToolTip("Stops the login or the status check (set up and delete cannot be stopped)");
@@ -72,12 +74,13 @@ ServerPage::ServerPage(Session* session, OnlineAdmin* online, QWidget* parent)
 	m_setupBtn->setObjectName("primary");
 	m_settingsBtn = new QPushButton("Change settings...");
 	m_deleteBtn = new QPushButton("Delete server...");
+	m_folderBtn = new QPushButton("Scripts folder (advanced)...");
 	QHBoxLayout* row1 = new QHBoxLayout;
 	for (QPushButton* b : {m_refreshBtn, m_loginBtn, m_testBtn, m_dashBtn, m_cancelBtn})
 		row1->addWidget(b);
 	row1->addStretch(1);
 	QHBoxLayout* row2 = new QHBoxLayout;
-	for (QPushButton* b : {m_setupBtn, m_settingsBtn, m_deleteBtn})
+	for (QPushButton* b : {m_setupBtn, m_settingsBtn, m_deleteBtn, m_folderBtn})
 		row2->addWidget(b);
 	row2->addStretch(1);
 
@@ -114,6 +117,7 @@ ServerPage::ServerPage(Session* session, OnlineAdmin* online, QWidget* parent)
 	connect(m_setupBtn, &QPushButton::clicked, this, [this]() { deploy(false); });
 	connect(m_settingsBtn, &QPushButton::clicked, this, [this]() { deploy(true); });
 	connect(m_deleteBtn, &QPushButton::clicked, this, &ServerPage::deleteServer);
+	connect(m_folderBtn, &QPushButton::clicked, this, &ServerPage::chooseScriptsFolder);
 	connect(m_online, &OnlineAdmin::progress, this, [this](const QString& line) { m_log->appendPlainText(line); });
 	connect(m_online, &OnlineAdmin::statusChanged, this, &ServerPage::refresh);
 	connect(m_online, &OnlineAdmin::connectionTestChanged, this, [this]() {
@@ -176,13 +180,15 @@ void ServerPage::refresh()
 	m_url->setText(d && !d->serverUrl.isEmpty() ? d->serverUrl : QString("(not set)"));
 	m_deployed->setText(d && !d->serverDeployedAt.isEmpty() ? QString(d->serverDeployedAt).replace('T', ' ') + " UTC" : QString("never"));
 	m_settings->setText(d ? QString("%1 days / %2 releases per 30 days").arg(d->leaseDays).arg(d->maxReleasesPer30Days) : QString());
-	m_folder->setText(m_online->scriptsRoot().isEmpty() ? QString("not confirmed yet (asked at the first use)") : m_online->scriptsRoot());
+	m_folder->setText(m_online->scriptsRoot().isEmpty() ? "built into the tool, extracted to " + QDir::toNativeSeparators(m_online->builtInFolder())
+														: "your folder: " + QDir::toNativeSeparators(m_online->scriptsRoot()));
 	const bool busy = m_online->busy() || m_online->statusRunning();
 	for (QPushButton* b : {m_refreshBtn, m_loginBtn, m_testBtn, m_setupBtn, m_settingsBtn, m_deleteBtn})
 		b->setEnabled(online && !busy);
 	if (m_online->connectionTestRunning())
 		m_testBtn->setEnabled(false);
 	m_dashBtn->setEnabled(online);
+	m_folderBtn->setEnabled(!m_online->busy());
 	m_cancelBtn->setVisible(m_online->cancelable());
 }
 
@@ -221,7 +227,7 @@ void ServerPage::login()
 		}
 		if (!r.ok())
 		{
-			self->afterFailure("Login failed", r.message.isEmpty() ? serverErrorName(r.error) : r.message);
+			self->afterFailure("Login failed", self->m_online->friendlyMessage(r));
 			return;
 		}
 		self->m_online->acceptStatus(r);
@@ -298,7 +304,7 @@ void ServerPage::deploy(bool changeSettings)
 			return;
 		if (!r.ok())
 		{
-			self->afterFailure("Deployment failed", (r.message.isEmpty() ? serverErrorName(r.error) : r.message) +
+			self->afterFailure("Deployment failed", self->m_online->friendlyMessage(r) +
 												   "\n\nThe state of the server is not known. Refresh the status and look at the log.", neverDeployed);
 			return;
 		}
@@ -316,6 +322,22 @@ void ServerPage::deploy(bool changeSettings)
 	});
 }
 
+void ServerPage::chooseScriptsFolder()
+{
+	if (jobBlocked())
+		return;
+	ScriptsFolderDialog dlg(m_online->scriptsRoot(), this);
+	const int rc = dlg.exec();
+	if (rc == QDialog::Accepted)
+		m_online->setScriptsOverride(QFileInfo(dlg.path()).canonicalFilePath());   // absolute and resolved: never depends on the working directory
+	else if (rc == ScriptsFolderDialog::UseBuiltIn)
+		m_online->setScriptsOverride(QString());
+	else
+		return;
+	refresh();
+	m_online->checkStatus(this, false);
+}
+
 void ServerPage::deleteServer()
 {
 	if (jobBlocked() || !m_session->isOpen())
@@ -331,7 +353,7 @@ void ServerPage::deleteServer()
 			return;
 		if (!r.ok())
 		{
-			self->afterFailure("Delete failed", (r.message.isEmpty() ? serverErrorName(r.error) : r.message) + "\n\nRefresh the status to see what is left.");
+			self->afterFailure("Delete failed", self->m_online->friendlyMessage(r) + "\n\nRefresh the status to see what is left.");
 			return;
 		}
 		ProjectDocument& doc = self->m_session->document();

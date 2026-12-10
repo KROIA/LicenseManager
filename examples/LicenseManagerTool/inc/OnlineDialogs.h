@@ -21,12 +21,14 @@ namespace OnlineTexts
 	QString freeSeat();
 }
 
-// Confirms the folder server/cloudflare before any script runs (spec 15).
+// Advanced override: the folder server/cloudflare to run the scripts from instead of the embedded ones. The full path is
+// confirmed here. Result UseBuiltIn: go back to the embedded scripts.
 class ScriptsFolderDialog : public QDialog
 {
 	Q_OBJECT
 public:
 	ScriptsFolderDialog(const QString& candidate, QWidget* parent = nullptr);
+	static const int UseBuiltIn = 2;
 	QString path() const;
 
 private:

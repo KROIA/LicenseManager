@@ -27,7 +27,7 @@ namespace LicenseTool
 		wranglerFailed,   // script: wrangler_failed (also unknown codes)
 		nodeMissing,
 		scriptsMissing,
-		scriptsNotConfirmed,   // a scripts folder was found automatically but is not confirmed (setScriptsRoot)
+		toolsMissing,     // <root>/node_modules/wrangler is not installed: runInstall() fetches it
 		startFailed,      // the process did not start or crashed
 		timeout,
 		canceled,
@@ -60,11 +60,24 @@ namespace LicenseTool
 		explicit ServerAdmin(QObject* parent = nullptr);
 		~ServerAdmin() override;
 
-		// The folder `server/cloudflare`. Setting it is the confirmation: without it nothing is run (an
-		// automatically found folder, autoScriptsRoot(), has to be confirmed by the user first).
+		// Optional override (a developer's own `server/cloudflare`); the caller has confirmed it. "" = the scripts embedded
+		// in the exe, extracted to serverDir() and verified before every job.
 		void setScriptsRoot(const QString& dir) { m_scriptsRoot = dir; }
 		QString scriptsRoot() const { return m_scriptsRoot; }
-		// "" = node from PATH.
+		// Where the embedded scripts are extracted (default defaultServerDir()). The folder is stable (no version in the
+		// path): the scripts keep their state inside it (instances/, .wrangler/, node_modules/), only the embedded files
+		// are replaced when they differ.
+		void setServerDir(const QString& dir) { m_serverDir = dir; }
+		QString serverDir() const { return m_serverDir; }
+		static QString defaultServerDir();   // GenericDataLocation (%LOCALAPPDATA%)/LicenseManagerTool/server
+		// Copies every file of `source` (":/server" or a folder) into `dest`; a file that is missing or differs in size
+		// or SHA-256 is rewritten, other files in dest are left alone. False + error when a file cannot be written.
+		static bool extractServer(const QString& dest, QString* error, const QString& source = ":/server");
+		// The folder that runs the jobs: the override or serverDir() after extraction. "" and a message on failure.
+		QString effectiveRoot(QString* error = nullptr) const;
+		// <root>/node_modules/wrangler/bin/wrangler.js exists.
+		bool toolsInstalled() const;
+		// "" = automatic: the configured path, <application folder>/node/node.exe, node on the PATH.
 		void setNodePath(const QString& path) { m_nodePath = path; }
 		void setTimeoutMs(int ms) { m_timeoutMs = ms; }   // per call, default 300000 (the script's worst case is about 240 s)
 		// Set up and delete: the scripts have their own timeouts, so this is only a safety net (default 45 minutes). When it
@@ -74,10 +87,11 @@ namespace LicenseTool
 		// Folder `server/cloudflare`, searched from startDir upwards (at most 4 levels) and accepted only where
 		// scripts/license.mjs and package.json exist; "" if none. No search of the current directory.
 		static QString findScriptsRoot(const QString& startDir);
-		// findScriptsRoot(application folder): a candidate for the UI to show and ask the user to confirm.
-		QString autoScriptsRoot() const;
 		// Estimated length of the command line of the given arguments (quotes count twice).
 		static int commandLineLength(const QStringList& args);
+		// npm.cmd next to the node found by resolveNode(); "" and a message when not found.
+		QString resolveNpm(QString* error = nullptr) const;
+		static QStringList installArguments() { return { "ci", "--no-audit", "--no-fund" }; }
 		// "" and a message when not found.
 		QString resolveNode(QString* error = nullptr) const;
 		QString resolveScriptsRoot(QString* error = nullptr) const;
@@ -99,6 +113,9 @@ namespace LicenseTool
 		quint64 runSetup(const QString& instance, int leaseDays, int maxReleases, const QString& signingKeyPem, const QString& appKeyHex);
 		// setup.mjs --delete --name N --yes --json. Not cancelable. Result: { name, worker, database }.
 		quint64 runDelete(const QString& instance);
+		// `npm ci --no-audit --no-fund` in the root (installs the packages of package-lock.json, wrangler among them). The
+		// output goes to progress(); result: { ok } or an error. Cancelable, 30 minutes at most.
+		quint64 runInstall();
 		// Kills the process; finished() then reports canceled (unless it had already answered). Returns false for an
 		// unknown job and for `add`.
 		bool cancel(quint64 job);
@@ -129,6 +146,7 @@ namespace LicenseTool
 			bool isAdd = false;
 			bool nonCancelable = false;   // add, set up, delete: no cancel, no job object, bounded wait in the destructor
 			bool treeKill = false;        // kill node and its children (taskkill /T) instead of node alone
+			bool rawOutput = false;       // not a script: success is exit code 0, the document is not parsed
 			bool dropping = false;        // the rest of a stderr line that was too long is skipped up to the next line break
 			QHash<QString, QString> secretEnv;   // owned copies of the secrets of this job, wiped when it ends
 			QByteArray errPending;        // stderr after the last line break
@@ -143,6 +161,7 @@ namespace LicenseTool
 			bool noJobObject = false;           // login: the browser it opens must not die with the job
 			bool treeKill = false;
 			int timeoutMs = 0;                  // 0 = m_timeoutMs
+			QString program;                    // not empty: run this program (npm) instead of node <script>; output is not parsed
 			QHash<QString, QString> env;        // secrets for this child only
 		};
 		quint64 start(const QString& script, const QStringList& args, const StartOptions& options = StartOptions());
@@ -154,7 +173,7 @@ namespace LicenseTool
 		void complete(quint64 id);
 		ScriptResult waitFor(quint64 job);
 
-		QString m_scriptsRoot, m_nodePath;
+		QString m_scriptsRoot, m_nodePath, m_serverDir = defaultServerDir();
 		int m_timeoutMs = 300000, m_longTimeoutMs = 900000;
 		quint64 m_next = 1;
 		QHash<quint64, Job*> m_jobs;

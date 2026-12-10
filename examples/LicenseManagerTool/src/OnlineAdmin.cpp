@@ -9,6 +9,7 @@
 #include "Session.h"
 
 #include <QClipboard>
+#include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QMessageBox>
@@ -98,33 +99,91 @@ void OnlineAdmin::projectChanged()
 	emit busyChanged();
 	emit snapshotChanged();
 	emit statusChanged();
-	if (m_session->isOpen() && m_session->document().onlineMode && validScriptsFolder(m_prefs->scriptsRoot))
+	if (m_session->isOpen() && m_session->document().onlineMode)
 		checkStatus(nullptr, false);
+}
+
+QString OnlineAdmin::scriptsRoot() const
+{
+	return m_prefs->scriptsRoot;
+}
+
+void OnlineAdmin::applyPrefs()
+{
+	m_admin.setScriptsRoot(m_prefs->scriptsRoot);
+}
+
+void OnlineAdmin::setScriptsOverride(const QString& dir)
+{
+	m_prefs->scriptsRoot = dir;
+	m_prefs->save();
+	applyPrefs();
+}
+
+QString OnlineAdmin::friendlyMessage(const ScriptResult& r) const
+{
+	if (r.error == ServerError::unknownInstance)
+		return "The server for " + instance() + " is not set up yet. Open the Server page and click Set up.";
+	if (r.error == ServerError::notLoggedIn)
+		return "Log in on the Server page.";
+	if (r.error == ServerError::toolsMissing)
+		return "The Cloudflare tools (wrangler) are not installed. Click \"Refresh status\" on the Server page to install them.";
+	return r.message.isEmpty() ? serverErrorName(r.error) : r.message;
+}
+
+void OnlineAdmin::offerInstall(QWidget* parent)
+{
+	if (m_busy)
+		return;
+	if (!m_prefs->installToolsAllowed)
+	{
+		QMessageBox box(QMessageBox::Question, "Install the Cloudflare tools",
+						"The online functions need the Cloudflare tools (wrangler). Install them now?\n\nThis downloads the packages listed in package-lock.json from the npm registry "
+						"(about 300 MB) into " + QDir::toNativeSeparators(m_admin.effectiveRoot() + "/node_modules") + ".",
+						QMessageBox::Yes | QMessageBox::No, parent);
+		box.setTextFormat(Qt::PlainText);
+		if (box.exec() != QMessageBox::Yes)
+			return;
+		m_prefs->installToolsAllowed = true;
+		m_prefs->save();
+	}
+	m_nonCancelable = false;
+	setBusy(true);
+	m_statusText = "Cloudflare: installing tools...";
+	emit statusChanged();
+	emit progress("Installing the Cloudflare tools (npm ci). This can take a few minutes.");
+	track(m_admin.runInstall(), nullptr, [this](const ScriptResult& r) {
+		if (r.ok())
+			checkStatus(nullptr, false);
+		else
+		{
+			m_statusText = "Cloudflare: tools missing";
+			emit statusChanged();
+			if (r.error != ServerError::canceled)
+				PageUtil::messagePlain(nullptr, QMessageBox::Warning, "Installation failed", friendlyMessage(r) + "\n\nThe log on the Server page shows the output of npm.");
+		}
+	});
 }
 
 bool OnlineAdmin::ensureReady(QWidget* parent)
 {
 	if (m_canned)
 		return false;
-	if (!validScriptsFolder(m_prefs->scriptsRoot))
-	{
-		// Nothing is run before the user confirmed a folder: the scripts are started with this user's rights.
-		ScriptsFolderDialog dlg(m_admin.autoScriptsRoot(), parent);
-		if (dlg.exec() != QDialog::Accepted)
-			return false;
-		m_prefs->scriptsRoot = QFileInfo(dlg.path()).canonicalFilePath();   // absolute and resolved: it never depends on the working directory
-		if (!validScriptsFolder(m_prefs->scriptsRoot))
-		{
-			m_prefs->scriptsRoot.clear();
-			return false;
-		}
-		m_prefs->save();
-	}
-	m_admin.setScriptsRoot(m_prefs->scriptsRoot);
+	applyPrefs();
 	QString error;
 	if (m_admin.resolveNode(&error).isEmpty())
 	{
-		QMessageBox::warning(parent, "Node.js not found", error.isEmpty() ? QString("Node.js was not found. Install Node.js and restart the tool.") : error);
+		QMessageBox::warning(parent, "Node.js not found", error);
+		return false;
+	}
+	if (m_admin.effectiveRoot(&error).isEmpty())
+	{
+		QMessageBox::warning(parent, "Server scripts", error);
+		return false;
+	}
+	if (!m_admin.toolsInstalled())
+	{
+		offerInstall(parent);
 		return false;
 	}
 	return true;
@@ -134,9 +193,17 @@ void OnlineAdmin::checkStatus(QWidget* parent, bool interactive)
 {
 	if (m_canned || m_statusRunning)
 		return;
-	if (interactive ? !ensureReady(parent) : !validScriptsFolder(m_prefs->scriptsRoot))
-		return;
-	m_admin.setScriptsRoot(m_prefs->scriptsRoot);
+	if (interactive)
+	{
+		if (!ensureReady(parent))
+			return;
+	}
+	else
+	{
+		applyPrefs();
+		if (m_admin.resolveNode().isEmpty() || !m_admin.toolsInstalled())   // quietly: nothing is asked or installed without a click
+			return;
+	}
 	m_statusRunning = true;
 	m_statusText = "Cloudflare: checking...";
 	emit statusChanged();
@@ -230,8 +297,8 @@ void OnlineAdmin::acceptStatus(const ScriptResult& r)
 	{
 		m_loggedIn = false;
 		m_statusDoc = QJsonObject();
-		m_statusText = r.error == ServerError::nodeMissing ? "Cloudflare: Node.js missing" : "Cloudflare: error";
-		m_statusDetail = r.message;
+		m_statusText = r.error == ServerError::nodeMissing ? "Cloudflare: Node.js missing" : r.error == ServerError::toolsMissing ? "Cloudflare: tools missing" : "Cloudflare: error";
+		m_statusDetail = friendlyMessage(r);
 	}
 	else
 	{
@@ -239,7 +306,7 @@ void OnlineAdmin::acceptStatus(const ScriptResult& r)
 		m_loggedIn = r.doc.value("loggedIn").toBool();
 		const QString account = r.doc.value("account").toString().left(80);
 		m_statusText = m_loggedIn ? "Cloudflare: " + (account.isEmpty() ? QString("logged in") : account) : "Cloudflare: not logged in";
-		m_statusDetail = m_loggedIn ? QString() : "Use \"Log in\" on the Server page, or run setup-cloudflare.bat in the scripts folder (a browser window opens for the login).";
+		m_statusDetail = m_loggedIn ? QString() : "Log in on the Server page.";
 	}
 	emit statusChanged();
 }

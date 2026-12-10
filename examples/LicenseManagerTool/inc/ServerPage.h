@@ -25,6 +25,7 @@ private:
 	void login();
 	void deploy(bool changeSettings);
 	void deleteServer();
+	void chooseScriptsFolder();
 	void connectionTest();
 	void openDashboard();
 	bool jobBlocked();
@@ -33,7 +34,7 @@ private:
 	Session* m_session;
 	OnlineAdmin* m_online;
 	QLabel *m_login, *m_instance, *m_config, *m_database, *m_deployment, *m_url, *m_deployed, *m_settings, *m_folder, *m_result, *m_modeNote;
-	QPushButton *m_cancelBtn, *m_refreshBtn, *m_loginBtn, *m_setupBtn, *m_settingsBtn, *m_deleteBtn, *m_testBtn, *m_dashBtn;
+	QPushButton *m_cancelBtn, *m_refreshBtn, *m_loginBtn, *m_setupBtn, *m_settingsBtn, *m_deleteBtn, *m_testBtn, *m_dashBtn, *m_folderBtn;
 	QPlainTextEdit* m_log;
 	int m_epoch = 0;
 };

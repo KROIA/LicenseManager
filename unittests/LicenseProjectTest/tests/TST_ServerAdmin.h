@@ -43,7 +43,10 @@ public:
 		ADD_TEST(TST_ServerAdmin::findScriptsRoot);
 		ADD_TEST(TST_ServerAdmin::addThroughFakeScript);
 		ADD_TEST(TST_ServerAdmin::addIsNotLost);
-		ADD_TEST(TST_ServerAdmin::unconfirmedScripts);
+		ADD_TEST(TST_ServerAdmin::extractAndTamper);
+		ADD_TEST(TST_ServerAdmin::toolsMissing);
+		ADD_TEST(TST_ServerAdmin::runInstallCommand);
+		ADD_TEST(TST_ServerAdmin::nodeResolutionOrder);
 		ADD_TEST(TST_ServerAdmin::commandLineLimit);
 		ADD_TEST(TST_ServerAdmin::buildersMatchTheScript);
 		ADD_TEST(TST_ServerAdmin::setupLoginDelete);
@@ -131,6 +134,8 @@ else out({ ok: true, name, url: 'https://' + name + '.fake.workers.dev', databas
 			QDir().mkpath(root + "/scripts");
 			write(root + "/scripts/license.mjs", fakeLicense());
 			write(root + "/scripts/setup.mjs", fakeSetup());
+			QDir().mkpath(root + "/node_modules/wrangler/bin");   // the tools check of every job
+			write(root + "/node_modules/wrangler/bin/wrangler.js", "");
 		}
 		static void write(const QString& path, const char* text)
 		{
@@ -369,16 +374,146 @@ else out({ ok: true, name, url: 'https://' + name + '.fake.workers.dev', databas
 		TEST_ASSERT(SA::findScriptsRoot("").isEmpty());
 	}
 
-	// a folder found automatically is only a candidate: nothing runs until setScriptsRoot
-	TEST_FUNCTION(unconfirmedScripts)
+	static QByteArray readAll(const QString& path)
+	{
+		QFile f(path);
+		return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("<missing>");
+	}
+
+	// the embedded copy (here a folder standing in for ":/server") is verified and restored; other files stay
+	TEST_FUNCTION(extractAndTamper)
 	{
 		TEST_START;
+		QTemporaryDir t;
+		const QString src = t.path() + "/embedded", dst = t.path() + "/out/server";
+		QDir().mkpath(src + "/scripts");
+		QDir().mkpath(src + "/src");
+		Fake::write(src + "/scripts/a.mjs", "console.log(1);");
+		Fake::write(src + "/src/x.js", "export const x = 1;");
+		Fake::write(src + "/package.json", "{}");
+		QString err;
+		TEST_ASSERT_M(SA::extractServer(dst, &err, src), err.toStdString());
+		TEST_ASSERT(readAll(dst + "/scripts/a.mjs") == "console.log(1);" && readAll(dst + "/src/x.js") == "export const x = 1;");
+		// state of the scripts inside the folder survives
+		QDir().mkpath(dst + "/instances/app");
+		Fake::write(dst + "/instances/app/wrangler.toml", "keep");
+		QDir().mkpath(dst + "/node_modules/wrangler");
+		Fake::write(dst + "/node_modules/wrangler/x", "keep");
+		// same size, other content / other size / missing
+		Fake::write(dst + "/scripts/a.mjs", "console.log(2);");
+		Fake::write(dst + "/src/x.js", "tampered and longer");
+		QFile::remove(dst + "/package.json");
+		TEST_ASSERT_M(SA::extractServer(dst, &err, src), err.toStdString());
+		TEST_ASSERT(readAll(dst + "/scripts/a.mjs") == "console.log(1);");
+		TEST_ASSERT(readAll(dst + "/src/x.js") == "export const x = 1;");
+		TEST_ASSERT(readAll(dst + "/package.json") == "{}");
+		TEST_ASSERT(readAll(dst + "/instances/app/wrangler.toml") == "keep" && readAll(dst + "/node_modules/wrangler/x") == "keep");
+		// nothing embedded: an error, not an empty success
+		TEST_ASSERT(!SA::extractServer(t.path() + "/o2", &err, t.path() + "/none") && !err.isEmpty());
+		// the default folder is stable: no version or hash in the path
+		TEST_ASSERT(SA::defaultServerDir().endsWith("/LicenseManagerTool/server"));
+		// without an override the jobs use the extracted folder; this test exe has no resource, so that fails clearly
 		SA a;
-		Result r = a.runLicenseSync("list", "echo", {});
-		const bool candidate = !a.autoScriptsRoot().isEmpty();
-		TEST_ASSERT(r.error == (candidate ? SE::scriptsNotConfirmed : SE::scriptsMissing));
-		TEST_ASSERT(a.runStatusSync().error == r.error && !r.message.isEmpty());
-		TEST_ASSERT(a.scriptsRoot().isEmpty());
+		a.setServerDir(t.path() + "/job");
+		QString e2;
+		TEST_ASSERT(a.effectiveRoot(&e2).isEmpty() && !e2.isEmpty());
+		a.setScriptsRoot(dst);   // an override that is not a scripts folder
+		TEST_ASSERT(a.effectiveRoot(&e2).isEmpty());
+	}
+
+	TEST_FUNCTION(toolsMissing)
+	{
+		TEST_START;
+		if (!haveNode())
+			return;
+		Fake f;
+		SA a;
+		a.setScriptsRoot(f.root);
+		TEST_ASSERT(a.toolsInstalled() && a.runLicenseSync("list", "echo", {}).ok());
+		QFile::remove(f.root + "/node_modules/wrangler/bin/wrangler.js");
+		TEST_ASSERT(!a.toolsInstalled());
+		TEST_ASSERT(a.runLicenseSync("list", "echo", {}).error == SE::toolsMissing);
+		TEST_ASSERT(a.runStatusSync().error == SE::toolsMissing);
+		TEST_ASSERT(SA::installArguments() == QStringList({ "ci", "--no-audit", "--no-fund" }));
+		TEST_ASSERT(SE::toolsMissing != SE::scriptsMissing && serverErrorName(SE::toolsMissing) == "tools_missing");
+	}
+
+	static Result runInstallSync(SA& a)
+	{
+		Result r;
+		QEventLoop l;
+		const quint64 id = a.runInstall();
+		QObject::connect(&a, &SA::finished, &l, [&](quint64 j, const Result& x) {
+			if (j == id)
+			{
+				r = x;
+				l.quit();
+			}
+		});
+		l.exec();
+		return r;
+	}
+
+	// npm ci --no-audit --no-fund in the root, npm.cmd next to the node that is used (a fake one here)
+	TEST_FUNCTION(runInstallCommand)
+	{
+		TEST_START;
+#ifdef Q_OS_WIN
+		Fake f;   // no wrangler needed: the install is what creates it
+		QFile::remove(f.root + "/node_modules/wrangler/bin/wrangler.js");
+		const QString bin = f.tmp.path() + "/bin dir";
+		QDir().mkpath(bin);
+		Fake::write(bin + "/node.exe", "not run");
+		SA a;
+		a.setScriptsRoot(f.root);
+		a.setNodePath(bin + "/node.exe");
+		QString err;
+		TEST_ASSERT(a.resolveNpm(&err).isEmpty() && !err.isEmpty());   // no npm.cmd yet
+		Result bad = runInstallSync(a);
+		TEST_ASSERT(bad.error == SE::nodeMissing);
+		Fake::write(bin + "/npm.cmd", "@echo %* > \"%~dp0args.txt\"\r\n@cd > \"%~dp0cwd.txt\"\r\n@echo progress line 1>&2\r\n@exit /b 0\r\n");
+		TEST_ASSERT(QDir::cleanPath(a.resolveNpm()) == QDir::cleanPath(bin + "/npm.cmd"));
+		QStringList lines;
+		QObject::connect(&a, &SA::progress, &a, [&](quint64, const QString& l) { lines << l; });
+		Result r = runInstallSync(a);
+		TEST_ASSERT_M(r.ok(), r.message.toStdString());
+		TEST_ASSERT(QString(readAll(bin + "/args.txt")).trimmed() == "ci --no-audit --no-fund");
+		TEST_ASSERT(QDir::cleanPath(QString(readAll(bin + "/cwd.txt")).trimmed()) == QDir::cleanPath(f.root));
+		TEST_ASSERT(lines.join("|").contains("progress line"));
+		Fake::write(bin + "/npm.cmd", "@exit /b 3\r\n");
+		Result fail = runInstallSync(a);
+		TEST_ASSERT(!fail.ok() && fail.message.contains("exit code 3"));
+#endif
+	}
+
+	TEST_FUNCTION(nodeResolutionOrder)
+	{
+		TEST_START;
+		QTemporaryDir t;
+		const QString mine = t.path() + "/mynode.exe";
+		Fake::write(mine, "x");
+		SA a;
+		QString err;
+		a.setNodePath(t.path() + "/missing.exe");
+		TEST_ASSERT(a.resolveNode(&err).isEmpty() && err.contains("missing.exe"));   // a configured path wins, also when it is wrong
+		a.setNodePath(mine);
+		TEST_ASSERT(a.resolveNode() == mine);
+		// <application folder>/node/node.exe before the PATH
+		const QString bundledDir = QCoreApplication::applicationDirPath() + "/node";
+		if (!QFileInfo::exists(bundledDir))
+		{
+			QDir().mkpath(bundledDir);
+			Fake::write(bundledDir + "/node.exe", "x");
+			SA b;
+			TEST_ASSERT(QDir::cleanPath(b.resolveNode()) == QDir::cleanPath(bundledDir + "/node.exe"));
+			a.setNodePath(mine);
+			TEST_ASSERT(a.resolveNode() == mine);   // configured still first
+			QDir(bundledDir).removeRecursively();
+		}
+		SA c;
+		const QString onPath = QStandardPaths::findExecutable("node");
+		TEST_ASSERT(c.resolveNode(&err) == onPath);
+		TEST_ASSERT(!onPath.isEmpty() || err.contains("https://nodejs.org"));
 	}
 
 	TEST_FUNCTION(commandLineLimit)

@@ -29,6 +29,10 @@ A user can only use the application if a valid license file is available.
     `openssl@3` via Homebrew).
 * **Qt** (Core module) for JSON and file I/O.
 
+## Download
+
+The installer of the License Management Tool (Windows, per user, with Node.js included) is published on the Releases page of this repository.
+
 ## Features
 * Generating random private keys using openSSL.
 * Generating the public key from a private key.
