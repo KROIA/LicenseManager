@@ -1,4 +1,5 @@
 #include "AntiTamper.h"
+#include "Tpm.h"
 
 #include <chrono>
 #include <string>
@@ -95,11 +96,35 @@ namespace LicenseManager
     }
 
     // --- Clock state ------------------------------------------------------
-    // Record = "LMC1" + int64 LE timestamp + HMAC-SHA256(magic + timestamp).
+    // Record LMC1 = "LMC1" + int64 LE wall + HMAC-SHA256(magic + wall).
+    // Record LMC2 = "LMC2" + int64 wall + uint64 tpmMs + uint32 resetCount + HMAC (TPM fields authenticated).
     namespace
     {
         const std::size_t kRecordSize = 4 + 8 + 32;
+        const std::size_t kRecordSize2 = 4 + 8 + 8 + 4 + 32;
         enum class StoreRead { absent, invalid, valid };
+
+        struct Rec
+        {
+            std::int64_t wall = 0;
+            bool hasTpm = false;
+            std::uint64_t tpmMs = 0;
+            std::uint32_t resetCount = 0;
+        };
+
+        void putLE(std::string& s, std::uint64_t v, int n)
+        {
+            for (int i = 0; i < n; ++i)
+                s.push_back(static_cast<char>((v >> (8 * i)) & 0xFF));
+        }
+
+        std::uint64_t getLE(const std::string& s, std::size_t off, int n)
+        {
+            std::uint64_t v = 0;
+            for (int i = 0; i < n; ++i)
+                v |= static_cast<std::uint64_t>(static_cast<unsigned char>(s[off + i])) << (8 * i);
+            return v;
+        }
 
         std::string hmacKey(const std::string& key)
         {
@@ -111,12 +136,16 @@ namespace LicenseManager
             return std::string(reinterpret_cast<char*>(d), len);
         }
 
-        std::string makeRecord(const std::string& key, std::int64_t t)
+        // LMC1 when !r.hasTpm, else LMC2.
+        std::string makeRecord(const std::string& key, const Rec& r)
         {
-            std::string rec = "LMC1";
-            std::uint64_t v = static_cast<std::uint64_t>(t);
-            for (int i = 0; i < 8; ++i)
-                rec.push_back(static_cast<char>((v >> (8 * i)) & 0xFF));
+            std::string rec = r.hasTpm ? "LMC2" : "LMC1";
+            putLE(rec, static_cast<std::uint64_t>(r.wall), 8);
+            if (r.hasTpm)
+            {
+                putLE(rec, r.tpmMs, 8);
+                putLE(rec, r.resetCount, 4);
+            }
             std::string k = hmacKey(key);
             if (k.empty())
                 return std::string();
@@ -130,25 +159,30 @@ namespace LicenseManager
             return rec;
         }
 
-        bool parseRecord(const std::string& key, const std::string& rec, std::int64_t& t)
+        bool parseRecord(const std::string& key, const std::string& rec, Rec& out)
         {
-            if (rec.size() != kRecordSize)
+            Rec r;
+            if (rec.size() == kRecordSize && rec.compare(0, 4, "LMC1") == 0)
+                r.wall = static_cast<std::int64_t>(getLE(rec, 4, 8));
+            else if (rec.size() == kRecordSize2 && rec.compare(0, 4, "LMC2") == 0)
+            {
+                r.wall = static_cast<std::int64_t>(getLE(rec, 4, 8));
+                r.hasTpm = true;
+                r.tpmMs = getLE(rec, 12, 8);
+                r.resetCount = static_cast<std::uint32_t>(getLE(rec, 20, 4));
+            }
+            else
                 return false;
-            std::uint64_t v = 0;
-            for (int i = 0; i < 8; ++i)
-                v |= static_cast<std::uint64_t>(static_cast<unsigned char>(rec[4 + i])) << (8 * i);
-            std::string expected = makeRecord(key, static_cast<std::int64_t>(v));
-            if (rec.compare(0, 4, "LMC1") != 0)
+            std::string expected = makeRecord(key, r);
+            if (expected.size() != rec.size())
                 return false;
-            if (expected.size() != kRecordSize)
+            if (CRYPTO_memcmp(expected.data(), rec.data(), rec.size()) != 0)
                 return false;
-            if (CRYPTO_memcmp(expected.data(), rec.data(), kRecordSize) != 0)
-                return false;
-            t = static_cast<std::int64_t>(v);
+            out = r;
             return true;
         }
 
-        StoreRead readFileStore(const AntiTamper::ClockState& st, std::int64_t& t)
+        StoreRead readFileStore(const AntiTamper::ClockState& st, Rec& t)
         {
             if (st.filePath.empty())
                 return StoreRead::absent;
@@ -180,7 +214,7 @@ namespace LicenseManager
             return QString::fromUtf8(s.c_str()).toStdWString();
         }
 
-        StoreRead readRegStore(const AntiTamper::ClockState& st, std::int64_t& t)
+        StoreRead readRegStore(const AntiTamper::ClockState& st, Rec& t)
         {
             if (st.registryPath.empty())
                 return StoreRead::absent;
@@ -212,15 +246,22 @@ namespace LicenseManager
             RegCloseKey(h);
         }
 #else
-        StoreRead readRegStore(const AntiTamper::ClockState&, std::int64_t&) { return StoreRead::absent; }
+        StoreRead readRegStore(const AntiTamper::ClockState&, Rec&) { return StoreRead::absent; }
         void writeRegStore(const AntiTamper::ClockState&, const std::string&) {}
 #endif
 
-        // false (nothing written) if the record cannot be authenticated.
-        bool writeAll(const AntiTamper::ClockState& st, std::int64_t t)
+        // Reads the TPM clock if the state opted in; false = write a plain LMC1 record.
+        bool tpmNow(const AntiTamper::ClockState& st, Rec& r)
         {
-            std::string rec = makeRecord(st.key, t);
-            if (rec.size() != kRecordSize)
+            r.hasTpm = st.useTpmClock && Tpm::readClock(r.tpmMs, r.resetCount);
+            return r.hasTpm;
+        }
+
+        // false (nothing written) if the record cannot be authenticated.
+        bool writeAll(const AntiTamper::ClockState& st, const Rec& r)
+        {
+            std::string rec = makeRecord(st.key, r);
+            if (rec.empty())
                 return false;
             writeFileStore(st, rec);
             writeRegStore(st, rec);
@@ -234,7 +275,7 @@ namespace LicenseManager
         std::int64_t mark = 0;
         bool anyValid = false, anyInvalid = false;
         StoreRead results[2];
-        std::int64_t values[2] = { 0, 0 };
+        Rec values[2];
         results[0] = readFileStore(state, values[0]);
         results[1] = readRegStore(state, values[1]);
         for (int i = 0; i < 2; ++i)
@@ -242,14 +283,26 @@ namespace LicenseManager
             if (results[i] == StoreRead::valid)
             {
                 anyValid = true;
-                if (values[i] > mark)
-                    mark = values[i];
+                if (values[i].wall > mark)
+                    mark = values[i].wall;
             }
             else if (results[i] == StoreRead::invalid)
                 anyInvalid = true;
         }
         if (anyInvalid && !anyValid)
             return ClockResult::tampered;
+
+        // Opt-in TPM clock: a valid LMC2 record anchors a floor that a replayed old state cannot undo.
+        Rec nowTpm;
+        if (tpmNow(state, nowTpm))
+            for (int i = 0; i < 2; ++i)
+                if (results[i] == StoreRead::valid && values[i].hasTpm)
+                {
+                    std::int64_t f = tpmClockFloor(values[i].wall, values[i].tpmMs, values[i].resetCount,
+                                                   nowTpm.tpmMs, nowTpm.resetCount);
+                    if (f > mark)
+                        mark = f;
+                }
 
         if (floorUnix > mark)
             mark = floorUnix;
@@ -262,7 +315,8 @@ namespace LicenseManager
         }
 
         std::int64_t effective = nowUnix > mark ? nowUnix : mark;
-        if (!writeAll(state, effective))
+        nowTpm.wall = effective;
+        if (!writeAll(state, nowTpm))
             return ClockResult::tampered;
         if (effectiveUnix)
             *effectiveUnix = effective;
@@ -282,7 +336,19 @@ namespace LicenseManager
 
     void AntiTamper::setTrustedTime(const ClockState& state, std::int64_t trustedUnix)
     {
-        writeAll(state, trustedUnix);
+        Rec r;
+        tpmNow(state, r);
+        r.wall = trustedUnix;
+        writeAll(state, r);
+    }
+
+    std::int64_t AntiTamper::tpmClockFloor(std::int64_t anchorWall, std::uint64_t anchorMs, std::uint32_t anchorReset,
+                                           std::uint64_t nowMs, std::uint32_t nowReset)
+    {
+        if (anchorWall <= 0 || nowReset < anchorReset || nowMs < anchorMs)
+            return 0;
+        // seconds first: no overflow for any realistic TPM uptime
+        return anchorWall + static_cast<std::int64_t>((nowMs - anchorMs) / 1000 * (100 - tpmClockSlackPercent) / 100);
     }
 
     bool AntiTamper::checkAndRecordTime(const std::string& stateFilePath,

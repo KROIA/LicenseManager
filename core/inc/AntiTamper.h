@@ -48,12 +48,28 @@ namespace LicenseManager
             std::string filePath;      // "" = no file store
             std::string registryPath;  // key path under HKCU, e.g. "Software\\MyCompany\\MyApp"; "" = none (Windows only)
             std::string key;           // secret mixed into the HMAC, e.g. HardwareId::generateMachineKey()
+            // Opt-in: also anchor the mark to the TPM 2.0 clock (Tpm::readClock), so replaying an
+            // older state file / restoring a VM snapshot of it cannot lower the mark. Falls back to
+            // the normal check if the TPM is unreadable or was cleared. Records written with this
+            // flag (LMC2) are read as `tampered` by older library versions.
+            bool useTpmClock = false;
         };
         enum class ClockResult { ok, rolledBack, tampered };
 
         // Clocks may legitimately jump by hours; going back less than this is
         // clamped (see checkClock), so it gains an attacker nothing.
         static constexpr std::int64_t clockToleranceSeconds = 24 * 3600;
+
+        // Share of the TPM-elapsed time that is NOT counted (the TPM clock may run fast).
+        // An attacker gains at most this share of the time the PC was on.
+        static constexpr int tpmClockSlackPercent = 3;
+
+        // Lower bound of "now" derived from a TPM anchor: anchorWall + elapsed TPM time minus
+        // the slack. 0 (unusable, no floor) if the reset counter or the clock went down
+        // (TPM cleared / replaced) or anchorWall <= 0. A normal reboot raises resetCount
+        // and is fine. Pure function.
+        static std::int64_t tpmClockFloor(std::int64_t anchorWall, std::uint64_t anchorMs, std::uint32_t anchorReset,
+                                          std::uint64_t nowMs, std::uint32_t nowReset);
 
         // Checks nowUnix against the stored mark and floorUnix (signed evidence
         // that a time has passed, e.g. a license's issuedAt) and records the new

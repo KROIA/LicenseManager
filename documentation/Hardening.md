@@ -225,6 +225,31 @@ the three-argument one, and a third needs a state file:
 `AntiTamper::setTrustedTime(state, unix)` are the lower-level calls behind this.
 `checkAndRecordTime()` remains as a thin wrapper around `checkClock`.
 
+**Optional: TPM clock anchor (opt-in).** Set `clock.useTpmClock = true;` (default
+`false`). The stores then also hold the machine's TPM 2.0 clock
+(`Tpm::readClock`, TPM2_ReadClock through TBS) next to the wall time, in an
+authenticated `LMC2` record. On the next check, the time the TPM has counted
+since that record gives a lower bound of "now", and the mark is raised to it. The TPM
+clock keeps running while the application is closed and survives reboots (only
+`TPM2_Clear` resets it).
+* It protects against **replaying an old state** (copying back an older state file
+  or registry value) and against **restoring a VM snapshot of the state file**:
+  the TPM clock has moved on, so the mark does not drop.
+* It does **not** protect against deleting **both** stores (no record, no anchor), nor
+  against time that passes while the PC is switched off (the TPM clock only runs
+  while the TPM is powered).
+* Slack: the TPM clock may run fast, so only 97 % of the TPM-elapsed time is
+  counted (`AntiTamper::tpmClockSlackPercent = 3`). An attacker can therefore
+  still gain at most 3 % of the powered-on time. The floor is computed by
+  `AntiTamper::tpmClockFloor`.
+* Fallback: without a TPM, or when the TPM reset counter or clock went down (TPM
+  cleared or replaced), no floor is applied and the normal check runs. A normal
+  reboot raises the reset counter and is **not** a fallback case. If the TPM is
+  unreadable, a plain `LMC1` record is written again.
+* **Downgrade:** an older library version does not know `LMC2` and reads such a
+  store as `tampered`. Only enable the flag when no older build reads the same
+  store. With the flag off, the record format and behaviour are unchanged (`LMC1`).
+
 **Raises the cost of.** Setting the system clock back to before an expiry date, or
 back inside a validity window.
 

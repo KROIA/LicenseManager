@@ -17,5 +17,6 @@
 #include "EncryptedConstant.h"
 #include "HardwareId.h"
 #include "AntiTamper.h"
+#include "Tpm.h"
 #include "LicenseServer.h"
 /// USER_SECTION_END
