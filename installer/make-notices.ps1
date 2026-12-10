@@ -43,8 +43,8 @@ Libraries by the author of this tool (statically linked)
 $line
 AppSettings  https://github.com/KROIA/AppSettings
 Logger       https://github.com/KROIA/Logger     
-These two libraries have the same author as this tool. Their repositories carry no separate license
-file; they are distributed here together with this tool under the terms of LICENSE.txt (MIT).
+These two libraries have the same author as this tool and are licensed under the MIT license;
+the terms are the same as in LICENSE.txt.
 
 $line
 Microsoft Visual C++ runtime (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll)

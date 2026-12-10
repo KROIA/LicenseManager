@@ -179,7 +179,7 @@ namespace LicenseManager
             SECURITY_STATUS st = NCryptOpenStorageProvider(&prov.h, MS_PLATFORM_CRYPTO_PROVIDER, 0);
             if (st != ERROR_SUCCESS)
                 return st;
-            return NCryptOpenKey(prov.h, &key.h, wname(name).c_str(), 0, 0);
+            return NCryptOpenKey(prov.h, &key.h, wname(name).c_str(), 0, NCRYPT_SILENT_FLAG);
         }
 
         // BCRYPT_RSAPUBLIC_BLOB -> DER SubjectPublicKeyInfo
@@ -189,8 +189,9 @@ namespace LicenseManager
                 return std::string();
             BCRYPT_RSAKEY_BLOB hdr;
             std::memcpy(&hdr, blob.data(), sizeof(hdr));
+            const size_t rest = blob.size() - sizeof(hdr);   // no overflow: compare against what is left
             if (hdr.Magic != BCRYPT_RSAPUBLIC_MAGIC || hdr.cbPublicExp == 0 || hdr.cbModulus == 0 ||
-                blob.size() != sizeof(hdr) + static_cast<size_t>(hdr.cbPublicExp) + hdr.cbModulus)
+                hdr.cbPublicExp > rest || hdr.cbModulus != rest - hdr.cbPublicExp)
                 return std::string();
             const unsigned char* e = blob.data() + sizeof(hdr);
             const unsigned char* n = e + hdr.cbPublicExp;
@@ -235,12 +236,21 @@ namespace LicenseManager
         {
             if (!prov.h)
                 return std::string();
-            // Not there: create. Default export policy of the platform provider = not exportable.
-            DWORD bits = 2048;
+            // Not there: create. No export policy (not exportable), decrypt usage only.
+            DWORD bits = 2048, noExport = 0, usage = NCRYPT_ALLOW_DECRYPT_FLAG;
+            auto setProp = [&](LPCWSTR prop, DWORD& v) {
+                const SECURITY_STATUS r = NCryptSetProperty(key.h, prop, reinterpret_cast<PBYTE>(&v), sizeof(v), NCRYPT_PERSIST_FLAG);
+                return r == ERROR_SUCCESS || r == NTE_NOT_SUPPORTED;
+            };
             if (NCryptCreatePersistedKey(prov.h, &key.h, BCRYPT_RSA_ALGORITHM, wname(name).c_str(), 0, 0) != ERROR_SUCCESS ||
                 NCryptSetProperty(key.h, NCRYPT_LENGTH_PROPERTY, reinterpret_cast<PBYTE>(&bits), sizeof(bits), NCRYPT_PERSIST_FLAG) != ERROR_SUCCESS ||
-                NCryptFinalizeKey(key.h, 0) != ERROR_SUCCESS)
+                !setProp(NCRYPT_EXPORT_POLICY_PROPERTY, noExport) || !setProp(NCRYPT_KEY_USAGE_PROPERTY, usage) ||
+                NCryptFinalizeKey(key.h, NCRYPT_SILENT_FLAG) != ERROR_SUCCESS)
+            {
+                if (key.h && NCryptDeleteKey(key.h, 0) == ERROR_SUCCESS)   // no half-made key left behind
+                    key.h = 0;
                 return std::string();
+            }
         }
         DWORD size = 0;
         if (NCryptExportKey(key.h, 0, BCRYPT_RSAPUBLIC_BLOB, nullptr, nullptr, 0, &size, 0) != ERROR_SUCCESS || size == 0 || size > 1024)
@@ -280,7 +290,7 @@ namespace LicenseManager
         DWORD got = 0;
         const SECURITY_STATUS st = NCryptDecrypt(key.h, reinterpret_cast<PBYTE>(const_cast<char*>(ct.data())),
                                                  static_cast<DWORD>(ct.size()), &pad, buf, sizeof(buf), &got,
-                                                 NCRYPT_PAD_OAEP_FLAG);
+                                                 NCRYPT_PAD_OAEP_FLAG | NCRYPT_SILENT_FLAG);
         if (st == ERROR_SUCCESS && got > 0 && got <= sizeof(buf))
             pt.assign(reinterpret_cast<char*>(buf), got);
         OPENSSL_cleanse(buf, sizeof(buf));

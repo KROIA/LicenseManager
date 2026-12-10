@@ -373,7 +373,9 @@ a hardware change needs a new license.
 ---
 ### TPM key binding (opt-in)
 
-Layer 10's machine key is derived from public-ish identifiers, so an attacker who spoofs them can unwrap the key. With a TPM 2.0 the application key can instead be wrapped for a key that never leaves the TPM (LM-29). It is opt-in per license; nothing changes for licenses without it, and their payload stays byte-identical.
+Layer 10's machine key is derived from public-ish identifiers, so an attacker who spoofs them can unwrap the key. With a TPM 2.0 the application key can additionally be wrapped for a key that lives in the TPM (LM-29). It is opt-in per license; nothing changes for licenses without it, and their payload stays byte-identical.
+
+**The TPM binding adds to the node lock, it never replaces it.** The key is not attested: nothing proves that an LMREQ2 key was created inside a TPM, so a customer who controls the key creation can generate a software RSA key and import it under the same name into the TPM of many PCs. The hardware id is therefore always compared. A TPM binding is never weaker than the node lock, but against a customer who controls the key creation it is not stronger either. Both policies need a non-empty hardware id (`wrapAppKeyTpm` and `signLicense` refuse without one; a loaded file with TPM fields but no hardware id is `malformed`).
 
 **How to opt in.**
 
@@ -384,18 +386,18 @@ std::string req = HW::makeLicenseRequestTpm(components, salt);
 // Vendor
 std::string hw, mk, keyName, keyDer;
 HW::parseLicenseRequest(req, hw, mk, keyName, keyDer);        // keyName empty: request has no TPM key
-license.setHardwareId(hw);
-license.wrapAppKey(appKey, mk);                                // optional with preferred
+license.setHardwareId(hw);                                     // required for both policies
+license.wrapAppKey(appKey, mk);                                // optional with preferred, refused with required
 license.wrapAppKeyTpm(appKey, keyName, keyDer, License::TpmPolicy::preferred);   // or required
 license.signLicense(privateKey);
 ```
 
 No application change is needed: `check()` and `deriveSecret()` read the key name from the signed license and try the TPM themselves.
 
-* The key lives in the user scope of the Microsoft Platform Crypto Provider, RSA-2048, not exportable, decryption RSA-OAEP-SHA256.
-* A TPM result only counts if `sha256("LMTPM1\x1e" + plaintext)` equals the signed `tpmCommit`, so a hooked CNG that returns fake success does not help.
-* `preferred`: when the TPM decrypts, the hardware id compare is skipped (the customer may change hardware); otherwise the normal hardware id compare applies. `deriveSecret` uses the TPM first, then the machine-wrapped key.
-* `required`: the license must be used on the TPM that holds the key. Without it `check()` returns `tpmRequired`, `deriveSecret()` returns `""`. A `required` license never carries the machine-wrapped `wrappedKey` (that would let a spoofed hardware id bypass the TPM).
+* The key lives in the user scope of the Microsoft Platform Crypto Provider, RSA-2048, no export policy, decrypt usage only; decryption is RSA-OAEP-SHA256.
+* The TPM plaintext is `appKey || r` with a random 16-byte `r` per license, and the license stores `tpmCommit = sha256("LMTPM2\x1e" || r || appKey)`. A TPM result only counts if it matches. A hooked CNG that returns an extracted application key therefore does not pass on other licenses: the crack is tied to the one license id it was extracted from, and that license can be revoked. `deriveSecret` uses only `appKey`.
+* `required`: `check()` needs the TPM decryption to succeed (otherwise `tpmRequired`) AND the normal hardware id compare (otherwise `wrongMachine`). A `required` license never carries the machine-wrapped `wrappedKey`; `deriveSecret()` returns `""` without the TPM.
+* `preferred`: `check()` is the normal hardware id compare. `deriveSecret()` prefers the TPM-unwrapped key and falls back to the machine-wrapped `wrappedKey`.
 * Damaged TPM fields give `malformed`.
 
 **Risks and costs.**
@@ -404,6 +406,7 @@ No application change is needed: `check()` and `deriveSecret()` read the key nam
 * A cloned or snapshotted VM with a virtual TPM clones the key; a copied profile on the same machine does not.
 * User scope: another Windows user on the same PC does not have the key (use `preferred` there).
 * Key creation can take seconds; call `makeLicenseRequestTpm` off the UI thread.
+* Every `check()` of a `required` license and every `deriveSecret()` of a TPM-bound license runs a TPM decryption of roughly 50-500 ms. Cache the result in the application instead of calling it on every use.
 * Does not stop patching the application or dumping the unwrapped key from memory; it only raises the cost of the offline copy/spoof attack.
 
 ---

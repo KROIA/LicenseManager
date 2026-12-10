@@ -390,6 +390,7 @@ namespace LicenseManager
 				ok = ok && m_tpmPolicy != TpmPolicy::none && Tpm::isValidKeyName(m_tpmKey) &&
 					 isHex64(m_tpmPub) && isHex64(m_tpmCommit) &&
 					 base64_decode(m_tpmWrapped).size() == 256 && base64_encode(base64_decode(m_tpmWrapped)) == m_tpmWrapped &&
+					 !m_hardwareId.empty() &&   // TPM binding adds to the node lock, never replaces it
 					 !(m_tpmPolicy == TpmPolicy::required && !m_wrappedKey.empty());
 				m_tpmMalformed = !ok;
 			}
@@ -440,23 +441,23 @@ namespace LicenseManager
 		if (m_tpmMalformed)
 			return VerificationResult::malformed;
 
-		// 2) TPM key (opt-in), then node-lock: if the license is bound to a machine it must match the
-		//    one we are running on. Fail closed when no fingerprint was supplied.
-		//    tpmOk: the TPM decrypts the wrapped key AND the result matches the signed commitment
-		//    (a hooked CNG returning fake success cannot produce the key).
-		bool tpmOk = false;
-		if (m_tpmPolicy != TpmPolicy::none)
+		// 2) TPM key (opt-in) ADDS to the node-lock, it never replaces it: keys are not attested, so a
+		//    software key imported into many TPMs would otherwise bypass the hardware id.
+		//    required: the TPM must decrypt the wrapped key AND the result must match the signed commitment.
+		//    preferred: nothing to check here (the TPM only matters for deriveSecret).
+		if (m_tpmPolicy == TpmPolicy::required)
 		{
 			std::string appKey;
-			tpmOk = tpmDecrypt(appKey);
+			const bool tpmOk = tpmDecrypt(appKey);
 			OPENSSL_cleanse(&appKey[0], appKey.size());
-			if (!tpmOk && m_tpmPolicy == TpmPolicy::required)
+			if (!tpmOk)
 				return VerificationResult::tpmRequired;
 		}
-		if (isNodeLocked() && !(tpmOk && m_tpmPolicy == TpmPolicy::preferred))
+		// Node-lock: if the license is bound to a machine it must match the one we are running on.
+		// Fail closed when no fingerprint was supplied.
+		if (isNodeLocked())
 		{
-			if (m_tpmPolicy != TpmPolicy::required &&
-				(currentHardwareId.empty() || currentHardwareId != m_hardwareId))
+			if (currentHardwareId.empty() || currentHardwareId != m_hardwareId)
 				return VerificationResult::wrongMachine;
 		}
 
@@ -543,7 +544,7 @@ namespace LicenseManager
 		std::string appKey;
 		if (m_tpmPolicy != TpmPolicy::none)
 		{
-			// TPM first: the plaintext is the application key, same result as the machine path.
+			// TPM first: the plaintext carries the application key, same result as the machine path.
 			const bool ok = tpmDecrypt(appKey);
 			std::string out = ok ? sha256_hex(appKey + "\x1e" + context) : std::string();
 			OPENSSL_cleanse(&appKey[0], appKey.size());
@@ -739,8 +740,16 @@ namespace LicenseManager
 	{
 		std::string appKey;
 		if (policy == TpmPolicy::none || !Tpm::isValidKeyName(tpmKeyName) || !Tpm::isValidPublicKey(tpmPublicKeyDer) ||
-			!hex_to_bytes(appKeyHex, appKey) || appKey.empty() || appKey.size() > 190)
+			m_hardwareId.empty() || !hex_to_bytes(appKeyHex, appKey) || appKey.empty() || appKey.size() > 190 - 16)
 			return false;
+		// Plaintext = appKey || r. r is random per license: a hooked decrypt that returns an extracted
+		// app key then only passes the commitment of the license it was extracted from.
+		unsigned char r[16];
+		if (RAND_bytes(r, sizeof(r)) != 1)
+			return false;
+		const std::string rs((const char*)r, sizeof(r));
+		OPENSSL_cleanse(r, sizeof(r));
+		const std::string plain = appKey + rs;
 		const unsigned char* p = (const unsigned char*)tpmPublicKeyDer.data();
 		EVP_PKEY* pkey = d2i_PUBKEY(nullptr, &p, (long)tpmPublicKeyDer.size());
 		EVP_PKEY_CTX* ctx = pkey ? EVP_PKEY_CTX_new(pkey, nullptr) : nullptr;
@@ -750,13 +759,14 @@ namespace LicenseManager
 			EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING) == 1 &&
 			EVP_PKEY_CTX_set_rsa_oaep_md(ctx, EVP_sha256()) == 1 &&
 			EVP_PKEY_CTX_set_rsa_mgf1_md(ctx, EVP_sha256()) == 1 &&
-			EVP_PKEY_encrypt(ctx, (unsigned char*)ct.data(), &ctLen, (const unsigned char*)appKey.data(), appKey.size()) == 1 &&
+			EVP_PKEY_encrypt(ctx, (unsigned char*)ct.data(), &ctLen, (const unsigned char*)plain.data(), plain.size()) == 1 &&
 			ctLen == 256;
 		EVP_PKEY_CTX_free(ctx);
 		EVP_PKEY_free(pkey);
 		ERR_clear_error();
-		const std::string commit = sha256_hex("LMTPM1\x1e" + appKey);
+		const std::string commit = sha256_hex("LMTPM2\x1e" + rs + appKey);
 		OPENSSL_cleanse(&appKey[0], appKey.size());
+		OPENSSL_cleanse(const_cast<char*>(plain.data()), plain.size());
 		if (!ok || commit.empty())
 			return false;
 		m_signedPayload.clear();
@@ -777,11 +787,17 @@ namespace LicenseManager
 		std::string pt;
 		if (!Tpm::decrypt(m_tpmKey, base64_decode(m_tpmWrapped), pt))
 			return false;
-		const std::string commit = sha256_hex("LMTPM1\x1e" + pt);
-		const bool ok = commit.size() == m_tpmCommit.size() &&
-						CRYPTO_memcmp(commit.data(), m_tpmCommit.data(), commit.size()) == 0;
-		if (ok)
-			appKey = pt;
+		bool ok = false;
+		if (pt.size() > 16)
+		{
+			const std::string key = pt.substr(0, pt.size() - 16), r = pt.substr(pt.size() - 16);
+			const std::string commit = sha256_hex("LMTPM2\x1e" + r + key);
+			ok = commit.size() == m_tpmCommit.size() &&
+				 CRYPTO_memcmp(commit.data(), m_tpmCommit.data(), commit.size()) == 0;
+			if (ok)
+				appKey = key;
+			OPENSSL_cleanse(const_cast<char*>(key.data()), key.size());
+		}
 		OPENSSL_cleanse(&pt[0], pt.size());
 		return ok;
 	}
@@ -826,6 +842,8 @@ namespace LicenseManager
 	{
 		if(m_schema != 2 && m_schema != 3)
 			return false;
+		if(m_tpmPolicy != TpmPolicy::none && m_hardwareId.empty())
+			return false;   // a TPM binding needs the node lock (it would load as malformed)
 		EVP_PKEY* privKey = load_private_key_from_string(privateKey);
 		if(!privKey)
 			return false;
