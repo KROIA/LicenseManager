@@ -8,6 +8,7 @@
 #include <QRadioButton>
 #include <QRegularExpression>
 #include <QSpinBox>
+#include <QTableWidget>
 
 /*
     GUI tests of the "New license" dialog per check profile (LM-33 / LM-35): which controls the profile hides,
@@ -33,6 +34,11 @@ public:
 		ADD_TEST(TST_GuiNewLicense::issueCollectsTheInput);
 		ADD_TEST(TST_GuiNewLicense::valuesEditorStoresEnabledOnly);
 		ADD_TEST(TST_GuiNewLicense::deliveryTextDialog);
+		ADD_TEST(TST_GuiNewLicense::pcCheckboxSwapsWidgets);
+		ADD_TEST(TST_GuiNewLicense::pcLineImport);
+		ADD_TEST(TST_GuiNewLicense::pcAddDisabledAt250);
+		ADD_TEST(TST_GuiNewLicense::pcIssueThroughDialog);
+		ADD_TEST(TST_GuiNewLicense::pcReissueWarning);
 	}
 
 private:
@@ -50,6 +56,15 @@ private:
 		t.seats = seats;
 		t.validDays = days;
 		return t;
+	}
+
+	static QString pcCode(const Doc& d, const char* pc)
+	{
+		return QString::fromStdString(GuiTest::HW::makeLicenseRequest(static_cast<std::uint32_t>(d.hardwareComponents), d.hardwareSalt.toStdString() + "-" + pc));
+	}
+	static std::string pcHw(const Doc& d, const char* pc)
+	{
+		return GuiTest::HW::generate(static_cast<std::uint32_t>(d.hardwareComponents), d.hardwareSalt.toStdString() + "-" + pc);
 	}
 
 	TEST_FUNCTION(bindingOptional)
@@ -159,7 +174,7 @@ private:
 		TEST_ASSERT(!ok(dlg)->isEnabled() && text(&dlg, "newRequestInfo").startsWith("Only spaces"));
 		// a bare hardware id is accepted, without a wrapped key
 		req->clear();
-		TEST_ASSERT(G::type(req, QString::fromStdString(HW::generate(static_cast<std::uint32_t>(d.hardwareComponents), d.hardwareSalt.toStdString()))));
+		TEST_ASSERT(G::type(req, QString::fromStdString(GuiTest::HW::generate(static_cast<std::uint32_t>(d.hardwareComponents), d.hardwareSalt.toStdString()))));
 		TEST_ASSERT(ok(dlg)->isEnabled() && text(&dlg, "newRequestInfo").contains("no wrapped key"));
 	}
 
@@ -372,6 +387,160 @@ private:
 		DeliveryTextDialog dlg(d, rec);
 		TEST_ASSERT(get<QPlainTextEdit>(dlg, "deliveryEdit")->toPlainText() == "Custom {seats}");
 		TEST_ASSERT(dlg.storedText() == "Custom {seats}");
+	}
+
+	TEST_FUNCTION(pcCheckboxSwapsWidgets)
+	{
+		TEST_START;
+		using namespace GuiTest;
+		Doc d = baseDoc(false);
+		NewLicenseDialog dlg(d, QString(), QString());
+		TEST_ASSERT(present(dlg));
+		TEST_ASSERT(shown(dlg, "newBindPcs") && !get<QCheckBox>(dlg, "newBindPcs")->isChecked());
+		TEST_ASSERT(shown(dlg, "newRequest") && shown(dlg, "newBind") && !shown(dlg, "newPcs"));
+		TEST_ASSERT(G::click(get<QCheckBox>(dlg, "newBindPcs")));
+		TEST_ASSERT(shown(dlg, "newPcs") && !shown(dlg, "newRequest") && !shown(dlg, "newBind") && !shown(dlg, "newUnbound") && !shown(dlg, "newRequestInfo"));
+		TEST_ASSERT(!shown(dlg, "newSeats"));
+		TEST_ASSERT(!ok(dlg)->isEnabled());   // no PC yet
+		TEST_ASSERT(dlg.issue().pcs.isEmpty() && !dlg.issue().bind);
+		TEST_ASSERT(G::click(get<QCheckBox>(dlg, "newBindPcs")));
+		TEST_ASSERT(!shown(dlg, "newPcs") && shown(dlg, "newRequest") && shown(dlg, "newBind"));
+
+		// binding off or a required TPM key: no PC list; online licenses: hidden for now
+		Doc off = baseDoc(false);
+		off.checks.binding = "off";
+		NewLicenseDialog dOff(off, QString(), QString());
+		TEST_ASSERT(present(dOff) && !shown(dOff, "newBindPcs"));
+		Doc tpm = baseDoc(false);
+		tpm.checks.tpmKey = "required";
+		NewLicenseDialog dTpm(tpm, QString(), QString());
+		TEST_ASSERT(present(dTpm) && !shown(dTpm, "newBindPcs"));
+		Doc both = baseDoc(true);
+		NewLicenseDialog dBoth(both, QString(), QString());
+		TEST_ASSERT(present(dBoth));
+		TEST_ASSERT(G::click(get<QCheckBox>(dBoth, "newBindPcs")));
+		get<QComboBox>(dBoth, "newKind")->setCurrentIndex(get<QComboBox>(dBoth, "newKind")->findData("online"));
+		TEST_ASSERT(!shown(dBoth, "newBindPcs") && !shown(dBoth, "newPcs") && ok(dBoth)->isEnabled());
+	}
+
+	TEST_FUNCTION(pcLineImport)
+	{
+		TEST_START;
+		using namespace GuiTest;
+		Doc d = baseDoc(false);
+		NewLicenseDialog dlg(d, QString(), QString());
+		TEST_ASSERT(present(dlg));
+		TEST_ASSERT(G::click(get<QCheckBox>(dlg, "newBindPcs")));
+		PcListEditor* ed = get<PcListEditor>(dlg, "newPcs");
+		TEST_ASSERT(ed);
+		QString err = ed->importLines("Office 1;" + pcCode(d, "a") + "\n\n  Office 2\t" + pcCode(d, "b") + "\r\n");
+		TEST_ASSERT(err.isEmpty() && ed->count() == 2 && ok(dlg)->isEnabled());
+		QTableWidget* table = get<QTableWidget>(dlg, "pcTable");
+		TEST_ASSERT(table->rowCount() == 2 && table->item(1, 0)->text() == "Office 2" && table->item(0, 1)->text().size() == 13);
+
+		// a bad line names the line and nothing is added
+		QString bad = pcCode(d, "c");
+		bad[12] = bad[12] == 'A' ? 'B' : 'A';
+		err = ed->importLines("Lab 1;" + pcCode(d, "c") + "\nLab 2;" + bad);
+		TEST_ASSERT(err.startsWith("Line 2:") && err.contains("Lab 2") && ed->count() == 2);
+		err = ed->importLines("no separator here");
+		TEST_ASSERT(err.startsWith("Line 1:") && ed->count() == 2);
+		err = ed->importLines("Office 1;" + pcCode(d, "c"));   // duplicate name
+		TEST_ASSERT(err.startsWith("Line 1:") && err.contains("twice") && ed->count() == 2);
+		const std::size_t n = dlg.issue().pcs.size();
+		TEST_ASSERT(n == 2);
+	}
+
+	TEST_FUNCTION(pcAddDisabledAt250)
+	{
+		TEST_START;
+		using namespace GuiTest;
+		Doc d = baseDoc(false);
+		NewLicenseDialog dlg(d, QString(), QString());
+		TEST_ASSERT(present(dlg));
+		TEST_ASSERT(G::click(get<QCheckBox>(dlg, "newBindPcs")));
+		PcListEditor* ed = get<PcListEditor>(dlg, "newPcs");
+		QString lines;
+		for (int i = 0; i < 249; ++i)
+			lines += QString("pc%1;%2\n").arg(i).arg(i + 1, 64, 16, QChar('0'));
+		TEST_ASSERT(ed->importLines(lines).isEmpty() && ed->count() == 249);
+		QPushButton* add = get<QPushButton>(dlg, "pcAdd");
+		TEST_ASSERT(G::clearAndType(get<QLineEdit>(dlg, "pcName"), "last"));
+		TEST_ASSERT(G::type(get<QPlainTextEdit>(dlg, "pcCode"), pcCode(d, "a")));
+		TEST_ASSERT(add->isEnabled());
+		TEST_ASSERT(G::click(add));
+		TEST_ASSERT(ed->count() == 250 && !add->isEnabled() && add->toolTip().contains("250"));
+		TEST_ASSERT(G::clearAndType(get<QLineEdit>(dlg, "pcName"), "one more"));
+		TEST_ASSERT(G::type(get<QPlainTextEdit>(dlg, "pcCode"), pcCode(d, "b")));
+		TEST_ASSERT(!add->isEnabled() && text(&dlg, "pcInfo").contains("250"));
+		TEST_ASSERT(!ed->importLines("x;" + pcCode(d, "b")).isEmpty() && ed->count() == 250);
+		TEST_ASSERT(ok(dlg)->isEnabled());
+	}
+
+	TEST_FUNCTION(pcIssueThroughDialog)
+	{
+		TEST_START;
+		using namespace GuiTest;
+		Doc d = baseDoc(false);
+		NewLicenseDialog dlg(d, QString(), QString());
+		TEST_ASSERT(present(dlg));
+		TEST_ASSERT(G::click(get<QCheckBox>(dlg, "newBindPcs")));
+		for (const char* pc : { "a", "b" })
+		{
+			TEST_ASSERT(G::clearAndType(get<QLineEdit>(dlg, "pcName"), QString("PC ") + pc));
+			TEST_ASSERT(G::type(get<QPlainTextEdit>(dlg, "pcCode"), pcCode(d, pc)));
+			TEST_ASSERT(text(&dlg, "pcInfo").contains("Ready"));
+			TEST_ASSERT(G::click(get<QPushButton>(dlg, "pcAdd")));
+			TEST_ASSERT(get<QLineEdit>(dlg, "pcName")->text().isEmpty() && get<QPlainTextEdit>(dlg, "pcCode")->toPlainText().isEmpty());
+		}
+		// a typo is shown live and names the PC
+		QString bad = pcCode(d, "c");
+		bad[12] = bad[12] == 'A' ? 'B' : 'A';
+		TEST_ASSERT(G::clearAndType(get<QLineEdit>(dlg, "pcName"), "PC c"));
+		TEST_ASSERT(G::type(get<QPlainTextEdit>(dlg, "pcCode"), bad));
+		TEST_ASSERT(text(&dlg, "pcInfo").contains("typo") && !get<QPushButton>(dlg, "pcAdd")->isEnabled());
+		TEST_ASSERT(ok(dlg)->isEnabled());
+
+		const LicenseTool::IssueResult r = LicenseTool::issueOfflineLicense(d, dlg.issue());
+		TEST_ASSERT(r.ok);
+		LicenseManager::License lic;
+		TEST_ASSERT(lic.loadFromString(r.fileText.toStdString()) && lic.getSchema() == 4 && lic.getSeats().size() == 2);
+		const std::string pub = d.offlineKey.publicPem.toStdString();
+		TEST_ASSERT(lic.check(pub, pcHw(d, "a")) == LicenseManager::License::VerificationResult::valid);
+		TEST_ASSERT(lic.check(pub, pcHw(d, "c")) == LicenseManager::License::VerificationResult::wrongMachine);
+		TEST_ASSERT(d.licenses[0].pcs.size() == 2 && d.licenses[0].pcs[0].name == "PC a");
+	}
+
+	TEST_FUNCTION(pcReissueWarning)
+	{
+		TEST_START;
+		using namespace GuiTest;
+		Doc d = baseDoc(false);
+		LicenseTool::OfflineIssue is;
+		is.pcs.append({ "PC a", pcCode(d, "a"), QString() });
+		is.pcs.append({ "PC b", pcCode(d, "b"), QString() });
+		is.validUntil = "2999-12-31";
+		const LicenseTool::IssueResult r = LicenseTool::issueOfflineLicense(d, is);
+		TEST_ASSERT(r.ok);
+		ReissueDialog dlg(d, d.licenses[0]);
+		TEST_ASSERT(present(dlg));
+		TEST_ASSERT(shown(dlg, "reissuePcs") && !shown(dlg, "reissueRemovedWarning"));
+		TEST_ASSERT(!dlg.changes().setPcs);
+		// rename only: no warning, but a changed list
+		PcListEditor* ed = get<PcListEditor>(dlg, "reissuePcs");
+		TEST_ASSERT(ed->renameRow(0, "Office").isEmpty() && !shown(dlg, "reissueRemovedWarning") && dlg.changes().setPcs);
+		// remove one: the warning names it and the date
+		get<QTableWidget>(dlg, "pcTable")->selectRow(1);
+		TEST_ASSERT(G::click(get<QPushButton>(dlg, "pcRemove")));
+		TEST_ASSERT(shown(dlg, "reissueRemovedWarning"));
+		TEST_ASSERT(text(&dlg, "reissueRemovedWarning").contains("PC b") && text(&dlg, "reissueRemovedWarning").contains("2999-12-31"));
+		const LicenseTool::ReissueChanges ch = dlg.changes();
+		TEST_ASSERT(ch.setPcs && ch.pcs.size() == 1 && ch.pcs[0].requestText.isEmpty() && ch.pcs[0].hardwareId.toStdString() == pcHw(d, "a") && ch.pcs[0].name == "Office");
+		// the list may not become empty
+		get<QTableWidget>(dlg, "pcTable")->selectRow(0);
+		TEST_ASSERT(G::click(get<QPushButton>(dlg, "pcRemove")));
+		auto* buttons = get<QDialogButtonBox>(dlg, "reissueButtons");
+		TEST_ASSERT(!buttons->button(QDialogButtonBox::Ok)->isEnabled());
 	}
 };
 

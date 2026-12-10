@@ -63,7 +63,7 @@ DiagnosticsPage::DiagnosticsPage(Session* session, OnlineAdmin* online, QWidget*
 	cons->addStretch(1);
 	QVBoxLayout* right = new QVBoxLayout;
 	right->addWidget(label("LICENSE FILE CHECK", "h2"));
-	right->addWidget(label("Checks a license file or a cached lease (at most 64 KB) against the keys and definitions of this project.", "muted"));
+	right->addWidget(label("Checks a license file or a cached lease (at most 256 KB) against the keys and definitions of this project.", "muted"));
 	right->addWidget(m_machine);
 	right->addWidget(m_file, 0, Qt::AlignLeft);
 	right->addWidget(m_fileResult);

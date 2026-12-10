@@ -62,6 +62,7 @@ private:
 	void showDetail();
 	void checkFile();
 	void saveFile(const QString& hash);
+	void renamePcOf(const QString& hash);
 	void reissue(const QString& hash, const QString& suggested = QString());
 	void assign(const QString& hash);
 	bool pickCustomer(const QString& current, QString& out);

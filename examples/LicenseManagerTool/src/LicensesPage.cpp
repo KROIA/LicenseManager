@@ -402,7 +402,18 @@ void LicensesPage::showDetail()
 	form->addRow("Template", label(l.templateName.isEmpty() ? "(none)" : l.templateName));
 	form->addRow("Valid", label((l.validFrom.isEmpty() ? "from the start" : "from " + PageUtil::dateOnly(l.validFrom)) + " to " +
 								(l.validUntil.isEmpty() ? "no end" : PageUtil::dateOnly(l.validUntil))));
-	if (offline)
+	if (offline && !l.pcs.isEmpty())
+	{
+		form->addRow("Hardware binding", label(QString("Bound to %1 PCs.").arg(l.pcs.size())));
+		QStringList lines;
+		for (const SeatPc& p : l.pcs)
+			lines << p.name + "  (" + p.hardwareId.left(12) + QChar(0x2026) + ")";
+		QLabel* pcList = label(lines.join("\n"), "mono", false);
+		pcList->setTextInteractionFlags(Qt::NoTextInteraction);
+		pcList->setProperty("testId", "detailPcs");
+		form->addRow("PCs", pcList);
+	}
+	else if (offline)
 		form->addRow("Hardware binding", label(l.hardwareId.isEmpty()
 												   ? "Not bound: works on any PC."
 												   : "Bound to " + l.hardwareId.left(12) + "..., " + (l.wrappedKey ? "application key wrapped for that PC." : "no wrapped key.")));
@@ -421,12 +432,15 @@ void LicensesPage::showDetail()
 	QPushButton* deliveryBtn = new QPushButton("Copy delivery text");
 	QPushButton* editDeliveryBtn = new QPushButton("Edit delivery text...");
 	QPushButton* customerBtn = new QPushButton("Open customer");
+	QPushButton* renamePcBtn = new QPushButton("Rename PC...");
+	renamePcBtn->setToolTip("Renames a PC in this project only; no new file is created.");
 	QPushButton* assignBtn = new QPushButton("Assign to customer...");
 	QPushButton* deleteBtn = new QPushButton("Delete license...");
 	PageUtil::hideUnless(deleteBtn, offline && !l.onServer);
 	PageUtil::hideUnless(reissueBtn, offline && doc.offlineMode);
 	reissueBtn->setEnabled(!l.legacy && !l.licenseId.isEmpty());
 	PageUtil::hideUnless(saveBtn, offline);
+	PageUtil::hideUnless(renamePcBtn, offline && !l.pcs.isEmpty());
 	saveBtn->setEnabled(!l.file.isEmpty());
 	deliveryBtn->setEnabled(!productKey.isEmpty());
 	PageUtil::hideUnless(customerBtn, customer != nullptr);
@@ -434,7 +448,7 @@ void LicensesPage::showDetail()
 	for (QPushButton* b : {copyKey, deliveryBtn, editDeliveryBtn, customerBtn})
 		actions->addWidget(b);
 	QHBoxLayout* actions3 = new QHBoxLayout;
-	for (QPushButton* b : {reissueBtn, saveBtn})
+	for (QPushButton* b : {reissueBtn, saveBtn, renamePcBtn})
 		actions2->addWidget(b);
 	for (QPushButton* b : {assignBtn, deleteBtn})
 		actions3->addWidget(b);
@@ -457,11 +471,13 @@ void LicensesPage::showDetail()
 	editDeliveryBtn->setObjectName("detailEditDelivery");
 	reissueBtn->setObjectName("detailReissue");
 	saveBtn->setObjectName("detailSave");
+	renamePcBtn->setObjectName("detailRenamePc");
 	assignBtn->setObjectName("detailAssign");
 	deleteBtn->setObjectName("detailDelete");
 	keyText->setProperty("testId", "detailKey");
 	note->setProperty("testId", "detailNote");
 	connect(reveal, &QPushButton::clicked, this, [this]() { m_reveal = !m_reveal; showDetail(); });
+	connect(renamePcBtn, &QPushButton::clicked, this, [this, hash]() { renamePcOf(hash); });
 	connect(copyKey, &QPushButton::clicked, this, [=]() {
 		QGuiApplication::clipboard()->setText(productKey);
 		note->setText("Product key copied to the clipboard.");
@@ -707,11 +723,44 @@ void LicensesPage::reissue(const QString& hash, const QString& suggested)
 		{
 			m_session->markChanged();
 			QMessageBox::information(this, "License re-issued", "A new file was created. Save it with \"Save license file...\" and send it to the customer. "
-									 "The old file remains valid until its own end date.");
+									 "The old file remains valid until its own end date." + (r.note.isEmpty() ? QString() : "\n\n" + r.note));
 			return;
 		}
 		QMessageBox::warning(this, "Re-issue failed", r.error);
 	}
+}
+
+void LicensesPage::renamePcOf(const QString& hash)
+{
+	const LicenseRecord* rec = nullptr;
+	for (const LicenseRecord& l : m_session->document().licenses)
+		if (l.hash == hash)
+			rec = &l;
+	if (!rec || rec->pcs.isEmpty())
+		return;
+	QStringList names;
+	for (const SeatPc& p : rec->pcs)
+		names << p.name;
+	bool ok = false;
+	const QString pick = names.size() == 1 ? names.first()
+		: QInputDialog::getItem(this, "Rename PC", "PC:", names, 0, false, &ok);
+	if (names.size() > 1 && !ok)
+		return;
+	const QString current = pick;
+	QString hw;
+	for (const SeatPc& p : rec->pcs)
+		if (p.name == current)
+			hw = p.hardwareId;
+	const QString name = QInputDialog::getText(this, "Rename PC", "New name:", QLineEdit::Normal, current, &ok);
+	if (!ok)
+		return;
+	QString error;
+	if (!renamePc(m_session->document(), hash, hw, name, &error))
+	{
+		QMessageBox::warning(this, "Rename PC", error);
+		return;
+	}
+	m_session->markChanged();
 }
 
 void LicensesPage::saveFile(const QString& hash)

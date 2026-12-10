@@ -4,6 +4,9 @@
 #include "LicenseManager.h"
 #include "ProjectOps.h"
 #include "ProjectStore.h"
+#include "FileCheckReport.h"
+#include <QFile>
+#include <QTemporaryDir>
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -26,6 +29,7 @@ public:
 		ADD_TEST(TST_ProjectPcs::profileRules);
 		ADD_TEST(TST_ProjectPcs::reissueAddRemoveRename);
 		ADD_TEST(TST_ProjectPcs::locksSearchAndFileCheck);
+		ADD_TEST(TST_ProjectPcs::fileCheckAsksForAPc);
 	}
 
 private:
@@ -335,6 +339,23 @@ private:
 		TEST_ASSERT(ok.loaded && ok.result == VR::valid && ok.boundTo == "1 PCs" && ok.keyName == "offline key" && ok.matchedHash == r.hash);
 		LicenseTool::FileCheck other = LicenseTool::checkLicenseFile(d, r.fileText, QString::fromStdString(hwOf("b")));
 		TEST_ASSERT(other.loaded && other.result == VR::wrongMachine);
+	}
+
+	TEST_FUNCTION(fileCheckAsksForAPc)
+	{
+		TEST_START;
+		Doc d = baseDoc();
+		LicenseTool::IssueResult r = LicenseTool::issueOfflineLicense(d, listIssue({ "a", "b" }));
+		TEST_ASSERT(r.ok);
+		QTemporaryDir dir;
+		QFile f(dir.filePath("x.lic"));
+		TEST_ASSERT(f.open(QIODevice::WriteOnly) && f.write(r.fileText.toUtf8()) > 0);
+		f.close();
+		LicenseTool::FileCheckReport none = LicenseTool::checkLicenseFileAt(d, dir.filePath("x.lic"));
+		TEST_ASSERT(none.readable && !none.valid && none.text.contains("Bound to 2 PCs - choose a PC") && none.text.contains("PC a") && !none.text.contains("wrong machine"));
+		LicenseTool::FileCheckReport pcA = LicenseTool::checkLicenseFileAt(d, dir.filePath("x.lic"), QString::fromStdString(hwOf("a")));
+		TEST_ASSERT(pcA.valid);
+		TEST_ASSERT(!LicenseTool::checkLicenseFileAt(d, dir.filePath("x.lic"), QString::fromStdString(hwOf("z"))).valid);
 	}
 };
 

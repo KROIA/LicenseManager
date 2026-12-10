@@ -23,6 +23,7 @@
 
 | Tag | Change |
 |---:|---|
+| ![feature] | Tool: "Bind seats to PCs" in New license. It opens a PC list editor: PC name plus request code, a live check, import of `name;code` lines, rename and remove, max 250. Re-issue edits the list and warns that removed PCs keep the old file until its end date. The license detail shows the PCs and has "Rename PC...". The file check asks which PC to check a shared file against (LM-53). |
 | ![improvement] | Property editor: the Key field only accepts the allowed characters (a-z, 0-9, _ and ., starting with a letter), and every field has a tooltip that explains what it is for (LM-48). |
 | ![bugfix] | No more small window flashing up when saving a property or template or when opening a license: buttons were shown before they had a parent (LM-49). |
 | ![bugfix] | A retired property is no longer passed on to new licenses made from a template; the template keeps its value for when the property is un-retired (LM-50). |

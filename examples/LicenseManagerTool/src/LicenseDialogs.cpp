@@ -1,5 +1,6 @@
 #include "LicenseDialogs.h"
 
+#include "FileCheckReport.h"
 #include "PageUtil.h"
 #include "ProjectOps.h"
 #include "RequestInfo.h"
@@ -8,6 +9,9 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QHBoxLayout>
+#include <QInputDialog>
+#include <QMessageBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
@@ -17,6 +21,7 @@
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QStyle>
+#include <QTableWidget>
 #include <QVBoxLayout>
 
 using namespace LicenseTool;
@@ -94,6 +99,293 @@ QMap<QString, QString> ValuesEditor::values() const
 	return out;
 }
 
+// ---------------------------------------------------------------- PcListEditor
+
+namespace
+{
+	QString shortId(const QString& id) { return id.left(12) + QChar(0x2026); }
+
+	void setLabelStyle(QLabel* l, const char* name)
+	{
+		l->setObjectName(name);
+		l->style()->unpolish(l);
+		l->style()->polish(l);
+	}
+}
+
+PcListEditor::PcListEditor(const ProjectDocument& doc, const QList<SeatPc>& existing, QWidget* parent)
+	: QWidget(parent), m_doc(doc), m_existing(existing)
+{
+	for (const SeatPc& p : existing)
+		m_entries.append({ p.name, p.hardwareId, QString() });
+
+	m_table = PageUtil::makeTable({ "PC name", "Hardware id", "Status" });
+	m_table->setMinimumHeight(110);
+	m_table->setMaximumHeight(200);
+	m_table->setToolTip("The PCs the license is bound to. Each PC runs the license on its own hardware id.");
+	m_name = new QLineEdit;
+	m_name->setMaxLength(64);
+	m_name->setPlaceholderText("PC name (for example: Office 3)");
+	m_name->setToolTip("A name of your own for this PC, 1 to 64 characters, unique in this license. It stays in this project and is not written into the license file.");
+	m_code = new QPlainTextEdit;
+	m_code->setFixedHeight(56);
+	m_code->setPlaceholderText("Paste the request code (LMREQ1:...) or the hardware id of this PC.");
+	m_code->setToolTip("The request code the customer's app created on this PC, or a bare hardware id (then the application key is not wrapped for that PC).");
+	m_info = PageUtil::label(QString(), "muted");
+	m_add = new QPushButton("Add PC");
+	m_import = new QPushButton("Import lines...");
+	m_import->setToolTip("Add many PCs at once: one line per PC, \"name\", a TAB or ';', then the request code.");
+	m_rename = new QPushButton("Rename...");
+	m_remove = new QPushButton("Remove");
+	m_remove->setToolTip("Takes the PC out of the list. A file that was sent earlier keeps working on it until its end date.");
+
+	QHBoxLayout* tableButtons = new QHBoxLayout;
+	tableButtons->addWidget(m_rename);
+	tableButtons->addWidget(m_remove);
+	tableButtons->addStretch(1);
+	QHBoxLayout* addButtons = new QHBoxLayout;
+	addButtons->addWidget(m_add);
+	addButtons->addWidget(m_import);
+	addButtons->addStretch(1);
+	QVBoxLayout* v = new QVBoxLayout(this);
+	v->setContentsMargins(0, 0, 0, 0);
+	v->setSpacing(6);
+	v->addWidget(m_table);
+	v->addLayout(tableButtons);
+	v->addWidget(m_name);
+	v->addWidget(m_code);
+	v->addWidget(m_info);
+	v->addLayout(addButtons);
+
+	m_table->setObjectName("pcTable");
+	m_name->setObjectName("pcName");
+	m_code->setObjectName("pcCode");
+	m_info->setProperty("testId", "pcInfo");
+	m_add->setObjectName("pcAdd");
+	m_import->setObjectName("pcImport");
+	m_rename->setObjectName("pcRename");
+	m_remove->setObjectName("pcRemove");
+
+	connect(m_name, &QLineEdit::textChanged, this, &PcListEditor::refreshInput);
+	connect(m_code, &QPlainTextEdit::textChanged, this, &PcListEditor::refreshInput);
+	connect(m_table, &QTableWidget::itemSelectionChanged, this, [this]() {
+		const bool sel = !m_table->selectedItems().isEmpty();
+		m_rename->setEnabled(sel);
+		m_remove->setEnabled(sel);
+	});
+	connect(m_add, &QPushButton::clicked, this, [this]() {
+		const QString err = addPc(m_name->text(), m_code->toPlainText());
+		if (!err.isEmpty())
+			return;
+		m_name->clear();
+		m_code->clear();
+	});
+	connect(m_remove, &QPushButton::clicked, this, [this]() {
+		if (m_table->currentRow() >= 0)
+			removeRow(m_table->currentRow());
+	});
+	connect(m_rename, &QPushButton::clicked, this, [this]() {
+		const int row = m_table->currentRow();
+		if (row < 0)
+			return;
+		bool ok = false;
+		const QString name = QInputDialog::getText(this, "Rename PC", "New name:", QLineEdit::Normal, m_entries[row].name, &ok);
+		if (!ok)
+			return;
+		const QString err = renameRow(row, name);
+		if (!err.isEmpty())
+			QMessageBox::warning(this, "Rename PC", err);
+	});
+	connect(m_import, &QPushButton::clicked, this, [this]() {
+		QDialog dlg(this);
+		dlg.setWindowTitle("Import PCs");
+		dlg.setMinimumWidth(560);
+		QPlainTextEdit* text = new QPlainTextEdit;
+		text->setPlaceholderText("Office 1;LMREQ1:...\nOffice 2<TAB>LMREQ1:...");
+		QLabel* error = PageUtil::label(QString(), "crit");
+		QDialogButtonBox* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+		QVBoxLayout* dv = new QVBoxLayout(&dlg);
+		dv->addWidget(PageUtil::label("One PC per line: name, a TAB or ';', then the request code or hardware id.", "muted"));
+		dv->addWidget(text);
+		dv->addWidget(error);
+		dv->addWidget(box);
+		connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+		connect(box, &QDialogButtonBox::accepted, &dlg, [&]() {
+			const QString err = importLines(text->toPlainText());
+			if (err.isEmpty())
+				dlg.accept();
+			else
+				error->setText(err);
+		});
+		dlg.exec();
+		text->setPlainText(QString());   // request codes hold machine keys
+	});
+	refreshTable();
+	refreshInput();
+}
+
+PcListEditor::~PcListEditor()
+{
+	m_code->setPlainText(QString());
+	for (Entry& e : m_entries)
+		wipeString(e.requestText);
+}
+
+QList<PcRequest> PcListEditor::requests() const
+{
+	QList<PcRequest> out;
+	for (const Entry& e : m_entries)
+		out.append({ e.name, e.requestText, e.requestText.isEmpty() ? e.hardwareId : QString() });
+	return out;
+}
+
+QString PcListEditor::check(const QList<Entry>& list) const
+{
+	QList<PcRequest> reqs;
+	for (const Entry& e : list)
+		reqs.append({ e.name, e.requestText, e.requestText.isEmpty() ? e.hardwareId : QString() });
+	return validatePcRequests(m_doc, reqs, m_existing);
+}
+
+bool PcListEditor::isValid() const { return !m_entries.isEmpty() && check(m_entries).isEmpty(); }
+
+QStringList PcListEditor::removedNames() const
+{
+	QStringList out;
+	for (const SeatPc& p : m_existing)
+	{
+		bool found = false;
+		for (const Entry& e : m_entries)
+			found = found || (e.requestText.isEmpty() && e.hardwareId == p.hardwareId);
+		if (!found)
+			out << p.name;
+	}
+	return out;
+}
+
+bool PcListEditor::changed() const
+{
+	if (m_entries.size() != m_existing.size())
+		return true;
+	for (int i = 0; i < m_entries.size(); ++i)
+		if (!m_entries[i].requestText.isEmpty() || m_entries[i].hardwareId != m_existing[i].hardwareId || m_entries[i].name != m_existing[i].name)
+			return true;
+	return false;
+}
+
+QString PcListEditor::addPc(const QString& name, const QString& requestText)
+{
+	QList<Entry> list = m_entries;
+	list.append({ name.trimmed(), hardwareIdFromInput(requestText), requestText.trimmed() });
+	if (list.size() > kMaxSeatPcs)
+		return QString("A license holds at most %1 PCs").arg(kMaxSeatPcs);
+	const QString err = check(list);
+	if (!err.isEmpty())
+		return err;
+	m_entries = list;
+	refreshTable();
+	emit edited();
+	return QString();
+}
+
+QString PcListEditor::importLines(const QString& text)
+{
+	QList<Entry> list = m_entries;
+	const QStringList lines = text.split('\n');
+	for (int i = 0; i < lines.size(); ++i)
+	{
+		const QString line = QString(lines[i]).remove('\r');
+		if (line.trimmed().isEmpty())
+			continue;
+		int sep = line.indexOf('\t');
+		if (sep < 0)
+			sep = line.indexOf(';');
+		if (sep < 0)
+			return QString("Line %1: expected the name, a TAB or ';', then the request code").arg(i + 1);
+		const QString code = line.mid(sep + 1).trimmed();
+		list.append({ line.left(sep).trimmed(), hardwareIdFromInput(code), code });
+		const QString err = list.size() > kMaxSeatPcs ? QString("A license holds at most %1 PCs").arg(kMaxSeatPcs) : check(list);
+		if (!err.isEmpty())
+			return QString("Line %1: %2").arg(i + 1).arg(err);
+	}
+	m_entries = list;
+	refreshTable();
+	emit edited();
+	return QString();
+}
+
+QString PcListEditor::renameRow(int row, const QString& nameIn)
+{
+	const QString name = nameIn.trimmed();
+	if (row < 0 || row >= m_entries.size())
+		return "No such PC";
+	if (name.isEmpty() || name.size() > 64)
+		return "The name needs 1 to 64 characters";
+	for (int i = 0; i < m_entries.size(); ++i)
+		if (i != row && m_entries[i].name.compare(name, Qt::CaseInsensitive) == 0)
+			return "Another PC has this name";
+	m_entries[row].name = name;
+	refreshTable();
+	emit edited();
+	return QString();
+}
+
+void PcListEditor::removeRow(int row)
+{
+	if (row < 0 || row >= m_entries.size())
+		return;
+	wipeString(m_entries[row].requestText);
+	m_entries.removeAt(row);
+	refreshTable();
+	emit edited();
+}
+
+void PcListEditor::refreshTable()
+{
+	m_table->setRowCount(m_entries.size());
+	static const QRegularExpression bare(QRegularExpression::anchoredPattern("[0-9a-f]{64}"));
+	for (int i = 0; i < m_entries.size(); ++i)
+	{
+		const Entry& e = m_entries[i];
+		const QString status = e.requestText.isEmpty() ? "in the file" : bare.match(e.requestText).hasMatch() ? "new, bare id (no wrapped key)" : "new";
+		m_table->setItem(i, 0, new QTableWidgetItem(e.name));
+		QTableWidgetItem* id = new QTableWidgetItem(shortId(e.hardwareId));
+		id->setToolTip(e.hardwareId);
+		m_table->setItem(i, 1, id);
+		m_table->setItem(i, 2, new QTableWidgetItem(status));
+	}
+	const bool sel = !m_table->selectedItems().isEmpty();
+	m_rename->setEnabled(sel);
+	m_remove->setEnabled(sel);
+	refreshInput();
+}
+
+void PcListEditor::refreshInput()
+{
+	const bool full = m_entries.size() >= kMaxSeatPcs;
+	const QString name = m_name->text(), code = m_code->toPlainText();
+	QString text;
+	bool bad = false;
+	if (full)
+		text = QString("A license holds at most %1 PCs.").arg(kMaxSeatPcs);
+	else if (name.trimmed().isEmpty() && code.trimmed().isEmpty())
+		text = m_entries.isEmpty() ? "Add at least one PC: its name and request code, or import lines." : QString("%1 PC(s) in the list.").arg(m_entries.size());
+	else
+	{
+		QList<Entry> list = m_entries;
+		list.append({ name.trimmed(), hardwareIdFromInput(code), code.trimmed() });
+		text = check(list);
+		bad = !text.isEmpty();
+		if (!bad)
+			text = "Ready to add.";
+	}
+	m_add->setEnabled(!full && !bad && !(name.trimmed().isEmpty() && code.trimmed().isEmpty()));
+	m_add->setToolTip(full ? QString("A license holds at most %1 PCs").arg(kMaxSeatPcs) : "Adds the PC to the list.");
+	m_import->setEnabled(!full);
+	m_info->setText(text);
+	setLabelStyle(m_info, bad || full ? "crit" : "muted");
+}
+
 // ---------------------------------------------------------------- NewLicenseDialog
 
 NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& customerId, const QString& templateName, QWidget* parent)
@@ -148,6 +440,9 @@ NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& cu
 	m_bind = new QRadioButton("Bind to a machine (request code or hardware id)");
 	m_unbound = new QRadioButton("Not bound (runs on any machine)");
 	m_bind->setChecked(true);
+	m_bindPcs = new QCheckBox("Bind seats to PCs (a list of PCs instead of one machine)");
+	m_bindPcs->setToolTip("The license works on every PC of a list you build here: one request code per PC. Removing a PC later needs a new file; the old file keeps working until its end date.");
+	m_pcs = new PcListEditor(doc);
 	m_unboundWarning = label("Warning: an offline license cannot be revoked. A license that is not bound to a machine can be copied to any PC "
 							 "and keeps working until its end date.", "warn");
 
@@ -173,6 +468,8 @@ NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& cu
 	ol->setContentsMargins(0, 0, 0, 0);
 	ol->setSpacing(8);
 	ol->addWidget(label("Machine binding", "h2"));
+	ol->addWidget(m_bindPcs);
+	ol->addWidget(m_pcs);
 	ol->addWidget(m_bind);
 	ol->addWidget(m_request);
 	ol->addWidget(m_requestInfo);
@@ -219,6 +516,8 @@ NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& cu
 	m_bind->setObjectName("newBind");
 	m_unbound->setObjectName("newUnbound");
 	m_request->setObjectName("newRequest");
+	m_bindPcs->setObjectName("newBindPcs");
+	m_pcs->setObjectName("newPcs");
 	m_buttons->setObjectName("newButtons");
 	m_offlineOnly->setObjectName("newOfflineOnly");
 	m_requestInfo->setProperty("testId", "newRequestInfo");
@@ -230,6 +529,8 @@ NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& cu
 	connect(m_template, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &NewLicenseDialog::applyTemplate);
 	connect(m_request, &QPlainTextEdit::textChanged, this, &NewLicenseDialog::refreshRequest);
 	connect(m_bind, &QRadioButton::toggled, this, &NewLicenseDialog::refreshRequest);
+	connect(m_bindPcs, &QCheckBox::toggled, this, &NewLicenseDialog::refreshRequest);
+	connect(m_pcs, &PcListEditor::edited, this, &NewLicenseDialog::refreshRequest);
 	connect(m_buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
 	connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 	applyKind();
@@ -241,6 +542,12 @@ NewLicenseDialog::~NewLicenseDialog()
 }
 
 bool NewLicenseDialog::isOnline() const { return m_kind->currentData().toString() == "online"; }
+
+// The PC list needs binding, and no TPM key can be required (a seat list has none). Online licenses: not yet.
+bool NewLicenseDialog::usePcs() const
+{
+	return !isOnline() && m_doc.checks.binding != "off" && m_doc.checks.tpmKey != "required" && m_bindPcs->isChecked();
+}
 
 void NewLicenseDialog::prefillDeveloper(const QString& requestText, const QMap<QString, QString>& values)
 {
@@ -320,6 +627,20 @@ void NewLicenseDialog::refreshRequest()
 		m_buttons->button(QDialogButtonBox::Ok)->setEnabled(true);
 		return;
 	}
+	const bool pcs = usePcs();
+	const CheckProfile& checks = m_doc.checks;
+	m_bindPcs->setVisible(checks.binding != "off" && checks.tpmKey != "required");
+	m_pcs->setVisible(pcs);
+	m_bind->setVisible(!pcs && checks.binding != "off");
+	m_unbound->setVisible(!pcs && !(checks.binding == "required" || checks.tpmKey == "required"));
+	m_requestInfo->setVisible(!pcs);
+	if (pcs)
+	{
+		m_request->setVisible(false);
+		m_unboundWarning->setVisible(false);
+		m_buttons->button(QDialogButtonBox::Ok)->setEnabled(m_pcs->isValid());
+		return;
+	}
 	const bool bind = m_bind->isChecked();
 	m_request->setVisible(bind);
 	m_unboundWarning->setVisible(!bind && m_doc.checks.binding != "off");
@@ -353,8 +674,13 @@ OfflineIssue NewLicenseDialog::issue() const
 	OfflineIssue i;
 	i.customerId = m_customer->currentData().toString();
 	i.name = m_name->text().trimmed();
-	i.bind = m_bind->isChecked();
-	i.requestText = i.bind ? m_request->toPlainText() : QString();
+	if (usePcs())
+		i.pcs = m_pcs->requests();
+	else
+	{
+		i.bind = m_bind->isChecked();
+		i.requestText = i.bind ? m_request->toPlainText() : QString();
+	}
 	i.validFrom = m_from->text().trimmed();
 	i.validUntil = m_until->text().trimmed();
 	i.templateName = m_template->currentData().toString();
@@ -402,6 +728,27 @@ ReissueDialog::ReissueDialog(const ProjectDocument& doc, const LicenseRecord& re
 	top->addWidget(label("Property values", "h2"));
 	top->addWidget(m_values);
 	top->addLayout(form);
+	if (!record.pcs.isEmpty())
+	{
+		// Kept PCs keep their wrapped key; only new PCs need a request code.
+		m_pcs = new PcListEditor(doc, record.pcs);
+		m_removedWarning = label(QString(), "warn");
+		m_removedWarning->setVisible(false);
+		top->addWidget(label("PCs", "h2"));
+		top->addWidget(m_pcs);
+		top->addWidget(m_removedWarning);
+		m_pcs->setObjectName("reissuePcs");
+		m_removedWarning->setProperty("testId", "reissueRemovedWarning");
+		const QString until = record.validUntil.isEmpty() ? QString("forever (the license has no end date)") : PageUtil::dateOnly(record.validUntil);
+		auto refresh = [this, buttons, until]() {
+			const QStringList removed = m_pcs->removedNames();
+			m_removedWarning->setText(removed.isEmpty() ? QString()
+				: "The old file keeps working on removed PCs (" + removed.join(", ") + ") until " + until + ". A license file cannot be revoked offline.");
+			m_removedWarning->setVisible(!removed.isEmpty());
+			buttons->button(QDialogButtonBox::Ok)->setEnabled(m_pcs->isValid());
+		};
+		connect(m_pcs, &PcListEditor::edited, this, refresh);
+	}
 	top->addWidget(buttons);
 	m_from->setObjectName("reissueFrom");
 	m_until->setObjectName("reissueUntil");
@@ -418,6 +765,11 @@ ReissueChanges ReissueDialog::changes() const
 	c.validFrom = m_from->text().trimmed();
 	c.validUntil = m_until->text().trimmed();
 	c.setValidity = c.validFrom != m_record.validFrom || c.validUntil != m_record.validUntil;
+	if (m_pcs && m_pcs->changed())
+	{
+		c.setPcs = true;
+		c.pcs = m_pcs->requests();
+	}
 	return c;
 }
 

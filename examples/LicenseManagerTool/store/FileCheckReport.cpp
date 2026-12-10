@@ -46,6 +46,18 @@ namespace LicenseTool
 		r.text = c.text;
 		if (!c.loaded)
 			return r;
+		if (hw.isEmpty() && c.boundTo.endsWith(" PCs"))
+		{
+			// A seat list has no single machine: say so and offer the PCs of the record (the machine field takes one of them).
+			r.text = "Bound to " + c.boundTo + " - choose a PC to check: enter its hardware id or request code in the machine field.";
+			for (const LicenseRecord& l : doc.licenses)
+				if (l.hash == c.matchedHash)
+					for (const SeatPc& p : l.pcs)
+						r.text += "\n  " + p.name + ": " + p.hardwareId;
+			if (c.keyName.isEmpty())
+				r.text += "\nSignature: not verified by the offline key or the server key of this project.";
+			return r;
+		}
 		// With a machine given, the license is checked for that PC: the binding is compared on its own line as well.
 		const FileCheck forMachine = hw.isEmpty() ? c : checkLicenseFile(doc, QString::fromUtf8(bytes), hw);
 		r.valid = forMachine.result == LicenseManager::License::VerificationResult::valid;
