@@ -105,6 +105,8 @@ namespace LicenseTool
 		QString codegenSaveDir;
 		QString codegenLastSavedPath;   // where the header was written last (full path), "" = never
 		QString codegenLastSavedAt;     // UTC "yyyy-MM-ddTHH:mm:ss"
+		QString codeHash;               // SHA-256 (hex) of the header text the user last took on the Code page, "" = none (not written then)
+		QJsonObject codeSettings;       // the code-relevant settings at that moment (see codeSettingsSnapshot)
 		QString lastBackup;
 		QString lastServerBackup;   // UTC time of the last server database backup (Server page), "" = never
 		QString changedAt;   // UTC time of the last change made in the tool ("" = none yet); used by the backup reminder

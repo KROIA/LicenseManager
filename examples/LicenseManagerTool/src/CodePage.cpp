@@ -36,6 +36,8 @@ CodePage::CodePage(Session* session, QWidget* parent)
 	m_problems = label(QString(), "crit");
 	m_saved = label(QString(), "muted");
 	m_saved->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_outOfDate = label("The C++ code is out of date: settings, properties or keys changed since you copied or saved it. Copy or save it again and rebuild your application.", "warn");
+	m_outOfDate->setProperty("testId", "codeOutOfDate");
 
 	const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
 	auto code = [&mono](const QString& name) {
@@ -53,6 +55,7 @@ CodePage::CodePage(Session* session, QWidget* parent)
 	m_copyHeader = new QPushButton("Copy header");
 	m_save = new QPushButton("Save to...");
 	m_save->setObjectName("primary");
+	m_copyHeader->setObjectName("codeCopyHeader");
 	QPushButton* copyUsage = new QPushButton("Copy");
 
 	QFormLayout* form = new QFormLayout;
@@ -78,6 +81,7 @@ CodePage::CodePage(Session* session, QWidget* parent)
 	top->addLayout(form);
 	top->addWidget(m_error);
 	top->addWidget(m_problems);
+	top->addWidget(m_outOfDate);
 	top->addLayout(bar);
 	top->addWidget(m_header, 3);
 	top->addLayout(usageBar);
@@ -86,7 +90,11 @@ CodePage::CodePage(Session* session, QWidget* parent)
 	connect(m_fileName, &QLineEdit::editingFinished, this, &CodePage::applySettings);
 	connect(m_namespace, &QLineEdit::editingFinished, this, &CodePage::applySettings);
 	connect(m_save, &QPushButton::clicked, this, &CodePage::saveHeader);
-	connect(m_copyHeader, &QPushButton::clicked, this, [this]() { QGuiApplication::clipboard()->setText(m_header->toPlainText()); });
+	connect(m_copyHeader, &QPushButton::clicked, this, [this]() {
+		QGuiApplication::clipboard()->setText(m_header->toPlainText());
+		if (m_session->isOpen() && recordCodeTaken(m_session->document()))
+			m_session->markChanged();
+	});
 	connect(copyUsage, &QPushButton::clicked, this, [this]() { QGuiApplication::clipboard()->setText(m_usage->toPlainText()); });
 	connect(session, &Session::opened, this, &CodePage::refresh);
 	connect(session, &Session::changed, this, &CodePage::refresh);
@@ -105,6 +113,7 @@ void CodePage::refresh()
 		m_saved->clear();
 		m_error->clear();
 		m_problems->clear();
+		m_outOfDate->hide();
 		m_copyHeader->setEnabled(false);
 		m_save->setEnabled(false);
 		return;
@@ -118,9 +127,12 @@ void CodePage::refresh()
 	m_problems->setText(problems.join("\n"));
 	m_copyHeader->setEnabled(problems.isEmpty());
 	m_save->setEnabled(problems.isEmpty());
+	m_outOfDate->setVisible(false);
 	if (problems.isEmpty())
 	{
 		m_header->setPlainText(generateLicenseConfig(d));
+		const QString hash = codeHashOf(d);
+		m_outOfDate->setVisible(!d.codeHash.isEmpty() && hash != d.codeHash);   // no snapshot: nothing to compare with
 		m_usage->setPlainText(generateUsageExample(d));
 	}
 	else
@@ -184,11 +196,12 @@ void CodePage::saveHeader()
 	}
 	// Remember folder, file name and time in the project; mark it changed only when something differs.
 	const QStringList before{d.codegenSaveDir, d.codegenLastSavedPath, d.codegenLastSavedAt, d.codegenFileName};
+	const bool recorded = recordCodeTaken(d);
 	d.codegenSaveDir = QFileInfo(path).absolutePath();
 	d.codegenLastSavedPath = QFileInfo(path).absoluteFilePath();
 	d.codegenLastSavedAt = QDateTime::currentDateTimeUtc().toString("yyyy-MM-ddTHH:mm:ss");
 	if (isValidHeaderName(QFileInfo(path).fileName()))
 		d.codegenFileName = QFileInfo(path).fileName();
-	if (before != QStringList{d.codegenSaveDir, d.codegenLastSavedPath, d.codegenLastSavedAt, d.codegenFileName})
+	if (recorded || before != QStringList{d.codegenSaveDir, d.codegenLastSavedPath, d.codegenLastSavedAt, d.codegenFileName})
 		m_session->markChanged();   // also refreshes the page
 }

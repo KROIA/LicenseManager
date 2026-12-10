@@ -264,6 +264,44 @@ namespace LicenseTool
 		return names;
 	}
 
+	QJsonObject codeSettingsSnapshot(const ProjectDocument& doc)
+	{
+		const CheckProfile& c = doc.checks;
+		QJsonObject o;
+		o["time"] = c.time;
+		o["binding"] = c.binding;
+		o["tpmKey"] = c.tpmKey;
+		o["clock"] = c.clock;
+		o["clockRegistry"] = c.clockRegistry;
+		o["tpmClock"] = c.tpmClock;
+		o["onlineComponents"] = c.onlineComponents;
+		o["hardwareComponents"] = doc.hardwareComponents;
+		o["hardwareSalt"] = doc.hardwareSalt;
+		o["onlineMode"] = doc.onlineMode;
+		return o;
+	}
+
+	QString codeHashOf(const ProjectDocument& doc)
+	{
+		const QString header = generateLicenseConfig(doc);
+		if (header.isEmpty() || !codegenProblems(doc).isEmpty())
+			return QString();
+		return QString::fromLatin1(QCryptographicHash::hash(header.toUtf8(), QCryptographicHash::Sha256).toHex());
+	}
+
+	bool recordCodeTaken(ProjectDocument& doc)
+	{
+		const QString hash = codeHashOf(doc);
+		if (hash.isEmpty())
+			return false;
+		const QJsonObject settings = codeSettingsSnapshot(doc);
+		if (hash == doc.codeHash && settings == doc.codeSettings)
+			return false;
+		doc.codeHash = hash;
+		doc.codeSettings = settings;
+		return true;
+	}
+
 	QStringList codegenProblems(const ProjectDocument& doc)
 	{
 		QStringList out;

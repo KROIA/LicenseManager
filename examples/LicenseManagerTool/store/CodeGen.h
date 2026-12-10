@@ -27,6 +27,13 @@ namespace LicenseTool
 	// mode without a server URL, clashing function names. Empty = fine.
 	QStringList codegenProblems(const ProjectDocument& doc);
 
+	// The settings the Checks page edits and the generated code depends on (checks, hardware components and salt, online mode).
+	QJsonObject codeSettingsSnapshot(const ProjectDocument& doc);
+	// SHA-256 (hex) of the generated header; "" when nothing is generated (see codegenProblems).
+	QString codeHashOf(const ProjectDocument& doc);
+	// The user took the code (copy or save): stores hash and settings snapshot in the document. True if the document changed.
+	bool recordCodeTaken(ProjectDocument& doc);
+
 	// Namespace for the generated code: a C++ identifier (letters, digits, '_'; not starting with a digit;
 	// no "__"; not a keyword).
 	bool isValidCppNamespace(const QString& name);

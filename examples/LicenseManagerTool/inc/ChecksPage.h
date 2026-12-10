@@ -21,6 +21,7 @@ public:
 private:
 	void refresh();
 	void apply();
+	void markChanges();   // orange markers for what differs from the snapshot of the code last taken
 
 	Session* m_session;
 	bool m_updating = false;
@@ -30,5 +31,5 @@ private:
 	QPushButton* m_default;
 	QLineEdit* m_salt;
 	QGroupBox *m_hardwareGroup, *m_clockGroup, *m_tpmGroup, *m_onlineGroup;
-	QLabel *m_lockNote, *m_onlineLockNote, *m_warnings, *m_notMeeting;
+	QLabel *m_codeBanner, *m_lockNote, *m_onlineLockNote, *m_warnings, *m_notMeeting;
 };

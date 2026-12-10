@@ -9,6 +9,7 @@
 #include "OnlineAdmin.h"
 #include "Pages.h"
 #include "ChecksPage.h"
+#include "CodeGen.h"
 #include "CodePage.h"
 #include "PropertiesPage.h"
 #include "ProjectImport.h"
@@ -339,6 +340,11 @@ void ToolWindow::refreshState()
 		// Modes: an offline-only project has no use for the server page.
 		m_nav->item(Server)->setHidden(!d.onlineMode);
 		m_cloud->setVisible(d.onlineMode);
+		// Code page out of date (same rule as its note): orange entry.
+		QListWidgetItem* codeItem = m_nav->item(Code);
+		const bool outOfDate = !d.codeHash.isEmpty() && !LicenseTool::codeHashOf(d).isEmpty() && LicenseTool::codeHashOf(d) != d.codeHash;
+		codeItem->setForeground(outOfDate ? QBrush(QColor(palette().window().color().lightness() < 128 ? "#e6b04a" : "#85560a")) : QBrush());
+		codeItem->setToolTip(outOfDate ? "The C++ code is out of date: copy or save it again." : QString());
 		if (m_nav->currentItem() && m_nav->currentItem()->isHidden())
 			m_nav->setCurrentRow(Overview);
 	}

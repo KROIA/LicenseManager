@@ -46,6 +46,7 @@ QLineEdit { padding: 3px 6px; border: 1px solid @line@; border-radius: 3px; back
 QLineEdit:focus { border: 2px solid @accent@; padding: 2px 5px; }
 QLineEdit:disabled { background: @bg@; }
 QCheckBox { border: 1px solid transparent; padding: 1px 3px; spacing: 6px; }
+QCheckBox[codeChanged="true"], QComboBox[codeChanged="true"], QLineEdit[codeChanged="true"] { border: 1px solid @warn@; color: @warn@; }
 QCheckBox:focus { border: 1px dashed @accent@; }
 
 QListWidget, QPlainTextEdit { border: 1px solid @line@; background: @surface@; }

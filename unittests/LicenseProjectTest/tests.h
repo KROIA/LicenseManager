@@ -12,6 +12,7 @@
 #include "tests/TST_OnlineOps.h"
 #include "tests/TST_OverviewOps.h"
 #include "tests/TST_GuiChecks.h"
+#include "tests/TST_GuiCodeStale.h"
 #include "tests/TST_GuiNewLicense.h"
 #include "tests/TST_GuiMainFlow.h"
 #include "tests/TST_GuiServerPage.h"

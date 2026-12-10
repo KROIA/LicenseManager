@@ -1,5 +1,6 @@
 #include "ChecksPage.h"
 
+#include "CodeGen.h"
 #include "PageUtil.h"
 #include "ProjectOps.h"
 #include "Session.h"
@@ -14,6 +15,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QStyle>
 #include <QVBoxLayout>
 
 using namespace LicenseTool;
@@ -37,6 +39,22 @@ namespace
 		{"User name", "Current OS user. A second user on the PC gets another id."},
 		{"System UUID", "SMBIOS firmware UUID. Survives OS reinstall and disk swaps; unavailable on boards that ship a placeholder UUID."},
 		{"Disk serial", "Serial of the physical disk with the system volume. Changes if the disk is replaced; may be unavailable on virtual disks."}};
+
+	const char* const kChangedTip = "Changed since the C++ code was generated: generate it again on the Code page.";
+
+	// Orange marker (style sheet property) plus the tooltip note; the widget's own tooltip stays.
+	void mark(QWidget* w, bool changed)
+	{
+		if (w->property("baseTip").isNull())
+			w->setProperty("baseTip", w->toolTip());
+		if (w->property("codeChanged").toBool() == changed)
+			return;
+		w->setProperty("codeChanged", changed);
+		const QString base = w->property("baseTip").toString();
+		w->setToolTip(changed ? (base.isEmpty() ? QString(kChangedTip) : base + "\n\n" + kChangedTip) : base);
+		w->style()->unpolish(w);
+		w->style()->polish(w);
+	}
 
 	QComboBox* choice(const QStringList& values, const QString& name)
 	{
@@ -167,6 +185,9 @@ ChecksPage::ChecksPage(Session* session, QWidget* parent)
 	ol->addWidget(label("Leases are always time-limited and bound to this id. Seats are counted per id. Changing the components gives every machine a new id, so every machine uses a new seat.", "muted"));
 	ol->addWidget(m_onlineLockNote);
 
+	m_codeBanner = label("Settings changed since the C++ code was generated. Generate it again on the Code page (changed controls are orange).", "warn");
+	m_codeBanner->setVisible(false);
+	m_codeBanner->setProperty("testId", "checksCodeBanner");
 	m_warnings = label(QString(), "warn");
 	m_notMeeting = label(QString(), "crit");
 
@@ -189,6 +210,7 @@ ChecksPage::ChecksPage(Session* session, QWidget* parent)
 	top->addWidget(label("Checks", "h1", false));
 	top->addWidget(label("Which opt-in checks the licenses of this project use. Without any, the library only verifies the signature. "
 						 "The issuing follows these settings, and the Code page generates the matching application header.", "muted"));
+	top->addWidget(m_codeBanner);
 	top->addWidget(area, 1);
 
 	// Stable names for the GUI tests (labels keep their style name in objectName, so they get a testId property).
@@ -297,6 +319,40 @@ void ChecksPage::refresh()
 	m_notMeeting->setText(QString("%1 issued license%2 do%3 not meet this and will be rejected by a newly built app.")
 							  .arg(notMeeting).arg(notMeeting == 1 ? "" : "s").arg(notMeeting == 1 ? "es" : ""));
 	m_updating = false;
+	markChanges();
+}
+
+void ChecksPage::markChanges()
+{
+	const ProjectDocument& d = m_session->document();
+	const QJsonObject& s = d.codeSettings;
+	const bool have = !d.codeHash.isEmpty();   // no snapshot: nothing is marked
+	const CheckProfile& c = d.checks;
+	bool any = false;
+	auto flag = [&](QWidget* w, bool differs) {
+		differs = have && differs;
+		mark(w, differs);
+		any = any || differs;
+	};
+	flag(m_time, c.time != s["time"].toString());
+	flag(m_binding, c.binding != s["binding"].toString());
+	flag(m_tpmKey, c.tpmKey != s["tpmKey"].toString());
+	flag(m_clock, c.clock != s["clock"].toBool());
+	flag(m_clockRegistry, c.clockRegistry != s["clockRegistry"].toBool());
+	flag(m_tpmClock, c.tpmClock != s["tpmClock"].toBool());
+	flag(m_salt, d.hardwareSalt != s["hardwareSalt"].toString());
+	const int oldOffline = s["hardwareComponents"].toInt(), oldOnlineRaw = s["onlineComponents"].toInt();
+	const int oldOnline = oldOnlineRaw != 0 ? oldOnlineRaw : oldOffline;
+	const int nowOnline = c.onlineComponents != 0 ? c.onlineComponents : d.hardwareComponents;
+	for (int i = 0; i < 9; ++i)
+	{
+		flag(m_comp[i], ((d.hardwareComponents ^ oldOffline) >> i) & 1);
+		flag(m_onlineComp[i], d.onlineMode && (((nowOnline ^ oldOnline) >> i) & 1));
+	}
+	flag(m_sameOnline, d.onlineMode && ((c.onlineComponents == 0) != (oldOnlineRaw == 0)));
+	// online mode itself is not edited here, but the generated code depends on it
+	any = any || (have && d.onlineMode != s["onlineMode"].toBool());
+	m_codeBanner->setVisible(any);
 }
 
 void ChecksPage::apply()

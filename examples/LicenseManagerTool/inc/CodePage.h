@@ -22,7 +22,7 @@ private:
 
 	Session* m_session;
 	QLineEdit *m_fileName, *m_namespace;
-	QLabel *m_error, *m_problems, *m_saved;
+	QLabel *m_error, *m_problems, *m_saved, *m_outOfDate;
 	QPushButton *m_copyHeader, *m_save;
 	QPlainTextEdit *m_header, *m_usage;
 };
