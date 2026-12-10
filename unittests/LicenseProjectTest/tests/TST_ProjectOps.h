@@ -45,6 +45,7 @@ public:
 		ADD_TEST(TST_ProjectOps::bindRules);
 		ADD_TEST(TST_ProjectOps::checkProfileRules);
 		ADD_TEST(TST_ProjectOps::tpmIssuing);
+		ADD_TEST(TST_ProjectOps::profileLockAndCount);
 		ADD_TEST(TST_ProjectOps::endOfDay);
 		ADD_TEST(TST_ProjectOps::endInThePastIsRefused);
 		ADD_TEST(TST_ProjectOps::failedIssueUndoesTheAppKey);
@@ -1182,6 +1183,62 @@ private:
 		f.checks.tpmKey = "required";
 		again = LicenseTool::reissueOfflineLicense(f, noTpm.hash);
 		TEST_ASSERT(!again.ok && again.error.contains("request code"));
+	}
+
+	TEST_FUNCTION(profileLockAndCount)
+	{
+		TEST_START;
+		Doc d = baseDoc();
+		d.hardwareComponents = HW::Default;
+		LicenseTool::CheckProfile strict;
+		strict.time = "required";
+		strict.binding = "required";
+		strict.tpmKey = "required";
+		TEST_ASSERT(!LicenseTool::hardwareSettingsLocked(d) && !LicenseTool::onlineComponentsLocked(d));
+		TEST_ASSERT(LicenseTool::countNotMeetingProfile(d, strict) == 0);
+
+		// unbound, undated license: locks nothing, fails every required rule
+		TEST_ASSERT(LicenseTool::issueOfflineLicense(d, LicenseTool::OfflineIssue()).ok);
+		TEST_ASSERT(!LicenseTool::hardwareSettingsLocked(d));
+		LicenseTool::CheckProfile onlyTime;
+		onlyTime.time = "required";
+		TEST_ASSERT(LicenseTool::countNotMeetingProfile(d, onlyTime) == 1 && LicenseTool::countNotMeetingProfile(d, LicenseTool::CheckProfile()) == 0);
+
+		// bound, dated, no TPM: locks the hardware settings; fails only the TPM rule
+		LicenseTool::OfflineIssue is;
+		is.bind = true;
+		is.requestText = QString::fromStdString(HW::makeLicenseRequest(HW::Default, salt()));
+		is.validUntil = "2999-12-31";
+		TEST_ASSERT(LicenseTool::issueOfflineLicense(d, is).ok);
+		TEST_ASSERT(LicenseTool::hardwareSettingsLocked(d));
+		LicenseTool::CheckProfile tpmOnly;
+		tpmOnly.tpmKey = "required";
+		TEST_ASSERT(LicenseTool::countNotMeetingProfile(d, tpmOnly) == 2);
+		LicenseTool::CheckProfile bindOnly;
+		bindOnly.binding = "required";
+		TEST_ASSERT(LicenseTool::countNotMeetingProfile(d, bindOnly) == 1);
+		TEST_ASSERT(LicenseTool::countNotMeetingProfile(d, strict) == 2);
+
+		// legacy records do not lock and are not counted; an online record locks the online mask
+		Doc e = baseDoc();
+		LicenseTool::LicenseRecord legacy;
+		legacy.hash = QString(64, 'b');
+		legacy.legacy = true;
+		legacy.hardwareId = QString(64, 'a');
+		e.licenses.append(legacy);
+		TEST_ASSERT(!LicenseTool::hardwareSettingsLocked(e) && LicenseTool::countNotMeetingProfile(e, strict) == 0);
+		LicenseTool::LicenseRecord online;
+		online.hash = QString(64, 'c');
+		online.kind = "online";
+		e.licenses.append(online);
+		TEST_ASSERT(LicenseTool::onlineComponentsLocked(e) && !LicenseTool::hardwareSettingsLocked(e));
+
+		// what the page edits survives the document round trip
+		Doc back;
+		d.checks = strict;
+		d.checks.onlineComponents = 0x105;
+		d.hardwareSalt = "changed-salt";
+		TEST_ASSERT(Doc::fromJson(d.toJson(), back) && back.checks.onlineComponents == 0x105 && back.checks.tpmKey == "required" && back.hardwareSalt == "changed-salt");
 	}
 };
 

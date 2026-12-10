@@ -479,6 +479,14 @@ replacement.
 6. **Diffuse the reaction**: never fail loudly right where you detected the
    problem. Let a wrong derived value cause a distant, subtle failure instead.
 
+The License Manager Tool (`examples/LicenseManagerTool`) turns steps 3 and 4 and
+the optional layers into a per-project **check profile** (Checks page): time
+range, hardware binding and its components, clock check (file, registry, TPM
+clock), TPM key binding and the online identity. It generates the matching
+functions (`checkLicenseFile`, `checkOnline`, `makeClockState`, `deriveSecret`,
+...) and issues only licenses the profile allows. Steps 5 and 6 (probes, guard
+token, static linking) stay with the application.
+
 ## What this library does *not* do
 - It cannot stop a determined reverse engineer with unlimited time on hardware
   they control. That is a property of all offline licensing.

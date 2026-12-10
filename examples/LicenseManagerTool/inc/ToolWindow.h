@@ -26,7 +26,7 @@ class ToolWindow : public QMainWindow
 {
 	Q_OBJECT
 public:
-	enum Page { Overview, Customers, Licenses, Properties, Server, Code, Diagnostics, PageCount };
+	enum Page { Overview, Customers, Licenses, Properties, Checks, Server, Code, Diagnostics, PageCount };
 
 	ToolWindow(Preferences& prefs, QWidget* parent = nullptr);
 	~ToolWindow() override;

@@ -8,12 +8,24 @@ Build with `build.bat` and run `build/<Config>/LicenseManagerTool.exe`.
 
 * Start page: new project, open project, recent projects, import of an old generator project folder and of a keys folder written by the old `setup-cloudflare.bat`. An import shows its notes and the plain-text files to delete by hand (the tool deletes nothing), then asks for the new project file and password.
 * Project menu (`Ctrl+N` new, `Ctrl+O` open, `Ctrl+S` save, `Ctrl+L` lock), change password, export backup. There is no password recovery.
-* Main window: the pages Overview, Customers, Licenses, Properties and templates, Server (online projects only), Code, Diagnostics.
+* Main window: the pages Overview, Customers, Licenses, Properties and templates, Checks, Server (online projects only), Code, Diagnostics.
   * Overview: counts, items that need attention, server summary, expiry list with "Extend…", backup reminder (last backup older than 30 days and the project changed since).
   * Customers: add, edit, delete, search.
   * Licenses: offline (issue, re-issue, assign, delete, save and check license files, developer license for this PC) and online (read from the server with "Refresh from server", rows shown as linked / server only / local only; block, seats, validity, properties for one or all licenses, free seats, delete with typed confirmation, restore, assign). Copy product key and delivery text. Every change is written to the license's history.
+  * Checks: which opt-in checks the licenses use (time range, hardware binding and components, clock check, TPM key, online identity). With nothing selected the library only verifies the signature. The issuing follows the settings, and the Code page generates only the functions they need. Components and salt are locked once a bound offline license exists.
   * Server: Cloudflare status, log in, set up / deploy again with the project's keys, lease days and release limit, delete the server, connection test. Set up never replaces the keys of an instance that already exists without warning.
-  * Code: generates `LicenseConfig.h` for the application (public keys, server URL, hardware settings, one typed read function per property; no private key, application key or license id).
+  * Code: generates `LicenseConfig.h` for the application (public keys, server URL, hardware settings, the check functions of the profile, one typed read function per property; no private key, application key or license id). Typical use:
+    ```cpp
+    #include "LicenseConfig.h"
+    LicenseManager::License license;
+    if (AppLicense::checkLicenseFile("license.lic", license, clockStatePath) == LicenseManager::License::VerificationResult::valid)
+    {
+        bool pro = AppLicense::editionPro(license);
+        std::string key = AppLicense::deriveSecret(license, "my-feature");   // binding on
+    }
+    std::string request = AppLicense::makeLicenseRequest();   // binding on: the customer sends this
+    // online mode: AppLicense::checkOnline(typedKey, leasePath, clockStatePath, lease)
+    ```
   * Diagnostics: support lookup with a verdict in plain words, license file and lease check, connection test, consistency counts.
 * Online administration runs the server scripts with your Cloudflare login. The scripts (`server/cloudflare`: `scripts/*.mjs`, `src/`, `package.json`, `package-lock.json`, `schema.sql`, `wrangler.toml`) are embedded in `LicenseManagerTool.exe` and need no folder. While a server call runs, the project cannot be locked, closed or switched.
   * Extraction: before every job the tool compares each embedded file with `%LOCALAPPDATA%\LicenseManagerTool\server\` (size and SHA-256) and rewrites missing or changed files. The folder is stable (no version in the path): the scripts keep their state inside it (`instances/<name>/wrangler.toml`, `.wrangler/`, `node_modules/`), so an update of the tool replaces only the embedded files and keeps that state. Keys are not stored there; they stay in your project (and, for the old batch files, in `%USERPROFILE%\LicenseManagerKeys`).

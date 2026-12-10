@@ -168,4 +168,14 @@ namespace LicenseTool
 	// size before reading it (a text over 1 MiB is not loaded here either).
 	FileCheck checkLicenseFile(const ProjectDocument& doc, const QString& fileText,
 							   const QString& hardwareId = QString(), const QString& nowIso = QString());
+
+	// ---- Check profile (LM-33)
+	// Lock rule: the hardware components and the salt are fixed while an issued, non-legacy offline license
+	// with a hardware id exists (changing them changes every customer's id); the identity mask of the online
+	// mode while an online license exists.
+	bool hardwareSettingsLocked(const ProjectDocument& doc);
+	bool onlineComponentsLocked(const ProjectDocument& doc);
+	// Issued offline licenses (not legacy) that do not meet the profile: time required and no end date,
+	// binding required and not bound, TPM key required and the stored file has not the policy "required".
+	int countNotMeetingProfile(const ProjectDocument& doc, const CheckProfile& profile);
 }

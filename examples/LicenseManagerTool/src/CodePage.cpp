@@ -74,7 +74,7 @@ CodePage::CodePage(Session* session, QWidget* parent)
 	top->setContentsMargins(20, 16, 20, 16);
 	QLabel* h = label("Code", "h1", false);
 	top->addWidget(h);
-	top->addWidget(label("The header for your application. It holds public data only: public keys, server URL, hardware settings and property functions.", "muted"));
+	top->addWidget(label("The header for your application. It holds public data only: public keys, server URL, the hardware and check settings of the Checks page, and property functions.", "muted"));
 	top->addLayout(form);
 	top->addWidget(m_error);
 	top->addWidget(m_problems);

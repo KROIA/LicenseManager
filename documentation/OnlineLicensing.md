@@ -42,6 +42,8 @@ real server time and `check` returns `clockTampering`. Consequence: about one
 request per application start (the example server's free plan allows 100,000
 requests per day for the whole account).
 
+**Machine identity.** The lease is bound to a hardware id built from the `onlineComponents` of the project's check profile (License Manager Tool, Checks page; `0` = the same components as the offline binding). Seats are counted per id. Changing the components changes every machine's id, and each machine then occupies a new seat, so the mask is fixed once online licenses exist. Leases are always time-limited and bound, whatever the time and binding settings of the offline licenses are.
+
 A cached file is used as a lease only if it is schema 3, has the configured
 `licenseId` and `hardwareId`, and a non-empty `nonce` and `validUntil`. A
 received lease must also have a `validUntil`. An offline license signed with the

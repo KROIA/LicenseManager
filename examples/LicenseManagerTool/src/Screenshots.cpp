@@ -237,7 +237,7 @@ int runScreenshots(const QString& folderArg)
 	window.online()->setCannedStatus(QJsonObject{{"ok", true}, {"loggedIn", true}, {"account", "dev@example.invalid"}, {"instanceConfig", true},
 												 {"databaseId", "00000000-0000-4000-8000-000000000000"}, {"lastDeployment", "2026-12-08T14:02:11Z"}});
 	window.session().create(projectPath, sample, password);
-	const QStringList pageNames = {"overview", "customers", "licenses", "properties", "server", "code", "diagnostics"};
+	const QStringList pageNames = {"overview", "customers", "licenses", "properties", "checks", "server", "code", "diagnostics"};
 	if (!window.session().isOpen())
 	{
 		err << "could not create the sample project\n";

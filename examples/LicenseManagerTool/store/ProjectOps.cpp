@@ -648,6 +648,40 @@ namespace LicenseTool
 		return r;
 	}
 
+	bool hardwareSettingsLocked(const ProjectDocument& doc)
+	{
+		for (const LicenseRecord& l : doc.licenses)
+			if (l.kind == "offline" && !l.legacy && !l.hardwareId.isEmpty())
+				return true;
+		return false;
+	}
+
+	bool onlineComponentsLocked(const ProjectDocument& doc)
+	{
+		for (const LicenseRecord& l : doc.licenses)
+			if (l.kind == "online")
+				return true;
+		return false;
+	}
+
+	int countNotMeetingProfile(const ProjectDocument& doc, const CheckProfile& profile)
+	{
+		int n = 0;
+		for (const LicenseRecord& l : doc.licenses)
+		{
+			if (l.kind != "offline" || l.legacy)
+				continue;
+			bool bad = (profile.time == "required" && l.validUntil.isEmpty()) || (profile.binding == "required" && l.hardwareId.isEmpty());
+			if (!bad && profile.tpmKey == "required")
+			{
+				License lic;
+				bad = !lic.loadFromString(l.file.toStdString()) || lic.getTpmPolicy() != License::TpmPolicy::required;
+			}
+			n += bad;
+		}
+		return n;
+	}
+
 	IssueResult reissueOfflineLicense(ProjectDocument& doc, QString hash, const ReissueChanges& changes)
 	{
 		int idx = licenseIndex(doc, hash);

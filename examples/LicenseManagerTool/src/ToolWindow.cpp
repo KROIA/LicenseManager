@@ -8,6 +8,7 @@
 #include "LicensesPage.h"
 #include "OnlineAdmin.h"
 #include "Pages.h"
+#include "ChecksPage.h"
 #include "CodePage.h"
 #include "PropertiesPage.h"
 #include "ProjectImport.h"
@@ -39,7 +40,7 @@
 using LicenseTool::ProjectDocument;
 using LicenseTool::ProjectStore;
 
-static const char* kPageNames[ToolWindow::PageCount] = {"Overview", "Customers", "Licenses", "Properties and templates", "Server", "Code", "Diagnostics"};
+static const char* kPageNames[ToolWindow::PageCount] = {"Overview", "Customers", "Licenses", "Properties and templates", "Checks", "Server", "Code", "Diagnostics"};
 
 ToolWindow::ToolWindow(Preferences& prefs, QWidget* parent)
 	: QMainWindow(parent), m_prefs(prefs)
@@ -144,7 +145,7 @@ void ToolWindow::buildProjectView(QWidget* view)
 	m_pages = new QStackedWidget;
 	const QString stage[PageCount] = {
 		QString(), "Customer records follow in stage 3.", "Offline licenses follow in stage 3, online licenses in stage 5.",
-		"Property definitions and templates follow in stage 3.", "Server status, setup and settings follow in stage 6.",
+		"Property definitions and templates follow in stage 3.", QString(), "Server status, setup and settings follow in stage 6.",
 		QString(), "Diagnostics follow in a later stage."};
 	for (int i = 0; i < PageCount; ++i)
 	{
@@ -158,6 +159,7 @@ void ToolWindow::buildProjectView(QWidget* view)
 		case Licenses: page = m_licenses = new LicensesPage(&m_session); break;
 		case Properties: page = m_properties = new PropertiesPage(&m_session); break;
 		case Server: page = m_server = new ServerPage(&m_session, m_online); break;
+		case Checks: page = new ChecksPage(&m_session); break;
 		case Code: page = new CodePage(&m_session); break;
 		default: page = new PlaceholderPage(kPageNames[i], stage[i]); break;
 		}
