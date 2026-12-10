@@ -412,7 +412,7 @@ void LicensesPage::showOnlineDetail(const Row& row)
 	QPushButton* deliveryBtn = new QPushButton("Copy delivery text");
 	deliveryBtn->setEnabled(!productKey.isEmpty());
 	QPushButton* customerBtn = new QPushButton("Open customer");
-	customerBtn->setVisible(customer != nullptr);
+	PageUtil::hideUnless(customerBtn, customer != nullptr);
 	more->addWidget(deliveryBtn);
 	more->addWidget(customerBtn);
 	more->addStretch(1);

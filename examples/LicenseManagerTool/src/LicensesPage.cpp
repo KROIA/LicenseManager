@@ -422,13 +422,13 @@ void LicensesPage::showDetail()
 	QPushButton* customerBtn = new QPushButton("Open customer");
 	QPushButton* assignBtn = new QPushButton("Assign to customer...");
 	QPushButton* deleteBtn = new QPushButton("Delete license...");
-	deleteBtn->setVisible(offline && !l.onServer);
-	reissueBtn->setVisible(offline && doc.offlineMode);
+	PageUtil::hideUnless(deleteBtn, offline && !l.onServer);
+	PageUtil::hideUnless(reissueBtn, offline && doc.offlineMode);
 	reissueBtn->setEnabled(!l.legacy && !l.licenseId.isEmpty());
-	saveBtn->setVisible(offline);
+	PageUtil::hideUnless(saveBtn, offline);
 	saveBtn->setEnabled(!l.file.isEmpty());
 	deliveryBtn->setEnabled(!productKey.isEmpty());
-	customerBtn->setVisible(customer != nullptr);
+	PageUtil::hideUnless(customerBtn, customer != nullptr);
 	QHBoxLayout* actions2 = new QHBoxLayout;
 	for (QPushButton* b : {copyKey, deliveryBtn, customerBtn})
 		actions->addWidget(b);

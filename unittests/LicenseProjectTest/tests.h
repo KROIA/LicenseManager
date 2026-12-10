@@ -14,3 +14,4 @@
 #include "tests/TST_GuiNewLicense.h"
 #include "tests/TST_GuiMainFlow.h"
 #include "tests/TST_GuiServerPage.h"
+#include "tests/TST_GuiPropertiesSave.h"

@@ -58,6 +58,14 @@ namespace PageUtil
 		return a;
 	}
 
+	// Hides a widget that has no parent yet. setVisible(true) on a parentless widget would show it as a window
+	// (a flash until it is added to a layout), so only the hiding is done; a child is visible anyway.
+	inline void hideUnless(QWidget* w, bool visible)
+	{
+		if (!visible)
+			w->hide();
+	}
+
 	// Replaces the detail widget; the old one is deleted later because the call may come from its own button.
 	inline void setDetail(QScrollArea* area, QWidget* w)
 	{

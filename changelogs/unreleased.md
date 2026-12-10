@@ -12,6 +12,7 @@
 | Tag | Change |
 |---:|---|
 | ![improvement] | Property editor: the Key field only accepts the allowed characters (a-z, 0-9, _ and ., starting with a letter), and every field has a tooltip that explains what it is for (LM-48). |
+| ![bugfix] | No more small window flashing up when saving a property or template or when opening a license: buttons were shown before they had a parent (LM-49). |
 
 [feature]:     https://img.shields.io/badge/feature-10b981?style=flat-square
 [improvement]: https://img.shields.io/badge/improvement-0ea5e9?style=flat-square

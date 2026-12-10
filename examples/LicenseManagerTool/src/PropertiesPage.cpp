@@ -320,7 +320,7 @@ void PropertiesPage::showProperty()
 	save->setObjectName("primary");
 	QPushButton* del = new QPushButton("Delete property");
 	del->setEnabled(!adding && !used);
-	del->setVisible(!adding);
+	PageUtil::hideUnless(del, !adding);
 	QHBoxLayout* buttons = new QHBoxLayout;
 	buttons->addWidget(save);
 	buttons->addWidget(del);
@@ -486,9 +486,9 @@ void PropertiesPage::showTemplate()
 	QPushButton* save = new QPushButton("Save template");
 	save->setObjectName("primary");
 	QPushButton* del = new QPushButton("Delete template");
-	del->setVisible(!adding);
+	PageUtil::hideUnless(del, !adding);
 	QPushButton* make = new QPushButton("Create license from this template...");
-	make->setVisible(!adding && doc.offlineMode && before.kind == "offline");
+	PageUtil::hideUnless(make, !adding && doc.offlineMode && before.kind == "offline");
 	QHBoxLayout* buttons = new QHBoxLayout;
 	buttons->addWidget(save);
 	buttons->addWidget(del);
