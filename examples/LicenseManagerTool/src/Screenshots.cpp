@@ -273,7 +273,8 @@ int runScreenshots(const QString& folderArg)
 		for (int p = 0; p < ToolWindow::PageCount; ++p)
 		{
 			window.showPage(p);
-			window.resize(p == ToolWindow::Overview ? QSize(kWindowSize.width(), 1150) : kWindowSize);   // the overview scrolls: show all of it
+			const QSize pageSize = p == ToolWindow::Overview ? QSize(kWindowSize.width(), 1150) : kWindowSize;   // the overview scrolls: show all of it
+			window.resize(pageSize);
 			if (p == ToolWindow::Diagnostics)
 				window.diagnosticsPage()->lookup(sha("SAMPLEFULL00000000000000").left(10));
 			if (p == ToolWindow::Server)
@@ -302,6 +303,9 @@ int runScreenshots(const QString& folderArg)
 				}
 			}
 			ok &= save(window, folder, "main-" + pageNames.at(p) + suffix, out);
+			window.resize(window.minimumSize());   // smallest window: pages scroll instead of squeezing
+			ok &= save(window, folder, "main-" + pageNames.at(p) + "-min" + suffix, out);
+			window.resize(pageSize);
 			if (p == ToolWindow::Overview)
 			{
 				window.overviewPage()->setExpiryWindow(90);
