@@ -138,13 +138,20 @@ Header `LicenseServer.h`. Optional online layer. Windows only (WinHTTP); elsewhe
 ```cpp
 static License::VerificationResult checkLease(const Config&, License& lease, Result* serverResult = nullptr);
 static Result requestLease(const Config&, License& lease);
-static Result release(const Config&);
+struct ReleaseInfo { int left = -1; int limit = -1; std::string nextReleaseAt; };
+static Result release(const Config&, ReleaseInfo* info = nullptr);
+static Result releaseStatus(const Config&, ReleaseInfo& info);
+static void parseReleaseInfo(const std::string& responseBody, ReleaseInfo& info);
 static Result acceptLease(const std::string& responseBody, const Config&, const std::string& nonce, License& lease);
 static std::string toString(Result);
 ```
 * `checkLease`: the call for applications. Loads the cached lease, asks the server when due, saves the new lease, resets the clock state to the server's time (`AntiTamper::setTrustedTime`), then runs `License::check`. Works offline while the cached lease is valid. `serverResult` (optional) receives the result of the request, `skipped` if none was due. After `revoked` / `unknownLicense` / `noSeats` the cached lease is deleted; the returned check result is `revoked` / `revoked` / `wrongMachine`. `expired` gives `expired`. With any other failure, the check result of the cached lease is returned. Thread-safe for the request timing; it **blocks** during the request.
 * `requestLease`: one request and verification; the lease is not saved. Blocks.
-* `release`: frees this machine's seat; on `ok` deletes the cached lease file. Blocks.
+* `release`: **optional**; your application decides whether to offer a "Release this PC" button. Frees this machine's seat; on `ok` deletes the cached lease file. Blocks. The server allows a limited number of releases per license in a rolling 30 days (example server: 3, `MAX_RELEASES_PER_30_DAYS`); beyond that the result is `tooManyReleases`. `info` (optional) receives the counters from the reply, also with `tooManyReleases`.
+* `releaseStatus`: asks the server how many releases are left without releasing anything (`POST /v1/status`). Needs no seat or cached lease. Blocks. Results: `ok`, `unreachable`, `badRequest`, `unknownLicense`, `revoked`, `expired`.
+* `ReleaseInfo`: `left` = releases still allowed, `limit` = releases per 30 days, `nextReleaseAt` = ISO time (UTC) when the next release is possible, only set when `left == 0`. `-1` (empty string) means the server did not send the value (older server): do not show a count then.
+* `parseReleaseInfo`: reads the three fields from a reply body. For tests and custom transports.
+* Generated header (online mode) wraps both: `AppLicense::releaseStatus(key, leasePath, clockPath, info)` and `AppLicense::releaseSeat(key, leasePath, clockPath, &info)`.
 * `acceptLease`: validates an answer body against what was requested (signature, license id, hardware id, nonce, `validUntil`). For tests and custom transports.
 
 ### Result
@@ -160,7 +167,7 @@ static std::string toString(Result);
 | `expired` | Entitlement ended |
 | `noSeats` | All seats are used by other machines, or this machine holds none |
 | `notActivated` | `release`: this machine has no seat |
-| `tooManyReleases` | `release`: limit reached (example server: 3 per 30 days) |
+| `tooManyReleases` | `release`: limit reached (example server: 3 per 30 days); `ReleaseInfo::nextReleaseAt` says when the next release is possible |
 
 ---
 ## HardwareId

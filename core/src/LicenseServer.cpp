@@ -256,8 +256,47 @@ namespace LicenseManager
 			QFile::remove(QString::fromUtf8(path.c_str()));
 	}
 
-	Result LicenseServer::release(const Config& config)
+	void LicenseServer::parseReleaseInfo(const std::string& responseBody, ReleaseInfo& info)
 	{
+		info = ReleaseInfo();
+		QJsonObject o = QJsonDocument::fromJson(QByteArray(responseBody.data(), (int)responseBody.size())).object();
+		if (o["releasesLeft"].isDouble())
+			info.left = o["releasesLeft"].toInt(-1);
+		if (o["releaseLimit"].isDouble())
+			info.limit = o["releaseLimit"].toInt(-1);
+		if (o["nextReleaseAt"].isString())
+			info.nextReleaseAt = o["nextReleaseAt"].toString().toStdString();
+	}
+
+	Result LicenseServer::releaseStatus(const Config& config, ReleaseInfo& info)
+	{
+		info = ReleaseInfo();
+		std::string base = validatedBaseUrl(config.serverUrl);
+		if (base.empty() || config.licenseId.empty() || config.hardwareId.empty())
+			return Result::badRequest;
+
+		QJsonObject req;
+		req["licenseId"] = QString::fromUtf8(config.licenseId.c_str());
+		req["hardwareId"] = QString::fromUtf8(config.hardwareId.c_str());
+
+		int status = 0;
+		std::string response;
+		if (!httpPostJson(base + "/v1/status", toJson(req), config.timeoutMs, status, response))
+			return Result::unreachable;
+		if (response.size() > kMaxResponse)
+			return Result::badResponse;
+		if (status != 200)
+			return mapError(response);
+		parseReleaseInfo(response, info);
+		return Result::ok;
+	}
+
+	Result LicenseServer::release(const Config& config, ReleaseInfo* info)
+	{
+		ReleaseInfo localInfo;
+		if (!info)
+			info = &localInfo;
+		*info = ReleaseInfo();
 		std::string base = validatedBaseUrl(config.serverUrl);
 		if (base.empty() || config.licenseId.empty() || config.hardwareId.empty())
 			return Result::badRequest;
@@ -272,6 +311,7 @@ namespace LicenseManager
 			return Result::unreachable;
 		if (response.size() > kMaxResponse)
 			return Result::badResponse;
+		parseReleaseInfo(response, *info);
 		if (status != 200)
 			return mapError(response);
 		QJsonObject o = QJsonDocument::fromJson(QByteArray(response.data(), (int)response.size())).object();

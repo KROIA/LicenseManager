@@ -25,6 +25,7 @@ public:
         ADD_TEST(TST_LicenseServer::checkLeaseOffline);
         ADD_TEST(TST_LicenseServer::cachedLeaseConditions);
         ADD_TEST(TST_LicenseServer::revokedToString);
+        ADD_TEST(TST_LicenseServer::releaseInfo);
     }
 
 private:
@@ -107,6 +108,32 @@ private:
         c = config(pub);
         c.licenseId = "";
         TEST_ASSERT(LS::requestLease(c, out) == SR::badRequest);
+    }
+
+    TEST_FUNCTION(releaseInfo)
+    {
+        TEST_START;
+        LS::ReleaseInfo info;
+        LS::parseReleaseInfo("{\"released\":true,\"releasesLeft\":2,\"releaseLimit\":3}", info);
+        TEST_ASSERT(info.left == 2 && info.limit == 3 && info.nextReleaseAt.empty());
+        LS::parseReleaseInfo("{\"error\":\"too_many_releases\",\"releasesLeft\":0,\"releaseLimit\":3,\"nextReleaseAt\":\"2026-01-02T03:04:05Z\"}", info);
+        TEST_ASSERT(info.left == 0 && info.limit == 3 && info.nextReleaseAt == "2026-01-02T03:04:05Z");
+        LS::parseReleaseInfo("{\"released\":true}", info);   // older server: nothing sent
+        TEST_ASSERT(info.left == -1 && info.limit == -1 && info.nextReleaseAt.empty());
+        LS::parseReleaseInfo("{\"releasesLeft\":\"x\",\"releaseLimit\":4}", info);   // wrong type counts as missing
+        TEST_ASSERT(info.left == -1 && info.limit == 4);
+        LS::parseReleaseInfo("not json", info);
+        TEST_ASSERT(info.left == -1 && info.limit == -1);
+        TEST_ASSERT(LS::toString(SR::tooManyReleases) == "too many releases");
+
+        // arguments are validated before any network access; info is reset
+        std::string pub = L::getPublicKeyFromPrivateKey(L::generatePrivateKey());
+        LS::Config c = config(pub);
+        c.serverUrl = "http://example.com";   // not https, not localhost
+        info.left = 5;
+        TEST_ASSERT(LS::releaseStatus(c, info) == SR::badRequest && info.left == -1);
+        TEST_ASSERT(LS::release(c, &info) == SR::badRequest);
+        TEST_ASSERT(LS::release(c) == SR::badRequest);
     }
 
     TEST_FUNCTION(requestLeaseUnreachable)

@@ -105,6 +105,20 @@ With an unreachable server a cached lease keeps working until it expires. Call `
 
 **8. Test.** Run your application with the product key. First start: `serverResult == ok`, `valid`. Second start of the process: the first check of every process asks the server again; within a process, later calls return `skipped`. Start it on a second PC (or with another hardware id): `noSeats`. Release the seat: call `LicenseManager::LicenseServer::release(AppLicense::makeServerConfig(key, leasePath, clockPath))` in your application (for a "move license" menu entry), or free it in the tool (Licenses page, online view, "free seats"). The example `examples/OnlineExample` runs these steps against a server and prints the result of each.
 
+Optional "Release this PC" button, showing the releases left (the generated header has thin wrappers):
+
+```cpp
+LicenseManager::LicenseServer::ReleaseInfo info;
+if (AppLicense::releaseStatus(key, leasePath, clockPath, info) == LicenseManager::LicenseServer::Result::ok && info.left >= 0)
+    button->setText(QString("Release this PC (%1 of %2 left)").arg(info.left).arg(info.limit));
+// on click:
+auto r = AppLicense::releaseSeat(key, leasePath, clockPath, &info);
+if (r == LicenseManager::LicenseServer::Result::tooManyReleases)
+    showMessage("No releases left. Next possible at " + info.nextReleaseAt);   // UTC, ISO
+```
+
+`info.left == -1` means an older server that does not report it.
+
 Test with a throw-away license; the release limit (3 per 30 days per license by default) also counts your tests.
 
 ## Offline licensing in short

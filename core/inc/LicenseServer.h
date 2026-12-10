@@ -15,6 +15,7 @@
     Protocol (JSON over HTTPS):
       POST {serverUrl}/v1/lease   {licenseId, hardwareId, machineKey, nonce}
       POST {serverUrl}/v1/release {licenseId, hardwareId}
+      POST {serverUrl}/v1/status  {licenseId, hardwareId}   (releases left, nothing is released)
     Nothing else is sent. See server/cloudflare/README.md for an implementation.
 */
 
@@ -56,8 +57,26 @@ namespace LicenseManager
 		// POST /v1/lease, verify the answer. On ok, `lease` holds the new lease (not saved anywhere).
 		static Result requestLease(const Config& config, License& lease);
 
-		// POST /v1/release: frees this machine's seat; on ok deletes the cached lease file.
-		static Result release(const Config& config);
+		/** @brief How many seat releases the license has left in the server's rolling window (30 days). */
+		struct ReleaseInfo
+		{
+			int left = -1;              ///< releases still allowed; -1 = the server did not send it (older server)
+			int limit = -1;             ///< releases allowed per window; -1 = not sent
+			std::string nextReleaseAt;  ///< ISO time the next release is possible; only set when left == 0
+		};
+
+		/**
+		 * @brief POST /v1/release: frees this machine's seat; on ok deletes the cached lease file.
+		 * @param info optional; filled from the reply when the server sends it, also with tooManyReleases.
+		 * @return tooManyReleases when the server's release limit is used up.
+		 */
+		static Result release(const Config& config, ReleaseInfo* info = nullptr);
+
+		/** @brief POST /v1/status: reads the release counters without releasing anything. Needs no lease or seat. */
+		static Result releaseStatus(const Config& config, ReleaseInfo& info);
+
+		/** @brief Testable core: reads releasesLeft, releaseLimit, nextReleaseAt from a reply body. Missing fields stay -1 / empty. */
+		static void parseReleaseInfo(const std::string& responseBody, ReleaseInfo& info);
 
 		// The one call for applications. Loads the cached lease, refreshes it from the server
 		// when needed and possible, then runs License::check. Works offline while the cached lease is valid.

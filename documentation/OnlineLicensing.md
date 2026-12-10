@@ -129,7 +129,15 @@ lease. Read `serverResult` for the message to show the user.
 `LicenseServer::release(config)` frees this machine's seat so the license can move
 to another PC, and deletes the cached lease file. The example server limits
 releases (3 per 30 days per license by default); beyond that the result is
-`tooManyReleases`.
+`tooManyReleases`. Offering a release is optional: your application decides whether to
+show a button.
+
+`LicenseServer::release(config, &info)` also returns a `ReleaseInfo` (`left`, `limit`,
+`nextReleaseAt`), and `LicenseServer::releaseStatus(config, info)` reads the same numbers
+from `POST /v1/status` without releasing, so a button can show "2 of 3 left" or disable
+itself with the date when the next release is possible (`nextReleaseAt`, set when
+`left == 0`). A value of -1 means the server did not send it (older Worker). The generated
+header has `releaseStatus(...)` and `releaseSeat(...)` wrappers in online mode.
 
 ## Protocol
 Server-agnostic: any server that implements this can be used. JSON over HTTPS.

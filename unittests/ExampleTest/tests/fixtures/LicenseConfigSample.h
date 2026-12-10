@@ -130,6 +130,20 @@ namespace AppLicense
 		return LicenseManager::LicenseServer::checkLease(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath), lease, serverResult);
 	}
 
+	// Optional: how many seat releases are left (nothing is released). Show it next to a "Release this PC" button.
+	static inline LicenseManager::LicenseServer::Result releaseStatus(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath,
+		LicenseManager::LicenseServer::ReleaseInfo& info)
+	{
+		return LicenseManager::LicenseServer::releaseStatus(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath), info);
+	}
+
+	// Optional: frees this PC's seat at the server (limited per 30 days: LicenseServer::Result::tooManyReleases) and deletes the cached lease on success.
+	static inline LicenseManager::LicenseServer::Result releaseSeat(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath,
+		LicenseManager::LicenseServer::ReleaseInfo* info = nullptr)
+	{
+		return LicenseManager::LicenseServer::release(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath), info);
+	}
+
 	// Secret derived from the license and this machine's application key, as a key for something the application needs (patching a check out then
 	// does not give the right value). "" unless the signature verifies and this machine can unwrap the application key; unbound licenses always give "".
 	// Expiry, revocation and the clock are NOT part of it: call checkLicenseFile / checkOnline first and use the secret only when that returns valid.
