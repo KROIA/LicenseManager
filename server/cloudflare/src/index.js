@@ -68,6 +68,21 @@ async function lease(request, env) {
   return new Response(text, { headers: { 'content-type': 'application/json' } });
 }
 
+const DAY = 86400000;
+const maxReleases = (env) => intInRange(env.MAX_RELEASES_PER_30_DAYS, 0, 100, 3); // 0 = releases disabled
+
+// releasesLeft / releaseLimit / nextReleaseAt (only when nothing is left and a release is in the window)
+async function releaseInfo(env, hash, now) {
+  const limit = maxReleases(env);
+  const since = isoSeconds(new Date(now.getTime() - 30 * DAY));
+  const r = await env.DB.prepare('SELECT COUNT(*) AS c, MIN(released_at) AS o FROM releases WHERE license_hash = ? AND released_at >= ?')
+    .bind(hash, since).first();
+  const releasesLeft = Math.max(0, limit - r.c);
+  const info = { releasesLeft, releaseLimit: limit };
+  if (releasesLeft === 0 && r.o) info.nextReleaseAt = isoSeconds(new Date(Date.parse(r.o + 'Z') + 30 * DAY));
+  return info;
+}
+
 async function release(request, env) {
   const b = await readBody(request, ['licenseId', 'hardwareId']);
   if (!b) return fail(400, 'bad_request');
@@ -78,16 +93,30 @@ async function release(request, env) {
     .bind(hash, b.hardwareId).first();
   if (!act) return fail(404, 'not_activated');
   const now = new Date();
-  const since = isoSeconds(new Date(now.getTime() - 30 * 86400000));
-  const max = intInRange(env.MAX_RELEASES_PER_30_DAYS, 0, 100, 3); // 0 = releases disabled
+  const since = isoSeconds(new Date(now.getTime() - 30 * DAY));
   // atomic limit check + insert
   const ins = await env.DB.prepare(
     `INSERT INTO releases (license_hash, released_at)
      SELECT ?1, ?2 WHERE (SELECT COUNT(*) FROM releases WHERE license_hash = ?1 AND released_at >= ?3) < ?4`)
-    .bind(hash, isoSeconds(now), since, max).run();
-  if (!ins.meta.changes) return fail(429, 'too_many_releases');
+    .bind(hash, isoSeconds(now), since, maxReleases(env)).run();
+  // the counts are read after the insert; a concurrent release only makes them more current
+  const info = await releaseInfo(env, hash, now);
+  if (!ins.meta.changes) return reply(429, { error: 'too_many_releases', ...info });
   await env.DB.prepare('DELETE FROM activations WHERE license_hash = ? AND hardware_id = ?').bind(hash, b.hardwareId).run();
-  return reply(200, { released: true });
+  return reply(200, { released: true, ...info });
+}
+
+// read-only; needs no activation (it only reveals a count of the caller's own license)
+async function status(request, env) {
+  const b = await readBody(request, ['licenseId', 'hardwareId']);
+  if (!b) return fail(400, 'bad_request');
+  const hash = await sha256Hex(b.licenseId);
+  const now = new Date();
+  const lic = await env.DB.prepare('SELECT revoked, valid_until FROM licenses WHERE license_hash = ?').bind(hash).first();
+  if (!lic) return fail(404, 'unknown_license');
+  if (lic.revoked) return fail(403, 'revoked');
+  if (lic.valid_until && isoSeconds(now) > normalizeTime(lic.valid_until, true)) return fail(403, 'expired');
+  return reply(200, await releaseInfo(env, hash, now));
 }
 
 export default {
@@ -96,6 +125,7 @@ export default {
       const path = new URL(request.url).pathname;
       if (request.method === 'POST' && path === '/v1/lease') return await lease(request, env);
       if (request.method === 'POST' && path === '/v1/release') return await release(request, env);
+      if (request.method === 'POST' && path === '/v1/status') return await status(request, env);
       return fail(404, 'not_found');
     } catch (e) {
       console.error(String(e?.message));

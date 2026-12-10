@@ -10,6 +10,9 @@ The developer of the protected application chooses between two kinds of license:
 Both end in the same `License` object and the same `License::check` result. See
 [Security.md](Security.md) and [Hardening.md](Hardening.md) for the threat model.
 
+New to this? [Getting started](GettingStarted.md) walks through the online setup
+step by step. All functions and result tables: [API.md](API.md).
+
 ## Overview
 * [How it works](#how-it-works)
 * [Usage](#usage)
@@ -144,8 +147,17 @@ Server-agnostic: any server that implements this can be used. JSON over HTTPS.
 
 **Release**: `POST {serverUrl}/v1/release` with `{licenseId, hardwareId}`.
 
-* `200 {"released":true}`, `404 unknown_license`, `404 not_activated`,
-  `429 too_many_releases`.
+* `200 {"released":true,"releasesLeft":2,"releaseLimit":3}`, `404 unknown_license`,
+  `404 not_activated`, `429 too_many_releases` (body also has `releasesLeft` and
+  `releaseLimit`). When `releasesLeft` is 0 the reply adds `nextReleaseAt` (UTC time
+  the oldest release in the rolling 30 days expires; absent if releases are disabled).
+
+**Status**: `POST {serverUrl}/v1/status` with `{licenseId, hardwareId}`. Read-only,
+no activation needed.
+
+* `200 {"releasesLeft":0,"releaseLimit":3,"nextReleaseAt":"..."}` (`nextReleaseAt`
+  only when `releasesLeft` is 0), `403 revoked`, `403 expired`, `404 unknown_license`,
+  `400 bad_request`.
 
 The client only accepts a lease whose signature verifies with the configured
 public key and whose nonce, license id and hardware id match the request.
@@ -177,7 +189,7 @@ One server instance per application:
   most 10 instances), 100 Workers, 500 MB per database, 100,000 requests per day
   for the account as a whole.
 
-The setup script has only been verified in dry-run mode so far.
+The Worker was deployed and verified end to end (HTTPS, seats, release, revocation) on a test instance.
 
 ## Practical notes
 * `https` is required. Plain `http` is accepted only for `localhost` /

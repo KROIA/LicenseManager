@@ -82,12 +82,51 @@ describe('release', () => {
       expect((await lease(id, hw(i))).status).toBe(200);
       const r = await release(id, hw(i));
       expect(r.status).toBe(200);
-      expect(await r.json()).toEqual({ released: true });
+      expect(await r.json()).toEqual({ released: true, releasesLeft: 3 - i, releaseLimit: 3,
+        ...(i === 3 && { nextReleaseAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/) }) });
     }
     expect((await lease(id, hw(4))).status).toBe(200);
     const r = await release(id, hw(4));
     expect(r.status).toBe(429);
-    expect(await r.json()).toEqual({ error: 'too_many_releases' });
+    const j = await r.json();
+    expect(j).toMatchObject({ error: 'too_many_releases', releasesLeft: 0, releaseLimit: 3 });
+    const next = Date.parse(j.nextReleaseAt + 'Z');
+    expect(next - Date.now()).toBeGreaterThan(29.9 * 86400000);
+    expect(next - Date.now()).toBeLessThanOrEqual(30 * 86400000);
+  });
+});
+
+describe('status', () => {
+  const status = (licenseId, hardwareId = hw(1), e = env) =>
+    worker.fetch(new Request('https://x/v1/status', { method: 'POST', body: JSON.stringify({ licenseId, hardwareId }) }), e);
+  const count = async (id) => (await env.DB.prepare('SELECT COUNT(*) AS c FROM releases WHERE license_hash = ?')
+    .bind(await sha256Hex(id)).first()).c;
+  it('counts down, hides nextReleaseAt until 0 left, writes nothing', async () => {
+    const id = await addLicense({ seats: 1 });
+    let r = await status(id); // no activation needed
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ releasesLeft: 3, releaseLimit: 3 });
+    for (let i = 1; i <= 2; i++) { await lease(id, hw(i)); await release(id, hw(i)); }
+    expect(await (await status(id)).json()).toEqual({ releasesLeft: 1, releaseLimit: 3 });
+    await lease(id, hw(3)); await release(id, hw(3));
+    const j = await (await status(id)).json();
+    expect(j).toMatchObject({ releasesLeft: 0, releaseLimit: 3 });
+    expect(j.nextReleaseAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/);
+    const before = await count(id);
+    await status(id); await status(id);
+    expect(await count(id)).toBe(before);
+  });
+  it('releases disabled: limit 0, left 0, no nextReleaseAt', async () => {
+    const id = await addLicense({});
+    expect(await (await status(id, hw(1), { ...env, MAX_RELEASES_PER_30_DAYS: '0' })).json()).toEqual({ releasesLeft: 0, releaseLimit: 0 });
+  });
+  it('validates like release', async () => {
+    expect((await status('nope')).status).toBe(404);
+    expect(await (await status(await addLicense({ revoked: 1 }))).json()).toEqual({ error: 'revoked' });
+    expect(await (await status(await addLicense({ until: '2020-01-01' }))).json()).toEqual({ error: 'expired' });
+    expect((await status('bad id!')).status).toBe(400);
+    expect((await status('x', 'zz')).status).toBe(400);
+    expect((await post('/v1/status', null, '{not json')).status).toBe(400);
   });
 });
 

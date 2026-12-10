@@ -111,8 +111,14 @@ All bodies are JSON, max 2 KB. Errors are `{"error":"<code>"}`.
 - 400 `bad_request`, 403 `revoked` / `expired`, 404 `unknown_license`, 409 `no_seats`, 500 `server_error`
 
 `POST /v1/release` `{licenseId, hardwareId}` (free a seat)
-- 200 `{"released":true}`
-- 400 `bad_request`, 404 `unknown_license` / `not_activated`, 429 `too_many_releases` (limit per license per 30 days)
+- 200 `{"released":true,"releasesLeft":2,"releaseLimit":3}`
+- 400 `bad_request`, 404 `unknown_license` / `not_activated`, 429 `too_many_releases` (limit per license per 30 days; the body also carries `releasesLeft` (0) and `releaseLimit`)
+- `releasesLeft` counts after this release, `releaseLimit` is `MAX_RELEASES_PER_30_DAYS`. When `releasesLeft` is 0 the reply adds `nextReleaseAt` (UTC, when the oldest release in the rolling 30 days leaves the window; absent if releases are disabled with limit 0).
+
+`POST /v1/status` `{licenseId, hardwareId}` (read-only: how many releases are left)
+- 200 `{"releasesLeft":0,"releaseLimit":3,"nextReleaseAt":"2026-12-30T10:00:00"}` (`nextReleaseAt` only when `releasesLeft` is 0)
+- 400 `bad_request`, 403 `revoked` / `expired`, 404 `unknown_license`
+- Same input rules as release. The machine needs no activation: the reply only reveals a count for its own license. Writes nothing.
 
 Anything else: 404 `not_found`.
 
