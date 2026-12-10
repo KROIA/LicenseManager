@@ -18,8 +18,10 @@
 #include "Theme.h"
 #include "ToolRules.h"
 
+#include <QAbstractSpinBox>
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
 #include <QCloseEvent>
 #include <QKeyEvent>
 #include <QFileDialog>
@@ -350,6 +352,16 @@ void ToolWindow::refreshState()
 
 bool ToolWindow::eventFilter(QObject* watched, QEvent* event)
 {
+	// The wheel over a combo box or spin box inside a scrollable area scrolls the area instead of changing the value.
+	if (event->type() == QEvent::Wheel && (qobject_cast<QComboBox*>(watched) || qobject_cast<QAbstractSpinBox*>(watched)))
+	{
+		for (QWidget* p = static_cast<QWidget*>(watched)->parentWidget(); p; p = p->parentWidget())
+			if (QAbstractScrollArea* area = qobject_cast<QAbstractScrollArea*>(p))
+			{
+				QCoreApplication::sendEvent(area->viewport(), event);
+				return true;
+			}
+	}
 	// A click outside the search field and its results closes the results.
 	if (event->type() == QEvent::MouseButtonPress && m_results && m_results->isVisible())
 	{

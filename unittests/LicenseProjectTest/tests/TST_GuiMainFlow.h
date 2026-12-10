@@ -8,8 +8,14 @@
 
 #include <QFile>
 #include <QInputDialog>
+#include <QComboBox>
 #include <QListWidget>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSpinBox>
 #include <QTableWidget>
+#include <QVBoxLayout>
+#include <QWheelEvent>
 
 /*
     GUI tests of the main flow (LM-35): new project in a temp folder, issue an offline license from a request code,
@@ -27,6 +33,7 @@ public:
 		ADD_TEST(TST_GuiMainFlow::newProjectInTempFolder);
 		ADD_TEST(TST_GuiMainFlow::issueTypoReissueDelete);
 		ADD_TEST(TST_GuiMainFlow::lockAndUnlock);
+		ADD_TEST(TST_GuiMainFlow::wheelScrollsNotCombos);
 	}
 
 private:
@@ -215,6 +222,40 @@ private:
 		TEST_ASSERT_M(right.ok(), right.text());
 		TEST_ASSERT(p.doc().licenses.isEmpty() && G::rowCount(table) == 0 && text(&page, "licensesCount") == "0 of 0 licenses");
 		TEST_ASSERT(!byId(&page, "detailDelete"));   // the detail pane is empty again
+	}
+
+	// The wheel over a combo box in a scrollable area scrolls the area; outside one it still changes the value.
+	TEST_FUNCTION(wheelScrollsNotCombos)
+	{
+		TEST_START;
+		Preferences prefs;
+		prefs.persistent = false;
+		ToolWindow win(prefs);   // installs the application-wide filter
+		auto combo = [] { QComboBox* c = new QComboBox; c->addItems({ "a", "b", "c" }); return c; };
+		auto wheel = [](QWidget* w) {
+			QWheelEvent e(QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+			QApplication::sendEvent(w, &e);
+		};
+		QScrollArea area;
+		area.resize(200, 100);
+		QWidget* content = new QWidget;
+		QVBoxLayout* l = new QVBoxLayout(content);
+		QComboBox* inside = combo();
+		l->addWidget(inside);
+		l->addSpacing(1000);
+		area.setWidget(content);
+		area.show();
+		QSpinBox* spin = new QSpinBox;
+		l->addWidget(spin);
+		wheel(inside);
+		wheel(spin);
+		TEST_ASSERT(inside->currentIndex() == 0 && spin->value() == 0);
+		TEST_ASSERT(area.verticalScrollBar()->value() > 0);
+		QComboBox* outside = combo();
+		outside->show();
+		wheel(outside);
+		TEST_ASSERT(outside->currentIndex() == 1);
+		delete outside;
 	}
 
 	TEST_FUNCTION(lockAndUnlock)

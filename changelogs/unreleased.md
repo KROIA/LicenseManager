@@ -30,6 +30,7 @@
 | ![bugfix] | A retired property is no longer passed on to new licenses made from a template; the template keeps its value for when the property is un-retired (LM-50). |
 | ![bugfix] | New license dialog: the dialog shrinks back after "Bind seats to PCs" is unticked (LM-53). |
 | ![bugfix] | New license dialog: no lone radio button that cannot be clicked. With hardware binding off, a text explains how to enable binding on the Checks page. With binding required, the forced choice is no longer shown as a radio button (LM-53). |
+| ![improvement] | Tool: the mouse wheel over a combo box or spin box inside a scrollable page or dialog scrolls the page instead of changing the value. |
 | ![bugfix] | Server README: the license command table had a pasted copy of the README's beginning inside the `data` row (LM-53). |
 | ![bugfix] | "Copy delivery text" no longer copies an empty text: without a project text a built-in default is used, and the new "Edit delivery text..." button edits the project's text with placeholder list, live preview and reset (LM-52). |
 
