@@ -7,4 +7,5 @@
 #include "tests/TST_Schema3.h"
 #include "tests/TST_Clock.h"
 #include "tests/TST_LicenseServer.h"
+#include "tests/TST_ProductKey.h"
 //#include "test_nasted.h"

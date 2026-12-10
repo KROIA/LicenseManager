@@ -301,3 +301,16 @@ test('product key: generation and normalization', () => {
   assert.equal(P(['revoke', '--id', 'k7qmd 4txrb 9hwpn 2cfgv 6jyae']).sql, P(['revoke', '--id', id]).sql);
   assert.match(P(['revoke', '--id', 'old_Id-with-dash']).sql, new RegExp(createHash('sha256').update('old_Id-with-dash').digest('hex')));
 });
+
+test('product key examples shared with the C++ library', async () => {
+  const { readFileSync } = await import('node:fs');
+  const ex = JSON.parse(readFileSync(new URL('./fixtures/product-keys.json', import.meta.url), 'utf8'));
+  assert.ok(ex.length >= 14);
+  for (const e of ex) {
+    const id = normalizeLicenseId(e.input);
+    assert.equal(id, e.id, JSON.stringify(e.input));
+    const isKey = /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{25}$/.test(id);
+    assert.equal(isKey, e.isKey, JSON.stringify(e.input));
+    assert.equal(e.grouped, isKey ? groupLicenseId(id) : id, JSON.stringify(e.input));
+  }
+});

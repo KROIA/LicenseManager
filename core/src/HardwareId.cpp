@@ -2,6 +2,10 @@
 
 #include <openssl/evp.h>
 
+#include <QByteArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -268,6 +272,71 @@ namespace LicenseManager
     std::string HardwareId::generateMachineKey(std::uint32_t components, const std::string& salt)
     {
         return buildHash("LMWRAP1", components, salt);
+    }
+
+    static bool isHex64(const std::string& s)
+    {
+        if (s.size() != 64)
+            return false;
+        for (char c : s)
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+                return false;
+        return true;
+    }
+
+    std::string HardwareId::makeLicenseRequest(std::uint32_t components, const std::string& salt)
+    {
+        std::string h = generate(components, salt), k = generateMachineKey(components, salt);
+        if (h.empty() || k.empty())
+            return std::string();
+        std::string json = "{\"h\":\"" + h + "\",\"k\":\"" + k + "\"}";
+        QByteArray b = QByteArray::fromRawData(json.data(), (int)json.size())
+                           .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        return "LMREQ1:" + std::string(b.constData(), (size_t)b.size());
+    }
+
+    bool HardwareId::parseLicenseRequest(const std::string& text, std::string& hardwareId, std::string& machineKey)
+    {
+        hardwareId.clear();
+        machineKey.clear();
+        auto isWs = [](char c) { return c == ' ' || (c >= 9 && c <= 13); };
+        size_t b = 0, e = text.size();
+        while (b < e && isWs(text[b])) ++b;
+        while (e > b && isWs(text[e - 1])) --e;
+        if (e - b > 512)
+            return false;
+        const std::string t = text.substr(b, e - b);
+        if (isHex64(t))
+        {
+            hardwareId = t;
+            return true;
+        }
+        static const std::string prefix = "LMREQ1:";
+        if (t.compare(0, prefix.size(), prefix) != 0)
+            return false;
+        std::string body = t.substr(prefix.size());
+        while (!body.empty() && body.back() == '=') // padding accepted, not required
+            body.pop_back();
+        if (body.empty() || body.size() % 4 == 1)
+            return false;
+        for (char c : body)
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+                return false;
+        QByteArray raw = QByteArray::fromBase64(QByteArray::fromRawData(body.data(), (int)body.size()),
+                                                QByteArray::Base64UrlEncoding);
+        QJsonParseError err;
+        QJsonDocument doc = QJsonDocument::fromJson(raw, &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject())
+            return false;
+        QJsonValue h = doc.object().value("h"), k = doc.object().value("k");
+        if (!h.isString() || !k.isString())
+            return false;
+        std::string hs = h.toString().toStdString(), ks = k.toString().toStdString();
+        if (!isHex64(hs) || !isHex64(ks))
+            return false;
+        hardwareId = hs;
+        machineKey = ks;
+        return true;
     }
 
     std::vector<std::string> HardwareId::generatePerComponent(std::uint32_t components,

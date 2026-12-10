@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <vector>
 #include <cstring>
+#include <charconv>
 
 
 #define ENCRYPTED_STRING(x) EncryptedConstant::decrypt_string(EncryptedConstant::encrypt_string(x))
@@ -400,12 +401,138 @@ namespace LicenseManager
 		return sha256_hex(appKey + "\x1e" + context);
 	}
 
+	bool License::getBoolProperty(const std::string& key, bool defaultValue) const
+	{
+		auto it = m_licenseData.find(key);
+		if (it == m_licenseData.end() || (it->second != "1" && it->second != "0"))
+			return defaultValue;
+		return it->second == "1";
+	}
+
+	std::int64_t License::getIntProperty(const std::string& key, std::int64_t defaultValue) const
+	{
+		auto it = m_licenseData.find(key);
+		if (it == m_licenseData.end())
+			return defaultValue;
+		const std::string& s = it->second;
+		std::int64_t v = 0;
+		// from_chars: optional '-', digits only; no '+', no spaces; errc on overflow
+		auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+		return (r.ec == std::errc() && r.ptr == s.data() + s.size()) ? v : defaultValue;
+	}
+
+	std::string License::getTextProperty(const std::string& key, const std::string& defaultValue) const
+	{
+		auto it = m_licenseData.find(key);
+		return it == m_licenseData.end() ? defaultValue : it->second;
+	}
+
+	static const char* const productKeyAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+	static bool isId25(const std::string& s)
+	{
+		if (s.size() != 25)
+			return false;
+		for (char c : s)
+			if (c == 0 || !strchr(productKeyAlphabet, c)) // strchr finds the terminator for c == 0
+				return false;
+		return true;
+	}
+
+	std::string License::generateLicenseId()
+	{
+		unsigned char buf[25];
+		if (RAND_bytes(buf, sizeof(buf)) != 1)
+			return std::string();
+		std::string id;
+		for (unsigned char b : buf)
+			id += productKeyAlphabet[b & 31]; // 256 % 32 == 0: no bias
+		OPENSSL_cleanse(buf, sizeof(buf));
+		return id;
+	}
+
+	// Mirrors JS: text.replace(/[-\s]/g,'').toUpperCase() followed by the 25 char alphabet test.
+	// JS \s = TAB LF VT FF CR SP, U+00A0 U+1680 U+2000-200A U+2028 U+2029 U+202F U+205F U+3000 U+FEFF (not U+0085).
+	// Of all non-ASCII code points only these upper-case into alphabet letters only (checked against
+	// node for all of Unicode): U+017F->S, U+00DF->SS, U+FB00->FF, U+FB02->FL, U+FB04->FFL, U+FB05/FB06->ST.
+	// Everything else non-ASCII (e.g. U+0131->I, which is not in the alphabet) can never yield a key.
+	// Invalid UTF-8 cannot come from a JS string: not a key.
+	std::string License::normalizeLicenseId(const std::string& text)
+	{
+		std::string out;
+		const unsigned char* p = (const unsigned char*)text.data();
+		const size_t n = text.size();
+		for (size_t i = 0; i < n;)
+		{
+			std::uint32_t cp = p[i];
+			int len = 1;
+			if (cp >= 0x80)
+			{
+				len = cp >= 0xF0 ? 4 : cp >= 0xE0 ? 3 : cp >= 0xC2 ? 2 : 0;
+				if (len == 0 || cp > 0xF4 || i + len > n)
+					return text;
+				cp &= (0x3F >> (len - 1));
+				for (int j = 1; j < len; ++j)
+				{
+					if ((p[i + j] & 0xC0) != 0x80)
+						return text;
+					cp = (cp << 6) | (p[i + j] & 0x3F);
+				}
+				static const std::uint32_t minCp[] = { 0, 0, 0x80, 0x800, 0x10000 };
+				if (cp < minCp[len] || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000))
+					return text;
+			}
+			i += len;
+			if (cp == '-' || cp == ' ' || (cp >= 9 && cp <= 13) || cp == 0xA0 || cp == 0x1680 ||
+				(cp >= 0x2000 && cp <= 0x200A) || cp == 0x2028 || cp == 0x2029 || cp == 0x202F ||
+				cp == 0x205F || cp == 0x3000 || cp == 0xFEFF)
+				continue;
+			const char* rep = nullptr;
+			if (cp < 0x80)
+			{
+				out += (char)((cp >= 'a' && cp <= 'z') ? cp - 32 : cp);
+				if (out.size() > 25)
+					return text;
+				continue;
+			}
+			else if (cp == 0x17F) rep = "S";
+			else if (cp == 0xDF) rep = "SS";
+			else if (cp == 0xFB00) rep = "FF";
+			else if (cp == 0xFB02) rep = "FL";
+			else if (cp == 0xFB04) rep = "FFL";
+			else if (cp == 0xFB05 || cp == 0xFB06) rep = "ST";
+			else
+				return text;
+			out += rep;
+			if (out.size() > 25 + 3) // already too long to be a key
+				return text;
+		}
+		return isId25(out) ? out : text;
+	}
+
+	bool License::isProductKey(const std::string& text)
+	{
+		return isId25(normalizeLicenseId(text));
+	}
+
+	std::string License::formatProductKey(const std::string& id)
+	{
+		if (!isId25(id))
+			return id;
+		std::string out;
+		for (size_t i = 0; i < 25; i += 5)
+			out += (i ? "-" : "") + id.substr(i, 5);
+		return out;
+	}
+
 	std::string License::generateAppKey()
 	{
 		unsigned char buf[32];
 		if (RAND_bytes(buf, sizeof(buf)) != 1)
 			return std::string();
-		return bytes_to_hex(std::string((const char*)buf, sizeof(buf)));
+		std::string hex = bytes_to_hex(std::string((const char*)buf, sizeof(buf)));
+		OPENSSL_cleanse(buf, sizeof(buf));
+		return hex;
 	}
 
 	// AES-256-GCM, key = machine key bytes, wrapped = base64(IV(12) | ct | tag(16)).

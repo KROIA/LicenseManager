@@ -81,6 +81,17 @@ namespace LicenseManager
         static std::string generateMachineKey(std::uint32_t components = Default,
                                               const std::string& salt = std::string());
 
+        // Request code "LMREQ1:<base64url, no padding, of {"h":"<hardwareId>","k":"<machineKey>"}>" for this
+        // machine; "" if none of the components is available.
+        static std::string makeLicenseRequest(std::uint32_t components = Default,
+                                              const std::string& salt = std::string());
+
+        // Parses untrusted text: a request code (<= 512 chars, both fields 64 lowercase hex) or a bare
+        // hardware id (64 lowercase hex; machineKey is then empty). Surrounding whitespace is ignored.
+        // false -> both outputs are cleared.
+        static bool parseLicenseRequest(const std::string& text, std::string& hardwareId,
+                                        std::string& machineKey);
+
         // One fingerprint hash per selected component (same order as
         // componentList). Use together with countMatching() for fuzzy matching.
         static std::vector<std::string> generatePerComponent(std::uint32_t components = Default,

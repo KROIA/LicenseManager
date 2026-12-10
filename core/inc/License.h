@@ -207,7 +207,24 @@ namespace LicenseManager
 		std::string deriveSecret(const std::string& publicKey, const std::string& machineKeyHex,
 								 const std::string& context) const;
 
-		// 32 random bytes as 64 lowercase hex chars.
+		// Typed reads of licenseData (encoding: bool "1"/"0", int decimal signed 64 bit, text as is).
+		// Missing property or unparsable value -> defaultValue. Int: no sign "+", no spaces, no junk.
+		bool getBoolProperty(const std::string& key, bool defaultValue) const;
+		std::int64_t getIntProperty(const std::string& key, std::int64_t defaultValue) const;
+		std::string getTextProperty(const std::string& key, const std::string& defaultValue) const;
+
+		// Product key / license id (25 chars of 23456789ABCDEFGHJKLMNPQRSTUVWXYZ). Same rules as
+		// generateLicenseId / normalizeLicenseId / groupLicenseId in server/cloudflare/scripts/license.mjs.
+		// Returns "" if the random generator fails.
+		static std::string generateLicenseId();
+		// Input must be UTF-8 (e.g. QString::toStdString()); other encodings count as not a key.
+		// Drops '-' and whitespace, upper-cases; returns that if it is a 25 char id, else text unchanged.
+		static std::string normalizeLicenseId(const std::string& text);
+		static bool isProductKey(const std::string& text);
+		// 25 char id -> "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"; anything else unchanged.
+		static std::string formatProductKey(const std::string& id);
+
+		// 32 random bytes as 64 lowercase hex chars; "" if the random generator fails.
 		static std::string generateAppKey();
 		// Encrypts the application key (hex) for a machine (64 hex chars) with
 		// AES-256-GCM and stores it as the wrapped key. false on malformed input.

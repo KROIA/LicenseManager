@@ -172,3 +172,25 @@ if (license.isVerified(decryptedPublicKey))
     }
 }
 ```
+
+## Typed properties, product keys, license requests
+
+```cpp
+using namespace LicenseManager;
+bool pro      = lic.getBoolProperty("edition.pro", false);   // "1" / "0", anything else -> default
+int64_t seats = lic.getIntProperty("seats", 1);              // decimal int64; "+5", " 5", "5a", overflow -> default
+std::string s = lic.getTextProperty("label", "");
+
+std::string id = License::generateLicenseId();               // 25 chars of 23456789ABCDEFGHJKLMNPQRSTUVWXYZ
+std::string shown = License::formatProductKey(id);           // XXXXX-XXXXX-XXXXX-XXXXX-XXXXX
+bool ok = License::isProductKey(typed);                      // typed text normalizes to a 25 char id
+std::string use = License::normalizeLicenseId(typed);        // drops '-' and whitespace, upper-cases; else unchanged
+
+std::string req = HardwareId::makeLicenseRequest(components, salt);   // "LMREQ1:<base64url>" for the vendor
+std::string hw, mk;
+bool parsed = HardwareId::parseLicenseRequest(req, hw, mk);           // vendor side; bare hardware id: mk empty
+```
+
+Text passed to the product key functions must be UTF-8 (e.g. `QString::toStdString()`); other encodings count as not a key. `generateLicenseId()` and `generateAppKey()` return an empty string if the random generator fails.
+
+The product key functions give the same results as `server/cloudflare/scripts/license.mjs` (shared examples in the unit tests).
