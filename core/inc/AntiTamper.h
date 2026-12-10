@@ -40,12 +40,42 @@ namespace LicenseManager
         // good build. See the header notes on how to obtain the reference value.
         static std::uint64_t checksumRange(const void* begin, std::size_t size);
 
-        // Anti-rollback: persists the highest timestamp ever seen (obfuscated
-        // with obfuscationKey) in stateFilePath. Returns false if the supplied
-        // nowUnix is earlier than the stored high-water mark (clock rolled back),
-        // true otherwise. Updates the stored value to max(stored, nowUnix).
-        // Pass a per-machine value (e.g. a hardware id) as obfuscationKey so the
-        // state file cannot simply be copied between machines.
+        // --- Clock rollback protection ---------------------------------------
+        // A high-water mark of the time is kept in up to two stores (a file and a
+        // registry value under HKEY_CURRENT_USER), authenticated with HMAC-SHA256.
+        struct ClockState
+        {
+            std::string filePath;      // "" = no file store
+            std::string registryPath;  // key path under HKCU, e.g. "Software\\MyCompany\\MyApp"; "" = none (Windows only)
+            std::string key;           // secret mixed into the HMAC, e.g. HardwareId::generateMachineKey()
+        };
+        enum class ClockResult { ok, rolledBack, tampered };
+
+        // Clocks may legitimately jump by hours; going back less than this is
+        // clamped (see checkClock), so it gains an attacker nothing.
+        static constexpr std::int64_t clockToleranceSeconds = 24 * 3600;
+
+        // Checks nowUnix against the stored mark and floorUnix (signed evidence
+        // that a time has passed, e.g. a license's issuedAt) and records the new
+        // mark. effectiveUnix (optional) = the time to use for expiry decisions.
+        //   tampered   : a store exists but none holds a valid record (nothing written)
+        //   rolledBack : nowUnix < mark - clockToleranceSeconds (nothing lowered)
+        //   ok         : effective = max(nowUnix, mark) is written to all stores
+        static ClockResult checkClock(const ClockState& state, std::int64_t nowUnix,
+                                      std::int64_t floorUnix = 0, std::int64_t* effectiveUnix = nullptr);
+
+        // Kernel time witness: true if the file store's last-modified time is more than
+        // clockToleranceSeconds after nowUnix. The filesystem stamps the file with the
+        // kernel's time, which per-process date-faking tools do not change.
+        // false if state.filePath is empty or the file does not exist.
+        static bool fileTimeAhead(const ClockState& state, std::int64_t nowUnix);
+
+        // Overwrites the mark in all configured stores with a time from a trusted
+        // source (e.g. a fresh signed server response). May lower the mark.
+        static void setTrustedTime(const ClockState& state, std::int64_t trustedUnix);
+
+        // Thin wrapper: checkClock({stateFilePath, "", obfuscationKey}, nowUnix) == ok.
+        // obfuscationKey is the HMAC secret; use a per-machine value.
         static bool checkAndRecordTime(const std::string& stateFilePath,
                                        const std::string& obfuscationKey,
                                        std::int64_t nowUnix);

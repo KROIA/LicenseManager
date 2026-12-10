@@ -17,17 +17,20 @@ that are blocked.
 
 | # | Mechanism | Attack it raises the cost of | Where |
 |---|-----------|------------------------------|-------|
-| 1 | Full-payload digital signature | Forging or editing a license | `License::signLicense` / `check` |
+| 1 | Full-payload digital signature (schema 3) | Forging or editing a license | `License::signLicense` / `check` |
 | 2 | Public-key obfuscation | Replacing the embedded key; `strings` search | `EncryptedConstant` |
 | 3 | Node-locking (hardware binding) | Copying one license to many machines | `HardwareId` |
 | 4 | Fuzzy node-locking | False lockouts *and* trivial spoofing | `HardwareId::generatePerComponent` |
 | 5 | Signed validity window | Using a time-limited license forever | `setValidFrom` / `setValidUntil` |
-| 6 | Anti-rollback clock check | Turning the clock back to beat expiry | `AntiTamper::checkAndRecordTime` |
+| 6 | Anti-rollback clock check | Turning the clock back to beat expiry | `License::check(..., clockState)` / `AntiTamper::checkClock` |
 | 7 | Debugger detection | Live reverse engineering | `AntiTamper::isDebuggerPresent` |
 | 8 | Timing probe | Single-stepping / instrumentation | `AntiTamper::isSingleStepped` |
 | 9 | Code checksum | Patching the binary | `AntiTamper::checksumRange` |
-| 10 | Derived-secret (non-boolean) check | Flipping the `if (valid)` jump | `License::deriveSecret` |
+| 10 | Derived-secret (non-boolean) check, machine-wrapped key | Flipping the `if (valid)` jump; license copied to another machine | `License::deriveSecret` / `wrapAppKey` |
 | 11 | Guard token | Bypass + patch combined | `AntiTamper::guardToken` |
+| 13 | Online leases (optional) | Sharing one license over many PCs; using a revoked license; offline clock tricks | `LicenseServer::checkLease` |
+
+Layer 13 is optional and described in [OnlineLicensing.md](OnlineLicensing.md).
 
 ---
 
@@ -37,11 +40,12 @@ PKCS#1 v1.5) through the modern OpenSSL EVP interface. The application ships onl
 the matching public key and calls `isVerified()` / `check()` to confirm the
 license was produced by the key holder and has not been altered.
 
-The signed payload is a canonical, deterministic JSON representation that now
-covers **all** trust-relevant fields — the license data, the name, the node-lock
-fingerprint and the validity window — so editing *any* of them invalidates the
-signature. (Earlier versions signed only the license data, leaving the name and
-other fields unauthenticated.)
+The signed payload (schema 3) is the base64-decoded `payload` of the license
+file, signed exactly as stored. It covers **all** trust-relevant fields — license
+id, license data, name, node-lock fingerprint, validity window, issue time, nonce
+and wrapped application key — so editing *any* of them invalidates the signature.
+See [LicenseFile.md](LicenseFile.md#file-structure) for the format and for
+schema-2 files, which still verify.
 
 **Raises the cost of.** Forging a license, or editing fields (expiry, tier, name,
 hardware binding) in an issued license. Without the private key this is
@@ -51,8 +55,8 @@ computationally infeasible.
 than defeating it (see layer 10), or who replaces the embedded public key (layer
 2).
 
-**Compatibility note.** Because the signed payload expanded, licenses issued by
-pre-hardening versions no longer verify and must be re-generated.
+**Compatibility note.** Licenses issued by pre-hardening versions (signing only
+the license data) no longer verify and must be re-generated.
 
 ---
 
@@ -114,6 +118,12 @@ for the full trade-off notes):
 | `BiosInfo`     | Baseboard/BIOS identifiers from the registry |
 | `UserName`     | Current OS user |
 
+`HW::generateMachineKey(components, salt)` derives a second value from the same
+hardware: a 64-hex-char secret that is unrelated to the hardware id. The hardware
+id is public (stored in the license); the machine key is **never stored**. It is
+used to wrap the application key (layer 10). The customer must therefore send
+the vendor **both** the hardware id and the machine key.
+
 **Raises the cost of.** The zero-skill "crack": copying one valid `.lic` to every
 machine. This is the single highest-value offline protection.
 
@@ -143,10 +153,12 @@ lower threshold trades security for tolerance.
 ---
 
 ## 5. Signed validity window
-**How it works.** `setValidFrom()` / `setValidUntil()` take ISO-8601 strings, are
+**How it works.** `setValidFrom()` / `setValidUntil()` take UTC date strings, are
 part of the signed payload, and are enforced by `check()`, which returns
-`notYetValid` or `expired`. Comparison is lexicographic, which is correct for
-zero-padded ISO-8601.
+`notYetValid` or `expired`. The accepted formats are `YYYY-MM-DD` and
+`YYYY-MM-DD[T| ]HH:MM:SS`, years 1970..9999. Any other value in `validFrom` /
+`validUntil`, or an unparseable `nowIso`, makes `check()` return `malformed`.
+Times are compared numerically.
 
 **Raises the cost of.** Editing an expiry date (blocked by layer 1) and running a
 time-limited or subscription license past its term.
@@ -157,23 +169,60 @@ controls — pair this with layer 6.
 ---
 
 ## 6. Anti-rollback clock check
-**How it works.** `AntiTamper::checkAndRecordTime()` persists the highest
-timestamp ever seen, XOR-obfuscated with a per-machine key (pass a hardware id),
-and reports `false` when the current time is earlier than that high-water mark.
+**How it works.** The latest time the application has seen (a high-water mark) is
+stored in a file and/or a value under `HKEY_CURRENT_USER\<registryPath>`. Each
+store is authenticated with HMAC-SHA256 keyed from `ClockState::key` (use the
+machine key). If one store is deleted the other still holds, and the missing one
+is restored on the next check.
 
 ```c++
-std::string state = /* app data dir */ + "/.lmstate";
-bool ok = LicenseManager::AntiTamper::checkAndRecordTime(
-              state, hwId, LicenseManager::AntiTamper::nowUnix());
-if (!ok) { /* clock rolled back */ }
+LicenseManager::AntiTamper::ClockState clock;
+clock.filePath     = appDataDir + "/license.lic.clock";
+clock.registryPath = "Software\\MyCompany\\MyApp";   // "" = file only
+clock.key          = machineKey;                      // HW::generateMachineKey(...)
+
+auto result = license.check(publicKey, hwId, clock);
+if (result == LicenseManager::License::VerificationResult::clockTampering) { /* ... */ }
 ```
+
+`check()` returns `clockTampering` when the clock is more than 24 hours
+(`AntiTamper::clockToleranceSeconds`) behind the latest time seen, or when a
+stored state exists but does not authenticate. Expiry is decided on the later of
+the current clock and the mark, so a rollback inside the tolerance does not
+revive an expired license. The tolerance exists because legitimate clocks jump
+by hours (timezone corrections, dual boot, first time synchronisation).
+
+Two more checks need no `ClockState` and apply to **every** `check()`, including
+the three-argument one, and a third needs a state file:
+* The signed `issuedAt` of a schema-3 license is a floor: a time more than 24
+  hours before it is `clockTampering`.
+* With the real clock, the library remembers the time of the first check in the
+  process and requires the clock not to fall behind it. This catches a clock
+  change while the application runs.
+
+* File-time witness: after `check()` has rewritten the clock state file, the
+  file's modification time, which the filesystem takes from the kernel, must not
+  be more than 24 hours ahead of the time the process sees
+  (`AntiTamper::fileTimeAhead(state, nowUnix)`); otherwise `clockTampering`. It
+  catches tools that fake the date for a single process. It applies only with the
+  real clock (no `nowIso`) and only with a `ClockState::filePath`.
+
+`AntiTamper::checkClock(state, nowUnix, floorUnix, &effectiveUnix)` and
+`AntiTamper::setTrustedTime(state, unix)` are the lower-level calls behind this.
+`checkAndRecordTime()` remains as a thin wrapper around `checkClock`.
 
 **Raises the cost of.** Setting the system clock back to before an expiry date, or
 back inside a validity window.
 
-**Limitations.** Deleting the state file resets the high-water mark; keying it to
-a hardware id stops the file being copied between machines but not deleted. Best
-combined with occasional trusted-time sources if any are available.
+**Limitations.**
+* Deleting **both** stores resets the mark; only the `issuedAt` floor remains.
+* The HMAC key is derived from values the PC's owner can compute. It stops casual
+  editing, not a determined attacker.
+* Restoring a VM snapshot rewinds everything local, including the mark.
+* A user whose clock was wrongly set far ahead gets `clockTampering` after
+  correcting it, until the state is reset. Offline: delete the state file and the
+  registry value. With [online leases](OnlineLicensing.md) the next lease from the
+  server resets it automatically.
 
 ---
 
@@ -225,25 +274,48 @@ patching the one conditional that acts on the result:
 if (license.isVerified(key)) { /* flip this jump == cracked */ }
 ```
 
-`License::deriveSecret(publicKey, context)` returns a cryptographic value that
-**only exists when the signature verifies** (it hashes the unforgeable signature
-with your context). Use that value as a key or seed for something the program
-genuinely needs — decrypt a resource, unlock a feature, seed a code path. If an
-attacker bypasses the check by patching a branch, the derived value is wrong and
-the dependent feature silently breaks. There is no boolean to flip.
+The vendor creates **one application key per product** and wraps it into each
+license, encrypted (AES-256-GCM) under the customer's machine key. The key is not
+in the application binary and can only be unwrapped on the machine the license was
+issued for.
 
 ```c++
-std::string key = license.deriveSecret(publicKey, "premium-feature");
+// Vendor, once per product (keep the result secret):
+std::string appKey = LicenseManager::License::generateAppKey();
+
+// Vendor, per customer (customerMachineKey was sent by the customer):
+license.wrapAppKey(appKey, customerMachineKey);
+license.signLicense(privateKey);
+
+// Application:
+std::string machineKey = HW::generateMachineKey(components, salt);
+std::string key = license.deriveSecret(publicKey, machineKey, "premium-feature");
 if (key.empty()) { /* not licensed */ }
 // Better: use `key` to decrypt an encrypted resource the feature needs.
 ```
 
-**Raises the cost of.** Jump/branch patching and "make it return true" — the
-cheapest and most popular cracks.
+`deriveSecret(publicKey, machineKeyHex, context)` returns a hash over the
+unwrapped application key and the context. It is empty unless the signature
+verifies **and** the unwrap succeeds. `license.unwrapAppKey(machineKey)` returns
+the application key itself. If an attacker bypasses the check by patching a
+branch, the value is wrong and the dependent feature silently breaks. There is
+no boolean to flip.
+
+The old `deriveSecret(publicKey, context)` is deprecated: its value is a hash of
+the signature, which is stored in the license file, so it can be computed from the
+file alone, and it differs per license (it cannot unlock something shared by all
+customers).
+
+**Raises the cost of.** Jump/branch patching and "make it return true", running
+with no license at all, a license copied to another machine, and a patched
+hardware-id comparison — the cheapest and most popular cracks.
 
 **Limitations.** Only as strong as how you *use* the derived value. If you turn it
 straight back into `if (!key.empty())`, you have re-introduced the single boolean.
-The gain comes from making correct program behaviour *depend* on the secret.
+The gain comes from making correct program behaviour *depend* on the secret. A
+customer who owns a valid license can still extract the application key on their
+own machine. The wrapped key needs an exact hardware match (no K-of-N tolerance);
+a hardware change needs a new license.
 
 ---
 
@@ -262,13 +334,35 @@ not compared.
 
 ---
 
+## 12. Link statically (no DLL swap)
+**How it works.** A protected application must link `LicenseManager_static`,
+never the shared DLL, and OpenSSL's libcrypto should be linked **statically**
+(CMake option `LICENSE_MANAGER_OPENSSL_STATIC`, default `ON`). Get static
+libraries from the Shining Light "Win64 OpenSSL v3" *full* package
+(`lib/VC/x64/{MD,MDd,MT,MTd}/libcrypto_static.lib`) or from your own build, and
+point `OPENSSL_ROOT_DIR` at it. If none is found, configuration falls back to the
+DLL and prints a warning.
+
+**Raises the cost of.** Bypassing the signature check by replacing
+`libcrypto-3-x64.dll` (or `LicenseManager.dll`) with a forged one whose
+`EVP_DigestVerify` always returns 1, which would make every forged license verify
+without touching your executable.
+
+**Limitations.** The verification code is then part of your exe and can still be
+patched there (see layers 10 and 11); this only removes the trivial drop-in
+replacement.
+
+---
+
 ## Putting it together — recommended usage
 1. **Sign the full payload** including a **node-lock fingerprint** and a
    **validity window** (layers 1, 3, 5).
 2. Ship the public key **obfuscated** (layer 2).
 3. On the client, call `check()` and gate real functionality through
-   **`deriveSecret()`** rather than a bare boolean (layer 10).
-4. Enforce the clock with **anti-rollback** (layer 6).
+   **`deriveSecret(publicKey, machineKey, context)`** rather than a bare boolean,
+   with the application key wrapped for the customer's machine (layer 10).
+4. Enforce the clock with **anti-rollback**: pass a `ClockState` keyed with the
+   machine key to `check()` (layer 6).
 5. Sprinkle **debugger/timing/checksum** probes and fold them in with
    **`guardToken()`** — from *several* places, never one central function
    (layers 7–9, 11).
@@ -278,6 +372,7 @@ not compared.
 ## What this library does *not* do
 - It cannot stop a determined reverse engineer with unlimited time on hardware
   they control. That is a property of all offline licensing.
-- It provides no server-side activation. If you can host a server, moving the
-  trust decision online is categorically stronger than everything above.
+- Server-side activation is optional ([OnlineLicensing.md](OnlineLicensing.md)).
+  If you can host a server, moving the trust decision online is categorically
+  stronger than the offline layers, but it does nothing against a patched binary.
 - The anti-tamper probes are Windows-only and best-effort.

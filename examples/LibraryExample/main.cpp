@@ -83,6 +83,14 @@ void createLicense()
 	license.setValidFrom("2025-01-01");
 	license.setValidUntil("2026-12-31");
 
+	// Schema 3: an id for the license, and an application key that is encrypted
+	// for this machine. Only this machine can unwrap it (see
+	// correctImplementationInYourApplication). Keep the app key secret.
+	license.setLicenseId("example-license-0001");
+	std::string appKey = LicenseManager::License::generateAppKey();
+	std::string machineKey = LicenseManager::HardwareId::generateMachineKey(s_hwComponents, s_hwSalt);
+	license.wrapAppKey(appKey, machineKey);
+
 	// Sign the license using the private key. Everything above (data, name,
 	// hardware id and validity window) is covered by the signature.
 	license.signLicense(privateKey);
@@ -162,7 +170,16 @@ void correctImplementationInYourApplication()
 	// Full check: signature + node-lock + validity window. Prefer this over the
 	// signature-only isVerified().
 	using VR = LicenseManager::License::VerificationResult;
-	VR result = license.check(decryptedPublicKey, currentHwId);
+
+	// Clock rollback protection: an authenticated high-water mark of the time is
+	// kept in a file and in the registry. Setting the PC clock back is detected
+	// (VR::clockTampering). The key is secret machine-bound material.
+	std::string machineKey = LicenseManager::HardwareId::generateMachineKey(s_hwComponents, s_hwSalt);
+	LicenseManager::AntiTamper::ClockState clock;
+	clock.filePath = "license.lic.clock";
+	clock.registryPath = "Software\\LibraryExample";
+	clock.key = machineKey;
+	VR result = license.check(decryptedPublicKey, currentHwId, clock);
 
 	LicenseManager::Logger::logInfo("License check: " + LicenseManager::License::toString(result));
 
@@ -172,7 +189,9 @@ void correctImplementationInYourApplication()
 		// attacker can flip, derive a value FROM the verified license and use it
 		// where the program genuinely needs it. If verification is bypassed, this
 		// value is wrong and the dependent feature silently breaks.
-		std::string featureKey = license.deriveSecret(decryptedPublicKey, "premium-feature-unlock");
+		// The machine key never leaves the machine; it unwraps the application key
+		// stored in the license, so the value cannot be computed from the file alone.
+		std::string featureKey = license.deriveSecret(decryptedPublicKey, machineKey, "premium-feature-unlock");
 
 		// Fold in the live anti-tamper state so the derived value is also wrong
 		// under a debugger. Call such checks from several places, not just here.

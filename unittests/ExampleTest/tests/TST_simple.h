@@ -3,6 +3,8 @@
 #include "UnitTest.h"
 #include "LicenseManager.h"
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 //#include <QObject>
 //#include <QCoreapplication>
 
@@ -63,18 +65,20 @@ private:
 	{
 		TEST_START;
 
-		// Edit the license file
+		// Edit the license file: the date is inside the base64 payload, so decode,
+		// change the date, and encode again.
 		QFile file(m_licenseFile.c_str());
-		TEST_ASSERT(file.open(QIODevice::ReadWrite));
-		QByteArray data = file.readAll();
-		// Find the date
-
-		int pos = data.indexOf(m_licDate.c_str());
+		TEST_ASSERT(file.open(QIODevice::ReadOnly));
+		QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
+		file.close();
+		QByteArray payload = QByteArray::fromBase64(json["payload"].toString().toUtf8());
+		int pos = payload.indexOf(m_licDate.c_str());
 		std::string newDate = "2021-01-01";
 		TEST_ASSERT(pos != -1);
-		data.replace(pos, m_licDate.size(), newDate.c_str());
-		file.seek(0);
-		file.write(data);
+		payload.replace(pos, (int)m_licDate.size(), newDate.c_str());
+		json["payload"] = QString::fromUtf8(payload.toBase64());
+		TEST_ASSERT(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		file.write(QJsonDocument(json).toJson());
 		file.close();
 
 		// Load the license

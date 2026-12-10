@@ -23,7 +23,8 @@ be made uncrackable** — only more expensive to crack. Everything in this libra
 raises that cost; none of it is absolute. The only categorically stronger model
 is online activation, where the private key and the trust decision live on a
 server the attacker cannot touch. This library is designed for the **fully
-offline** case, so treat every measure below as *defence in depth*, not a wall.
+offline** case, with optional [online leases](OnlineLicensing.md), so treat every
+measure below as *defence in depth*, not a wall.
 
 The single most important consequence: the classic crack is **not** forging a
 license or replacing the embedded public key. It is patching the one conditional
@@ -40,10 +41,11 @@ single-boolean pattern.
 
 ## What the library protects
 * **Integrity of the whole license.** The RSA-2048 signature (SHA-256, via the
-  modern OpenSSL EVP interface) now covers the entire payload — license data,
-  name, node-lock fingerprint and validity window. Editing any of them
-  invalidates the license. *(Older versions signed only the license data, so
-  licenses issued by them must be re-generated.)*
+  modern OpenSSL EVP interface) covers the entire payload — license id, license
+  data, name, node-lock fingerprint, validity window, issue time, nonce and
+  wrapped application key. Editing any of them invalidates the license; see
+  [LicenseFile.md](LicenseFile.md#file-structure). *(Older versions signed only
+  the license data, so licenses issued by them must be re-generated.)*
 * **Authenticity.** Only the holder of the private key can produce a license the
   embedded public key accepts.
 
@@ -74,10 +76,12 @@ tolerance to minor changes use `generatePerComponent()` + `countMatching()` and
 accept the license when at least *K of N* components still match.
 
 ## Validity window
-`setValidFrom()` / `setValidUntil()` take ISO-8601 date or datetime strings and
-are part of the signed payload. `check()` enforces them and returns `notYetValid`
-or `expired`. Because a fully offline app cannot trust the system clock, combine
-this with the anti-rollback helper below.
+`setValidFrom()` / `setValidUntil()` take UTC strings in the form `YYYY-MM-DD` or
+`YYYY-MM-DD[T| ]HH:MM:SS` (years 1970..9999) and are part of the signed payload.
+`check()` enforces them and returns `notYetValid` or `expired`; any other format
+gives `malformed`. Because a fully offline app cannot trust the system clock, pass
+a `ClockState` to `check()` (see
+[Hardening, layer 6](Hardening.md#6-anti-rollback-clock-check)).
 
 ## Hardening the check itself
 Prefer `check()` over `isVerified()` — it returns a typed `VerificationResult`
@@ -85,8 +89,12 @@ Prefer `check()` over `isVerified()` — it returns a typed `VerificationResult`
 branching on a single boolean:
 
 * **Derive a value from the verified license and *use* it.**
-  `License::deriveSecret(publicKey, context)` returns a cryptographic value that
-  only exists when the signature verifies. Use it as a key/seed for something the
+  `License::deriveSecret(publicKey, machineKeyHex, context)` returns a
+  cryptographic value that only exists when the signature verifies and the
+  application key wrapped in the license can be unwrapped with this machine's
+  `HardwareId::generateMachineKey()`. (The two-argument overload is deprecated; see
+  [Hardening, layer 10](Hardening.md#10-derived-secret-non-boolean-verification--the-key-technique).)
+  Use it as a key/seed for something the
   program genuinely needs (decrypt a resource, unlock a feature). If an attacker
   bypasses the check by patching a jump, this value is wrong and the dependent
   feature silently breaks — there is no boolean to flip.
@@ -102,8 +110,10 @@ computations rather than an `if`):
   and a direct PEB read.
 * `isSingleStepped()` — timing probe for heavy instrumentation.
 * `checksumRange()` — FNV-1a over a memory range to detect code patches.
-* `checkAndRecordTime()` — anti-rollback: persists an obfuscated high-water-mark
-  timestamp (keyed by a per-machine value) and reports clock roll-back.
+* `checkClock()` / `setTrustedTime()` — anti-rollback: keep an HMAC-authenticated
+  high-water-mark timestamp in a file and/or the registry (keyed by a per-machine
+  value). `License::check(..., clockState)` uses them and returns `clockTampering`.
+  `checkAndRecordTime()` is a thin wrapper.
 * `guardToken()` — folds live tamper state into an opaque token so downstream code
   misbehaves under analysis instead of exposing a patchable branch.
 

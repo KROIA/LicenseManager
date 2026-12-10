@@ -13,38 +13,69 @@ The data can be customized depending on the needs of your licensing model.<br>
 For license validation, the signature of the license data is also contained in the file.
 
 ## File structure
-The license is stored in json format.
+The license is stored in json format. New licenses use **schema 3**.
+* **payload:** Base64 of the UTF-8 payload JSON (see below). Decode it to read the fields.
+* **signature:** Single-line base64 RSASSA-PKCS1-v1_5 / SHA-256 signature over the decoded payload bytes exactly as stored. Generated using the [LicenseCreator](../examples/LicenseManager/README.md).
 * **libraryInfo:** Documents the LicenseManager library version.
-* **licenseData:** Stores the application specific license informations.
+
+Payload keys (all signed, so editing any of them invalidates the license):
+* **schema:** `3`.
+* **licenseId:** Identifies the license.
 * **name:** License display name.
+* **licenseData:** Stores the application specific license informations.
 * **hardwareId:** Node-lock fingerprint (empty = not bound to a machine).
 * **validFrom / validUntil:** ISO-8601 validity window (empty = unbounded).
-* **signature:** The signature is generated using the [LicenseCreator](../examples/LicenseGenerator/README.md) and is needed to check the license for validity.
+* **issuedAt:** UTC `YYYY-MM-DDTHH:MM:SS`. Set by the first `signLicense()` and kept when re-signing.
+* **nonce:** Only used by online-issued licenses, empty otherwise.
+* **wrappedKey:** Application key encrypted for one machine (empty if unused). See [Hardening, layer 10](Hardening.md#10-derived-secret-non-boolean-verification--the-key-technique).
 
-The signed payload now covers **licenseData, name, hardwareId, validFrom and
-validUntil** — editing any of them invalidates the license. *(Licenses created by
-older versions, which signed only `licenseData`, must be re-generated.)*
+Because the signature covers the stored payload bytes, verification does not
+re-serialize anything, and another tool can issue licenses without reproducing
+Qt's JSON output.
 
 ```
 {
     "libraryInfo": {
         "version": "00.00.0000"
     },
-    "licenseData": {
-        "expiryDate": "2025-01-01",
-        "name": "John Doe"
-    },
+    "payload": "eyJzY2hlbWEiOjMsImxpY2Vuc2VJZCI6Ii4uLiIs...",
+    "signature": "QlrjbbBULuuCBLQeXlZhcRTfGPuyU84RgVm/FeEi7Ke4Ie6Hy0YI2Bl8PIH6iilcIuCA4IABRzWoszWkY76QzV6FQC5UmAHshH+u8jLnTqIbixA6Q5m/fpTHnC1IWlVz..."
+}
+```
+
+Decoded `payload`:
+```
+{
+    "schema": 3,
+    "licenseId": "...",
     "name": "",
+    "licenseData": { "expiryDate": "2025-01-01", "name": "John Doe" },
     "hardwareId": "9f2c…",
     "validFrom": "2025-01-01",
     "validUntil": "2026-12-31",
-    "signature": "QlrjbbBULuuCBLQeXlZhcRTfGPuyU84RgVm/FeEi7Ke4Ie6Hy0YI2Bl8PIH6iilc\nIuCA4IABRzWoszWkY76QzV6FQC5UmAHshH+u8jLnTqIbixA6Q5m/fpTHnC1IWlVz\nUzQOEgzDpdE05VOk/sEAI1PLhBx5PWjb9M7TsKRosO/1tObMzH2hhoQgrGoS2ZmE\nnmcno781pmMei7kAMTpwrgdfNnLETbgKly/uVAP1YRI/ls51WSd6GfN8kGcsPz55\nD5qKYgL2UU1JAc1ck6KG6BLeY5+QPowOdG/5Yzi6HhNkzKHOQoDV0WwJGP56w5jG\nt8ZzzZtW0+5p3wTuZHH/oA==\n"
+    "issuedAt": "2025-01-01T12:00:00",
+    "nonce": "",
+    "wrappedKey": ""
 }
-
-
 ```
+
+### Older files (schema 2)
+Schema-2 files (fields in clear text, signature over a canonical re-serialization)
+still load and verify. `License::getSchema()` returns the loaded schema. Call
+`setSchema(2)` before `signLicense()` to produce the old format for applications
+that ship an older library version. Signatures with line breaks every 64
+characters (older versions) still verify.
+
+### Modifying a license
+Every setter of a signed field invalidates a loaded or signed license until
+`signLicense()` is called again.
+
+### Strings instead of files
+`saveToString()` / `loadFromString()` use the same format as the file functions.
+`loadFromString()` returns false for text that is not a license; `check()` then
+returns `malformed`.
 ## Lincense creation
-The license is generated using a external tool. For example you can use the [LicenseCreator](../examples/LicenseGenerator/README.md).<br>
+The license is generated using a external tool. For example you can use the [LicenseCreator](../examples/LicenseManager/README.md).<br>
 You can implement the same functionality using this example code.
 
 ```c++
@@ -63,6 +94,12 @@ LicenseManager::License license;
 
 // Set the license data
 license.setLicenseData(licenseData);
+license.setLicenseId("customer-0001");
+
+// Optional: bind to a machine and wrap the application key for it.
+// The customer must send BOTH values: the hardware id and the machine key.
+// license.setHardwareId(customerHardwareId);
+// license.wrapAppKey(appKeyHex, customerMachineKeyHex);   // appKeyHex = License::generateAppKey(), once per product
 
 // Sign the license using the private key
 license.signLicense(privateKey);

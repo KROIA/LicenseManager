@@ -1,0 +1,201 @@
+# Online licensing (optional)
+
+The developer of the protected application chooses between two kinds of license:
+
+* **Offline** — a signed license file, as described in [LicenseFile.md](LicenseFile.md).
+  No network code is involved.
+* **Online** — the application asks a license server for a *lease*. This page
+  describes that flow.
+
+Both end in the same `License` object and the same `License::check` result. See
+[Security.md](Security.md) and [Hardening.md](Hardening.md) for the threat model.
+
+## Overview
+* [How it works](#how-it-works)
+* [Usage](#usage)
+* [checkLease outcomes](#checklease-outcomes)
+* [Releasing a seat](#releasing-a-seat)
+* [Protocol](#protocol)
+* [Example server](#example-server)
+* [Practical notes](#practical-notes)
+* [Limitations](#limitations)
+
+---
+## How it works
+A lease is an ordinary schema-3 license, bound to this machine, with a short
+validity (the example server uses 14 days). The application:
+
+1. asks the server for a lease, sending the customer's license id;
+2. caches the lease in a file;
+3. asks again at the first `checkLease` of every process, and later in the same
+   process after `renewAfterHours` (default 24, measured with a monotonic clock);
+4. keeps working offline until the lease ends.
+
+The server counts seats (machines per license), can revoke a license, and its
+answer carries trusted time.
+
+Why every start asks the server: if the age of the lease were judged by the
+wall clock, a user who fakes the same date on every start would keep the lease
+"fresh" forever, the server would never be asked, and a revoked or expired
+license would keep working. With a request on every start a fresh lease brings
+real server time and `check` returns `clockTampering`. Consequence: about one
+request per application start (the example server's free plan allows 100,000
+requests per day for the whole account).
+
+A cached file is used as a lease only if it is schema 3, has the configured
+`licenseId` and `hardwareId`, and a non-empty `nonce` and `validUntil`. A
+received lease must also have a `validUntil`. An offline license signed with the
+same key therefore cannot be dropped in as a never-expiring lease; still use
+separate key pairs.
+
+## Usage
+Header: `LicenseServer.h`. `LicenseServer::checkLease()` is the one call for
+applications. It loads the cached lease, refreshes it when needed and possible,
+then runs `License::check`.
+
+```c++
+using namespace LicenseManager;
+
+LicenseServer::Config cfg;
+cfg.serverUrl     = "https://licenses.example.com";
+cfg.licenseId     = customerLicenseKey;
+cfg.publicKey     = serverPublicKey;                       // PEM of the server's signing key
+cfg.hardwareId    = HardwareId::generate(components, salt);
+cfg.machineKey    = HardwareId::generateMachineKey(components, salt);
+cfg.leaseFilePath = appDataDir + "/lease.lic";
+cfg.clockState.filePath = appDataDir + "/lease.clock";
+cfg.clockState.key      = cfg.machineKey;
+
+License lease;
+LicenseServer::Result serverResult;
+License::VerificationResult vr = LicenseServer::checkLease(cfg, lease, &serverResult);
+if (vr != License::VerificationResult::valid)
+    showMessage(LicenseServer::toString(serverResult));
+else
+    key = lease.deriveSecret(cfg.publicKey, cfg.machineKey, "premium-feature");
+```
+
+`Config` fields:
+
+| Field | Meaning |
+|-------|---------|
+| `serverUrl` | Base URL without a trailing path. `https` required |
+| `licenseId` | The customer's license key |
+| `publicKey` | PEM of the key the server signs with |
+| `hardwareId` | `HardwareId::generate(...)` |
+| `machineKey` | `HardwareId::generateMachineKey(...)`; `""` = no wrapped key |
+| `leaseFilePath` | Where the lease is cached; `""` = no cache |
+| `clockState` | Rollback state (see [Hardening, layer 6](Hardening.md#6-anti-rollback-clock-check)); may be empty |
+| `renewAfterHours` | Minimum hours between server requests within one running process (default 24). `<= 0` asks on every call. The first call of a process always asks |
+| `timeoutMs` | Timeout per phase (resolve, connect, send, receive), default 10000, clamped to 1000..120000. The whole call is cut off after twice that value |
+
+`LicenseServer::Result` values: `ok`, `skipped`, `unreachable`, `badResponse`,
+`badRequest`, `unknownLicense`, `revoked`, `expired`, `noSeats`, `notActivated`,
+`tooManyReleases`. `LicenseServer::toString(result)` gives a text for logging or
+the UI.
+
+Lower-level calls: `requestLease(config, lease)` (request and verify, nothing is
+saved), `acceptLease(body, config, nonce, lease)` (validates an answer against
+what was requested), `release(config)`.
+
+## checkLease outcomes
+
+| Situation | Result of `checkLease` | `serverResult` |
+|-----------|------------------------|----------------|
+| First call of the process, or `renewAfterHours` passed since the last successful request, server answers | `check` result of the new lease | `ok` |
+| Later call, no request due | `check` result of the cached lease, no request | `skipped` |
+| Server unreachable | cached lease keeps working until it expires | `unreachable` |
+| License revoked or unknown | cached lease deleted, `revoked` | `revoked` / `unknownLicense` |
+| Entitlement ended | `expired` | `expired` |
+| No seat for this machine | cached lease deleted, `wrongMachine` | `noSeats` |
+
+Request timing: after a successful request with a valid lease the next one is
+due after `renewAfterHours`; after a failed request, or with a lease that is not
+valid, after 15 minutes.
+
+If the lease cannot be saved (`leaseFilePath` not writable) the library logs an
+error. The current run still works, but the next offline start has no lease.
+
+After every successful request the server time resets the clock state
+(`AntiTamper::setTrustedTime`), so a wrongly set clock is corrected by the next
+lease. Read `serverResult` for the message to show the user.
+
+## Releasing a seat
+`LicenseServer::release(config)` frees this machine's seat so the license can move
+to another PC, and deletes the cached lease file. The example server limits
+releases (3 per 30 days per license by default); beyond that the result is
+`tooManyReleases`.
+
+## Protocol
+Server-agnostic: any server that implements this can be used. JSON over HTTPS.
+
+**Lease**: `POST {serverUrl}/v1/lease` with
+
+```json
+{ "licenseId": "...", "hardwareId": "...", "machineKey": "...", "nonce": "..." }
+```
+
+* `200`: a schema-3 license file whose signed payload echoes `licenseId`,
+  `hardwareId` and `nonce`, and carries `issuedAt` (server time) and `validUntil`.
+* Errors are `{"error": ...}`: `400 bad_request`, `404 unknown_license`,
+  `403 revoked`, `403 expired`, `409 no_seats`.
+
+**Release**: `POST {serverUrl}/v1/release` with `{licenseId, hardwareId}`.
+
+* `200 {"released":true}`, `404 unknown_license`, `404 not_activated`,
+  `429 too_many_releases`.
+
+The client only accepts a lease whose signature verifies with the configured
+public key and whose nonce, license id and hardware id match the request.
+
+## Example server
+`server/cloudflare/` is a Cloudflare Worker (free plan, D1 database). See
+[server/cloudflare/README.md](../server/cloudflare/README.md) for deployment and
+administration. It is an example implementation, not a dependency. A working
+client is in `examples/OnlineExample/main.cpp`.
+
+One server instance per application:
+* Double-click `server/cloudflare/setup-cloudflare.bat`. It asks for the
+  application name, shows a plan and asks for confirmation, then creates the Worker
+  `<your-app>`, the database `<your-app>-db` and the key folder
+  `%USERPROFILE%\LicenseManagerKeys\<your-app>` (private key, public key,
+  application key; never overwritten on a re-run), uploads the secrets and
+  deploys. Each instance is a separate entry in the Cloudflare dashboard.
+* Double-click `server/cloudflare/delete-cloudflare.bat`. It lists the local
+  instances, asks for the application name and removes the Worker and its database
+  after you type the name again.
+* Unattended use: `node scripts/setup.mjs --name <your-app>` (run in
+  `server/cloudflare/`; the .bat files take no options).
+* Licenses: `node scripts/license.mjs <add|revoke|unrevoke|list> --instance <your-app>`.
+* Into the application: the server URL goes to `Config::serverUrl`, the content
+  of `public-key.pem` to `Config::publicKey`.
+* Free-plan limits for several instances in one account: 10 D1 databases (so at
+  most 10 instances), 100 Workers, 500 MB per database, 100,000 requests per day
+  for the account as a whole.
+
+The setup script has only been verified in dry-run mode so far.
+
+## Practical notes
+* `https` is required. Plain `http` is accepted only for `localhost` /
+  `127.0.0.1`, for local testing.
+* The call blocks while the server is contacted (at most twice `timeoutMs`).
+  Call `checkLease` at startup, from a worker thread if the UI must not block,
+  and again periodically while the application runs, for example hourly.
+  Repeated calls are cheap (`skipped`), and they catch a system clock that was
+  set back only for the moment of starting.
+* The HTTP transport exists on Windows only; elsewhere the server counts as
+  unreachable.
+* Sent to the server: license id, hardware id (a salted hash), machine key, a
+  random nonce. Nothing else.
+* Use a different key pair for the server than for offline licenses.
+
+## Limitations
+* Blocking the server alone makes the lease run out. A user who blocks the
+  server **and** sets the real system clock back before every start can stretch a
+  lease, because no trusted time reaches the application. Periodic checks while
+  running, the clock state and the file-time witness
+  ([Hardening, layer 6](Hardening.md#6-anti-rollback-clock-check)) narrow this
+  but do not close it.
+* A released machine that is kept offline keeps working until its lease ends.
+* The server does nothing against a patched binary; see
+  [Hardening.md](Hardening.md).

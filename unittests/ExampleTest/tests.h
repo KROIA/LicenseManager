@@ -4,4 +4,7 @@
 #include "tests/TST_simple.h"
 #include "tests/TST_EncryptedConstants.h"
 #include "tests/TST_LicenseHardening.h"
+#include "tests/TST_Schema3.h"
+#include "tests/TST_Clock.h"
+#include "tests/TST_LicenseServer.h"
 //#include "test_nasted.h"

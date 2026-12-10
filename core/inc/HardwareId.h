@@ -73,6 +73,14 @@ namespace LicenseManager
         static std::string generate(std::uint32_t components = Default,
                                     const std::string& salt = std::string());
 
+        // Secret key material for wrapping an application key (see
+        // License::wrapAppKey): 64 lowercase hex chars, "" if none of the selected
+        // components is available. Built from the same material as generate() but
+        // with a different domain prefix, so it is unrelated to the public hardware
+        // id. Never store it in a license file.
+        static std::string generateMachineKey(std::uint32_t components = Default,
+                                              const std::string& salt = std::string());
+
         // One fingerprint hash per selected component (same order as
         // componentList). Use together with countMatching() for fuzzy matching.
         static std::vector<std::string> generatePerComponent(std::uint32_t components = Default,
@@ -92,6 +100,7 @@ namespace LicenseManager
         static unsigned int availableComponentCount(std::uint32_t components);
 
     private:
+        static std::string buildHash(const char* domain, std::uint32_t components, const std::string& salt);
         static std::string sha256Hex(const std::string& data);
         static std::string componentTag(Component component);
     };

@@ -26,6 +26,9 @@ public:
         ADD_TEST(TST_LicenseHardening::validityWindow);
         ADD_TEST(TST_LicenseHardening::tamperInvalidatesSignature);
         ADD_TEST(TST_LicenseHardening::deriveSecret);
+        ADD_TEST(TST_LicenseHardening::malformedSignature);
+        ADD_TEST(TST_LicenseHardening::emptySignature);
+        ADD_TEST(TST_LicenseHardening::legacyWrappedSignature);
     }
 
 private:
@@ -105,6 +108,7 @@ private:
         LicenseManager::License lic;   // not node-locked
         lic.setValidFrom("2025-01-01");
         lic.setValidUntil("2025-12-31");
+        lic.setIssuedAt("2000-01-01T00:00:00");   // explicit past times below must not precede issuedAt
         TEST_ASSERT(lic.signLicense(priv));
 
         TEST_ASSERT(lic.check(pub, std::string(), "2024-06-01") == VR::notYetValid);
@@ -138,6 +142,49 @@ private:
         TEST_ASSERT(lic.check(pub, std::string()) == VR::invalidSignature);
     }
 
+    TEST_FUNCTION(malformedSignature)
+    {
+        TEST_START;
+        std::string priv = LicenseManager::License::generatePrivateKey();
+        std::string pub = LicenseManager::License::getPublicKeyFromPrivateKey(priv);
+        LicenseManager::License lic;
+        TEST_ASSERT(lic.signLicense(priv));
+        lic.setSignature("!!!!");
+        TEST_ASSERT(lic.check(pub, std::string()) == VR::invalidSignature);
+        TEST_ASSERT(!lic.isVerified(pub));
+    }
+
+    TEST_FUNCTION(emptySignature)
+    {
+        TEST_START;
+        std::string priv = LicenseManager::License::generatePrivateKey();
+        std::string pub = LicenseManager::License::getPublicKeyFromPrivateKey(priv);
+        LicenseManager::License lic;
+        TEST_ASSERT(lic.signLicense(priv));
+        lic.setSignature(std::string());
+        TEST_ASSERT(lic.check(pub, std::string()) == VR::invalidSignature);
+        TEST_ASSERT(!lic.isVerified(pub));
+    }
+
+    TEST_FUNCTION(legacyWrappedSignature)
+    {
+        TEST_START;
+        std::string priv = LicenseManager::License::generatePrivateKey();
+        std::string pub = LicenseManager::License::getPublicKeyFromPrivateKey(priv);
+        LicenseManager::License lic;
+        TEST_ASSERT(lic.signLicense(priv));
+
+        // Old encoder: newline after every 64 chars plus a trailing newline.
+        std::string sig = lic.getSignature();
+        std::string wrapped;
+        for (size_t i = 0; i < sig.size(); i += 64)
+            wrapped += sig.substr(i, 64) + "\n";
+        lic.setSignature(wrapped);
+        TEST_ASSERT(lic.check(pub, std::string()) == VR::valid);
+    }
+
+#pragma warning(push)
+#pragma warning(disable : 4996)   // old deriveSecret is deprecated on purpose
     TEST_FUNCTION(deriveSecret)
     {
         TEST_START;
@@ -163,6 +210,7 @@ private:
         TEST_ASSERT_M(good == good2, "derived secret must be deterministic");
         TEST_ASSERT_M(good != differentCtx, "different context must change the secret");
     }
+#pragma warning(pop)
 };
 
 TEST_INSTANTIATE(TST_LicenseHardening);

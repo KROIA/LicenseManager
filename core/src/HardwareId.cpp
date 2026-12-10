@@ -235,9 +235,9 @@ namespace LicenseManager
         return list;
     }
 
-    std::string HardwareId::generate(std::uint32_t components, const std::string& salt)
+    std::string HardwareId::buildHash(const char* domain, std::uint32_t components, const std::string& salt)
     {
-        std::string material = "LMHWID\x1e" + salt + "\x1e";
+        std::string material = std::string(domain) + "\x1e" + salt + "\x1e";
         material += std::to_string(components);
         material += "\x1e";
 
@@ -258,6 +258,16 @@ namespace LicenseManager
             return std::string();
 
         return sha256Hex(material);
+    }
+
+    std::string HardwareId::generate(std::uint32_t components, const std::string& salt)
+    {
+        return buildHash("LMHWID", components, salt);
+    }
+
+    std::string HardwareId::generateMachineKey(std::uint32_t components, const std::string& salt)
+    {
+        return buildHash("LMWRAP1", components, salt);
     }
 
     std::vector<std::string> HardwareId::generatePerComponent(std::uint32_t components,

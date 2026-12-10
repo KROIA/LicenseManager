@@ -8,11 +8,13 @@
 #include <openssl/pem.h>
 #include <openssl/err.h>
 #include <openssl/bio.h>
-#include <openssl/buffer.h>
+#include <openssl/rand.h>
 
+#include <chrono>
 #include <ctime>
 #include <cstdio>
 #include <vector>
+#include <cstring>
 
 
 #define ENCRYPTED_STRING(x) EncryptedConstant::decrypt_string(EncryptedConstant::encrypt_string(x))
@@ -38,6 +40,12 @@ namespace LicenseManager
 	static std::string sha256_hex(const std::string& data);
 	static std::string current_iso_datetime();
 	static std::string normalize_iso(const std::string& iso);
+	static bool iso_to_unix(const std::string& iso, std::int64_t& out);
+	static std::int64_t session_floor();
+	static QString qs(const std::string& s);
+	static std::string ss(const QString& s);
+	static bool hex_to_bytes(const std::string& hex, std::string& out);
+	static std::string bytes_to_hex(const std::string& bytes);
 
 	
 	const License::DecryptedStrings& License::decryptedStrings()
@@ -91,6 +99,12 @@ namespace LicenseManager
 		m_hardwareId = other.m_hardwareId;
 		m_validFrom = other.m_validFrom;
 		m_validUntil = other.m_validUntil;
+		m_schema = other.m_schema;
+		m_licenseId = other.m_licenseId;
+		m_issuedAt = other.m_issuedAt;
+		m_nonce = other.m_nonce;
+		m_wrappedKey = other.m_wrappedKey;
+		m_signedPayload = other.m_signedPayload;
 		return *this;
 	}
 	bool License::operator==(const License& other) const
@@ -106,6 +120,16 @@ namespace LicenseManager
 		if(m_validFrom != other.m_validFrom)
 			return false;
 		if(m_validUntil != other.m_validUntil)
+			return false;
+		if(m_schema != other.m_schema)
+			return false;
+		if(m_licenseId != other.m_licenseId)
+			return false;
+		if(m_issuedAt != other.m_issuedAt)
+			return false;
+		if(m_nonce != other.m_nonce)
+			return false;
+		if(m_wrappedKey != other.m_wrappedKey)
 			return false;
 		return true;
 	}
@@ -127,28 +151,8 @@ namespace LicenseManager
 			}
 		}
 
-		QJsonObject json;
-
-		// Additional info about this library
-		QJsonObject libInfo;
-		libInfo[decryptedStrings().jsonKeys.version.c_str()] = LibraryInfo::version.toString().c_str();
-		
-		QJsonObject licenseData;
-		for (auto it = m_licenseData.begin(); it != m_licenseData.end(); ++it)
-		{
-			licenseData[it->first.c_str()] = it->second.c_str();
-		}
-		json[decryptedStrings().jsonKeys.licenseData.c_str()] = licenseData;
-		json[decryptedStrings().jsonKeys.signature.c_str()] = m_signature.c_str();
-		json[decryptedStrings().jsonKeys.libraryInfo.c_str()] = libInfo;
-		json[decryptedStrings().jsonKeys.name.c_str()] = m_name.c_str();
-		json[decryptedStrings().jsonKeys.hardwareId.c_str()] = m_hardwareId.c_str();
-		json[decryptedStrings().jsonKeys.validFrom.c_str()] = m_validFrom.c_str();
-		json[decryptedStrings().jsonKeys.validUntil.c_str()] = m_validUntil.c_str();
-
-
-		QJsonDocument doc(json);
-		QByteArray data = doc.toJson();
+		std::string text = saveToString();
+		QByteArray data(text.data(), (int)text.size());
 
 		QFile file(filePath.c_str());
 		if(file.open(QIODevice::WriteOnly))
@@ -159,35 +163,112 @@ namespace LicenseManager
 		}
 		return false;
 	}
+	std::string License::saveToString() const
+	{
+		QJsonObject json;
+
+		// Additional info about this library
+		QJsonObject libInfo;
+		libInfo[decryptedStrings().jsonKeys.version.c_str()] = LibraryInfo::version.toString().c_str();
+		json[decryptedStrings().jsonKeys.libraryInfo.c_str()] = libInfo;
+		json[decryptedStrings().jsonKeys.signature.c_str()] = m_signature.c_str();
+
+		if (m_schema == 3)
+		{
+			json[decryptedStrings().jsonKeys.payload.c_str()] =
+				qs(base64_encode(m_signedPayload.empty() ? buildPayload3() : m_signedPayload));
+		}
+		else
+		{
+			QJsonObject licenseData;
+			for (auto it = m_licenseData.begin(); it != m_licenseData.end(); ++it)
+			{
+				licenseData[it->first.c_str()] = it->second.c_str();
+			}
+			json[decryptedStrings().jsonKeys.licenseData.c_str()] = licenseData;
+			json[decryptedStrings().jsonKeys.name.c_str()] = m_name.c_str();
+			json[decryptedStrings().jsonKeys.hardwareId.c_str()] = m_hardwareId.c_str();
+			json[decryptedStrings().jsonKeys.validFrom.c_str()] = m_validFrom.c_str();
+			json[decryptedStrings().jsonKeys.validUntil.c_str()] = m_validUntil.c_str();
+		}
+
+		QJsonDocument doc(json);
+		return doc.toJson().toStdString();
+	}
 	bool License::loadFromFile(const std::string& filePath)
 	{
 		QFile file(filePath.c_str());
 		if(file.open(QIODevice::ReadOnly))
 		{
 			QByteArray data = file.readAll();
-			QJsonDocument doc = QJsonDocument::fromJson(data);
-			QJsonObject json = doc.object();
-
-			m_licenseData.clear();
-			QJsonObject licenseDataJson = json[decryptedStrings().jsonKeys.licenseData.c_str()].toObject();
-			for(auto it = licenseDataJson.begin(); it != licenseDataJson.end(); ++it)
-			{
-				m_licenseData[it.key().toStdString()] = it.value().toString().toStdString();
-			}
-			m_signature = json[decryptedStrings().jsonKeys.signature.c_str()].toString().toStdString();
-			m_name = json[decryptedStrings().jsonKeys.name.c_str()].toString().toStdString();
-			m_hardwareId = json[decryptedStrings().jsonKeys.hardwareId.c_str()].toString().toStdString();
-			m_validFrom = json[decryptedStrings().jsonKeys.validFrom.c_str()].toString().toStdString();
-			m_validUntil = json[decryptedStrings().jsonKeys.validUntil.c_str()].toString().toStdString();
 			file.close();
+			bool ok = loadFromString(data.toStdString());
 			m_nameChangedSinceLastSave = false;
 			m_loadedPath = filePath;
-			return true;
+			return ok;
 		}
 		return false;
 	}
+	bool License::loadFromString(const std::string& text)
+	{
+		const auto& keys = decryptedStrings().jsonKeys;
+		QJsonDocument doc = QJsonDocument::fromJson(QByteArray(text.data(), (int)text.size()));
+
+		m_licenseData.clear();
+		m_signature.clear();
+		m_name.clear();
+		m_hardwareId.clear();
+		m_validFrom.clear();
+		m_validUntil.clear();
+		m_licenseId.clear();
+		m_issuedAt.clear();
+		m_nonce.clear();
+		m_wrappedKey.clear();
+		m_signedPayload.clear();
+		m_schema = 0;
+		if (!doc.isObject())
+			return false;
+		QJsonObject json = doc.object();
+
+		// Source of the signed fields: the decoded payload (schema 3) or the
+		// file itself (legacy schema 2).
+		QJsonObject src = json;
+		int schema = 2;
+		if (json.contains(qs(keys.payload)))
+		{
+			schema = 3;
+			std::string bytes = base64_decode(ss(json[qs(keys.payload)].toString()));
+			QJsonDocument pdoc = QJsonDocument::fromJson(QByteArray(bytes.data(), (int)bytes.size()));
+			if (!pdoc.isObject() || pdoc.object()[qs(keys.schema)].toInt(0) != 3)
+				return false;
+			src = pdoc.object();
+			m_signedPayload = bytes;
+		}
+		m_schema = schema;
+		m_signature = ss(json[qs(keys.signature)].toString());
+
+		QJsonObject licenseDataJson = src[qs(keys.licenseData)].toObject();
+		for(auto it = licenseDataJson.begin(); it != licenseDataJson.end(); ++it)
+		{
+			m_licenseData[ss(it.key())] = ss(it.value().toString());
+		}
+		m_name = ss(src[qs(keys.name)].toString());
+		m_hardwareId = ss(src[qs(keys.hardwareId)].toString());
+		m_validFrom = ss(src[qs(keys.validFrom)].toString());
+		m_validUntil = ss(src[qs(keys.validUntil)].toString());
+		if (schema == 3)
+		{
+			m_licenseId = ss(src[qs(keys.licenseId)].toString());
+			m_issuedAt = ss(src[qs(keys.issuedAt)].toString());
+			m_nonce = ss(src[qs(keys.nonce)].toString());
+			m_wrappedKey = ss(src[qs(keys.wrappedKey)].toString());
+		}
+		return true;
+	}
 	bool License::isVerified(const std::string& publicKey) const
 	{
+		if(m_schema != 2 && m_schema != 3)
+			return false;
 		EVP_PKEY* pubKey = load_public_key_from_string(publicKey);
 		if(!pubKey)
 			return false;
@@ -201,6 +282,25 @@ namespace LicenseManager
 											   const std::string& currentHardwareId,
 											   const std::string& nowIso) const
 	{
+		return checkImpl(publicKey, currentHardwareId, AntiTamper::ClockState(), nowIso);
+	}
+
+	License::VerificationResult License::check(const std::string& publicKey,
+											   const std::string& currentHardwareId,
+											   const AntiTamper::ClockState& clockState,
+											   const std::string& nowIso) const
+	{
+		return checkImpl(publicKey, currentHardwareId, clockState, nowIso);
+	}
+
+	License::VerificationResult License::checkImpl(const std::string& publicKey,
+												   const std::string& currentHardwareId,
+												   const AntiTamper::ClockState& clockState,
+												   const std::string& nowIso) const
+	{
+		if (m_schema != 2 && m_schema != 3)
+			return VerificationResult::malformed;
+
 		// 1) Signature must match the whole signed payload first. Everything else
 		//    is only meaningful once we trust the data.
 		if (!isVerified(publicKey))
@@ -214,21 +314,52 @@ namespace LicenseManager
 				return VerificationResult::wrongMachine;
 		}
 
-		// 3) Validity window. Compare normalized ISO strings lexicographically,
-		//    which is correct for zero-padded ISO-8601.
-		std::string now = normalize_iso(nowIso.empty() ? current_iso_datetime() : nowIso);
-		if (!m_validFrom.empty())
+		// Validity bounds are decided numerically; unparseable bounds are malformed.
+		std::int64_t fromUnix = 0, untilUnix = 0;
+		if (!m_validFrom.empty() && !iso_to_unix(m_validFrom, fromUnix))
+			return VerificationResult::malformed;
+		if (!m_validUntil.empty() && !iso_to_unix(m_validUntil, untilUnix))
+			return VerificationResult::malformed;
+
+		// 3) Clock. The floor is signed evidence that time has passed (issuedAt)
+		//    and, for the real clock, what this process has already seen.
+		std::int64_t now = 0;
+		if (nowIso.empty())
+			now = AntiTamper::nowUnix();
+		else if (!iso_to_unix(nowIso, now))
+			return VerificationResult::malformed;
+
+		std::int64_t floorUnix = 0;
+		if (m_schema == 3 && !m_issuedAt.empty() && !iso_to_unix(m_issuedAt, floorUnix))
+			floorUnix = 0;
+		if (nowIso.empty())
 		{
-			if (now < normalize_iso(m_validFrom))
-				return VerificationResult::notYetValid;
-		}
-		if (!m_validUntil.empty())
-		{
-			if (now > normalize_iso(m_validUntil))
-				return VerificationResult::expired;
+			std::int64_t sf = session_floor();
+			if (sf > floorUnix)
+				floorUnix = sf;
 		}
 
+		std::int64_t effective = now;
+		if (AntiTamper::checkClock(clockState, now, floorUnix, &effective) != AntiTamper::ClockResult::ok)
+			return VerificationResult::clockTampering;
+		// Real clock only: checkClock has just rewritten the file store, and the
+		// filesystem stamps it with the kernel's time, which per-process date-faking
+		// tools do not change. A stamp far ahead of "now" means the clock was faked.
+		if (nowIso.empty() && AntiTamper::fileTimeAhead(clockState, now))
+			return VerificationResult::clockTampering;
+
+		// 4) Validity window, on the clamped time.
+		if (!m_validFrom.empty() && effective < fromUnix)
+			return VerificationResult::notYetValid;
+		if (!m_validUntil.empty() && effective > untilUnix)
+			return VerificationResult::expired;
+
 		return VerificationResult::valid;
+	}
+
+	bool License::isoToUnix(const std::string& iso, std::int64_t& out)
+	{
+		return iso_to_unix(iso, out);
 	}
 
 	std::string License::toString(VerificationResult result)
@@ -242,6 +373,7 @@ namespace LicenseManager
 			case VerificationResult::expired:          return "expired";
 			case VerificationResult::clockTampering:   return "clock tampering";
 			case VerificationResult::malformed:        return "malformed";
+			case VerificationResult::revoked:          return "revoked";
 		}
 		return "unknown";
 	}
@@ -256,11 +388,115 @@ namespace LicenseManager
 		return sha256_hex(m_signature + "\x1e" + context);
 	}
 
+	std::string License::deriveSecret(const std::string& publicKey, const std::string& machineKeyHex,
+									  const std::string& context) const
+	{
+		if (!isVerified(publicKey))
+			return std::string();
+		std::string appKeyHex = unwrapAppKey(machineKeyHex);
+		std::string appKey;
+		if (appKeyHex.empty() || !hex_to_bytes(appKeyHex, appKey))
+			return std::string();
+		return sha256_hex(appKey + "\x1e" + context);
+	}
+
+	std::string License::generateAppKey()
+	{
+		unsigned char buf[32];
+		if (RAND_bytes(buf, sizeof(buf)) != 1)
+			return std::string();
+		return bytes_to_hex(std::string((const char*)buf, sizeof(buf)));
+	}
+
+	// AES-256-GCM, key = machine key bytes, wrapped = base64(IV(12) | ct | tag(16)).
+	bool License::wrapAppKey(const std::string& appKeyHex, const std::string& machineKeyHex)
+	{
+		std::string appKey, key;
+		if (!hex_to_bytes(appKeyHex, appKey) || appKey.empty() ||
+			machineKeyHex.size() != 64 || !hex_to_bytes(machineKeyHex, key))
+			return false;
+
+		unsigned char iv[12];
+		if (RAND_bytes(iv, sizeof(iv)) != 1)
+			return false;
+
+		EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+		if (!ctx)
+			return false;
+		std::string ct(appKey.size(), '\0');
+		unsigned char tag[16];
+		int len = 0, total = 0;
+		bool ok = EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, NULL, NULL) == 1 &&
+			EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, sizeof(iv), NULL) == 1 &&
+			EVP_EncryptInit_ex(ctx, NULL, NULL, (const unsigned char*)key.data(), iv) == 1 &&
+			EVP_EncryptUpdate(ctx, (unsigned char*)ct.data(), &len,
+							  (const unsigned char*)appKey.data(), (int)appKey.size()) == 1;
+		total = len;
+		ok = ok && EVP_EncryptFinal_ex(ctx, (unsigned char*)ct.data() + total, &len) == 1;
+		total += len;
+		ok = ok && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, sizeof(tag), tag) == 1;
+		EVP_CIPHER_CTX_free(ctx);
+		if (!ok)
+		{
+			ERR_clear_error();
+			return false;
+		}
+		ct.resize(total);
+		m_signedPayload.clear();
+		m_wrappedKey = base64_encode(std::string((const char*)iv, sizeof(iv)) + ct +
+									 std::string((const char*)tag, sizeof(tag)));
+		return true;
+	}
+
+	std::string License::unwrapAppKey(const std::string& machineKeyHex) const
+	{
+		std::string key;
+		if (m_wrappedKey.empty() || machineKeyHex.size() != 64 || !hex_to_bytes(machineKeyHex, key))
+			return std::string();
+		std::string raw = base64_decode(m_wrappedKey);
+		if (raw.size() <= 12 + 16)
+			return std::string();
+
+		const unsigned char* iv = (const unsigned char*)raw.data();
+		size_t ctLen = raw.size() - 12 - 16;
+		const unsigned char* ct = iv + 12;
+		unsigned char tag[16];
+		std::memcpy(tag, ct + ctLen, 16);
+
+		EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+		if (!ctx)
+			return std::string();
+		std::string pt(ctLen, '\0');
+		int len = 0, total = 0;
+		bool ok = EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, NULL, NULL) == 1 &&
+			EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, NULL) == 1 &&
+			EVP_DecryptInit_ex(ctx, NULL, NULL, (const unsigned char*)key.data(), iv) == 1 &&
+			EVP_DecryptUpdate(ctx, (unsigned char*)pt.data(), &len, ct, (int)ctLen) == 1;
+		total = len;
+		ok = ok && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, sizeof(tag), tag) == 1 &&
+			EVP_DecryptFinal_ex(ctx, (unsigned char*)pt.data() + total, &len) == 1;
+		EVP_CIPHER_CTX_free(ctx);
+		if (!ok)
+		{
+			ERR_clear_error();
+			return std::string();
+		}
+		return bytes_to_hex(pt);
+	}
+
 	bool License::signLicense(const std::string& privateKey)
 	{
+		if(m_schema != 2 && m_schema != 3)
+			return false;
 		EVP_PKEY* privKey = load_private_key_from_string(privateKey);
 		if(!privKey)
 			return false;
+		if(m_schema == 3)
+		{
+			if (m_issuedAt.empty())
+				m_issuedAt = current_iso_datetime();
+			m_signedPayload = buildPayload3();
+		}
 		m_signature = sign_message(privKey, getDataString());
 		EVP_PKEY_free(privKey);
 		return !m_signature.empty();
@@ -348,8 +584,33 @@ namespace LicenseManager
 	}
 
 
+	std::string License::buildPayload3() const
+	{
+		const auto& keys = decryptedStrings().jsonKeys;
+		QJsonObject licenseData;
+		for(auto it = m_licenseData.begin(); it != m_licenseData.end(); ++it)
+			licenseData[qs(it->first)] = qs(it->second);
+
+		QJsonObject payload;
+		payload[qs(keys.schema)]      = 3;
+		payload[qs(keys.licenseId)]   = qs(m_licenseId);
+		payload[qs(keys.name)]        = qs(m_name);
+		payload[qs(keys.licenseData)] = licenseData;
+		payload[qs(keys.hardwareId)]  = qs(m_hardwareId);
+		payload[qs(keys.validFrom)]   = qs(m_validFrom);
+		payload[qs(keys.validUntil)]  = qs(m_validUntil);
+		payload[qs(keys.issuedAt)]    = qs(m_issuedAt);
+		payload[qs(keys.nonce)]       = qs(m_nonce);
+		payload[qs(keys.wrappedKey)]  = qs(m_wrappedKey);
+		return QJsonDocument(payload).toJson(QJsonDocument::Compact).toStdString();
+	}
+
 	std::string License::getDataString() const
 	{
+		// Schema 3: the signature covers the opaque payload bytes stored in the file.
+		if (m_schema == 3)
+			return m_signedPayload.empty() ? buildPayload3() : m_signedPayload;
+
 		// Canonical, deterministic representation of everything that must be
 		// tamper-protected. QJsonObject serializes its keys in sorted order and
 		// Compact output has no insignificant whitespace, so the same license
@@ -539,43 +800,25 @@ namespace LicenseManager
 
 		if (!ok)
 		{
-			Logger::logError(License::decryptedStrings().messages.errSigVerFail);
-			print_openssl_error();
+			// No logging here: keep the failure point silent, drop stale errors.
+			ERR_clear_error();
 		}
 
 		EVP_MD_CTX_free(ctx);
 		return ok;
 	}
-	// Encode binary data to Base64
-	std::string base64_encode(const std::string& binary_data) 
+	// Base64 via Qt. fromBase64 skips invalid characters (e.g. the newlines the
+	// old OpenSSL BIO encoder inserted), and returns empty on undecodable input.
+	std::string base64_encode(const std::string& binary_data)
 	{
-		BIO* bio = BIO_new(BIO_s_mem());
-		BIO* b64 = BIO_new(BIO_f_base64());
-		bio = BIO_push(b64, bio);
-		BIO_write(bio, binary_data.data(), binary_data.size());
-		BIO_flush(bio);
-
-		BUF_MEM* buffer_ptr;
-		BIO_get_mem_ptr(bio, &buffer_ptr);
-
-		std::string base64_encoded(buffer_ptr->data, buffer_ptr->length);
-		BIO_free_all(bio);
-
-		return base64_encoded;
+		QByteArray b = QByteArray::fromRawData(binary_data.data(), (int)binary_data.size()).toBase64();
+		return std::string(b.constData(), (size_t)b.size());
 	}
 
-	// Decode Base64 to binary data
-	std::string base64_decode(const std::string& base64_data) 
+	std::string base64_decode(const std::string& base64_data)
 	{
-		BIO* bio = BIO_new_mem_buf(base64_data.data(), base64_data.size());
-		BIO* b64 = BIO_new(BIO_f_base64());
-		bio = BIO_push(b64, bio);
-
-		std::vector<char> buffer(base64_data.size());
-		int length = BIO_read(bio, buffer.data(), buffer.size());
-		BIO_free_all(bio);
-
-		return std::string(buffer.data(), length);
+		QByteArray b = QByteArray::fromBase64(QByteArray::fromRawData(base64_data.data(), (int)base64_data.size()));
+		return std::string(b.constData(), (size_t)b.size());
 	}
 
 	// Function to convert signature to Base64-encoded string
@@ -588,6 +831,54 @@ namespace LicenseManager
 	std::string string_to_signature(const std::string& base64_signature)
 	{
 		return base64_decode(base64_signature);
+	}
+
+	QString qs(const std::string& s)
+	{
+		return QString::fromUtf8(s.data(), (int)s.size());
+	}
+	std::string ss(const QString& s)
+	{
+		QByteArray b = s.toUtf8();
+		return std::string(b.constData(), (size_t)b.size());
+	}
+
+	// Hex (either case, even length) to raw bytes.
+	bool hex_to_bytes(const std::string& hex, std::string& out)
+	{
+		out.clear();
+		if (hex.size() % 2 != 0)
+			return false;
+		auto val = [](char c) -> int {
+			if (c >= '0' && c <= '9') return c - '0';
+			if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+			if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+			return -1;
+		};
+		for (size_t i = 0; i < hex.size(); i += 2)
+		{
+			int h = val(hex[i]), l = val(hex[i + 1]);
+			if (h < 0 || l < 0)
+			{
+				out.clear();
+				return false;
+			}
+			out.push_back((char)((h << 4) | l));
+		}
+		return true;
+	}
+
+	std::string bytes_to_hex(const std::string& bytes)
+	{
+		static const char* hex = "0123456789abcdef";
+		std::string out;
+		out.reserve(bytes.size() * 2);
+		for (unsigned char c : bytes)
+		{
+			out.push_back(hex[c >> 4]);
+			out.push_back(hex[c & 0xF]);
+		}
+		return out;
 	}
 
 	// SHA-256 of data as a lowercase hex string.
@@ -632,6 +923,58 @@ namespace LicenseManager
 					  tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
 					  tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
 		return std::string(buf);
+	}
+
+	// "YYYY-MM-DD[T| ]HH:MM:SS" or "YYYY-MM-DD" (UTC) to Unix seconds. Strict: exactly
+	// the normalized 19-character form, year 1970..9999, valid calendar date.
+	bool iso_to_unix(const std::string& iso, std::int64_t& out)
+	{
+		std::string s = normalize_iso(iso);
+		if (s.size() != 19)
+			return false;
+		for (size_t i = 0; i < s.size(); ++i)
+		{
+			bool sep = (i == 4 || i == 7 || i == 10 || i == 13 || i == 16);
+			if (sep ? (s[i] != (i == 10 ? 'T' : (i < 10 ? '-' : ':'))) : (s[i] < '0' || s[i] > '9'))
+				return false;
+		}
+		auto num = [&s](size_t pos, size_t len) {
+			int v = 0;
+			for (size_t i = pos; i < pos + len; ++i)
+				v = v * 10 + (s[i] - '0');
+			return v;
+		};
+		int y = num(0, 4), mo = num(5, 2), d = num(8, 2), h = num(11, 2), mi = num(14, 2), sec = num(17, 2);
+		if (y < 1970 || mo < 1 || mo > 12 || d < 1 || h > 23 || mi > 59 || sec > 59)
+			return false;
+		static const int dim[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+		bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+		if (d > dim[mo - 1] + (mo == 2 && leap ? 1 : 0))
+			return false;
+		// days from civil (Howard Hinnant)
+		y -= mo <= 2;
+		std::int64_t era = y / 400;
+		std::int64_t yoe = y - era * 400;
+		std::int64_t doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+		std::int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+		std::int64_t days = era * 146097 + doe - 719468;
+		out = days * 86400 + h * 3600 + mi * 60 + sec;
+		return true;
+	}
+
+	// What this process has already seen of the real clock: the system time at the
+	// first call plus the monotonic time elapsed since. Catches a clock set back
+	// while the application runs.
+	std::int64_t session_floor()
+	{
+		struct Start
+		{
+			std::int64_t sys = AntiTamper::nowUnix();
+			std::chrono::steady_clock::time_point steady = std::chrono::steady_clock::now();
+		};
+		static const Start start;
+		return start.sys + (std::int64_t)std::chrono::duration_cast<std::chrono::seconds>(
+			std::chrono::steady_clock::now() - start.steady).count();
 	}
 
 	// Normalize an ISO-ish timestamp for lexicographic comparison. A bare date
