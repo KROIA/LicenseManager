@@ -21,12 +21,14 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\LicenseManagerTool.exe
 SetupIconFile=..\examples\LicenseManagerTool\AppIcon.ico
-#if FileExists("..\LICENSE")
-LicenseFile=..\LICENSE
-#endif
+LicenseFile={#SourcePath}..\LICENSE
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop icon"; Flags: unchecked
+
+[InstallDelete]
+; an upgrade must not mix the files of two bundled Node.js/npm versions
+Type: filesandordirs; Name: "{app}\node"
 
 [Files]
 Source: "..\build\installer\stage\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion

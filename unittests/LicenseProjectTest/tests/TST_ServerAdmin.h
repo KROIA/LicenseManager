@@ -136,6 +136,8 @@ else out({ ok: true, name, url: 'https://' + name + '.fake.workers.dev', databas
 			write(root + "/scripts/setup.mjs", fakeSetup());
 			QDir().mkpath(root + "/node_modules/wrangler/bin");   // the tools check of every job
 			write(root + "/node_modules/wrangler/bin/wrangler.js", "");
+			write(root + "/package-lock.json", "{}");
+			write(root + "/node_modules/.lm-lock.sha256", "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a");   // SHA-256 of "{}"
 		}
 		static void write(const QString& path, const char* text)
 		{
@@ -434,7 +436,15 @@ else out({ ok: true, name, url: 'https://' + name + '.fake.workers.dev', databas
 		TEST_ASSERT(!a.toolsInstalled());
 		TEST_ASSERT(a.runLicenseSync("list", "echo", {}).error == SE::toolsMissing);
 		TEST_ASSERT(a.runStatusSync().error == SE::toolsMissing);
-		TEST_ASSERT(SA::installArguments() == QStringList({ "ci", "--no-audit", "--no-fund" }));
+		TEST_ASSERT(SA::installArguments() == QStringList({ "ci", "--omit=dev", "--no-audit", "--no-fund" }));
+		// a changed lock file (tool update) or a missing marker means "reinstall"
+		Fake::write(f.root + "/node_modules/wrangler/bin/wrangler.js", "");
+		TEST_ASSERT(a.toolsInstalled());
+		Fake::write(f.root + "/package-lock.json", "{ }");
+		TEST_ASSERT(!a.toolsInstalled() && a.runStatusSync().error == SE::toolsMissing);
+		Fake::write(f.root + "/package-lock.json", "{}");
+		QFile::remove(f.root + "/node_modules/.lm-lock.sha256");
+		TEST_ASSERT(!a.toolsInstalled());
 		TEST_ASSERT(SE::toolsMissing != SE::scriptsMissing && serverErrorName(SE::toolsMissing) == "tools_missing");
 	}
 
@@ -477,7 +487,12 @@ else out({ ok: true, name, url: 'https://' + name + '.fake.workers.dev', databas
 		QObject::connect(&a, &SA::progress, &a, [&](quint64, const QString& l) { lines << l; });
 		Result r = runInstallSync(a);
 		TEST_ASSERT_M(r.ok(), r.message.toStdString());
-		TEST_ASSERT(QString(readAll(bin + "/args.txt")).trimmed() == "ci --no-audit --no-fund");
+		TEST_ASSERT(QString(readAll(bin + "/args.txt")).trimmed() == "ci --omit=dev --no-audit --no-fund");
+		QFile::remove(f.root + "/node_modules/.lm-lock.sha256");
+		Fake::write(bin + "/npm.cmd", "@exit /b 0\r\n");
+		TEST_ASSERT(runInstallSync(a).ok() && QString(readAll(f.root + "/node_modules/.lm-lock.sha256")).trimmed().size() == 64 && SA::toolsReady(f.root) == false);   // no wrangler.js from the fake npm
+		Fake::write(f.root + "/node_modules/wrangler/bin/wrangler.js", "");
+		TEST_ASSERT(SA::toolsReady(f.root));
 		TEST_ASSERT(QDir::cleanPath(QString(readAll(bin + "/cwd.txt")).trimmed()) == QDir::cleanPath(f.root));
 		TEST_ASSERT(lines.join("|").contains("progress line"));
 		Fake::write(bin + "/npm.cmd", "@exit /b 3\r\n");
@@ -498,19 +513,23 @@ else out({ ok: true, name, url: 'https://' + name + '.fake.workers.dev', databas
 		TEST_ASSERT(a.resolveNode(&err).isEmpty() && err.contains("missing.exe"));   // a configured path wins, also when it is wrong
 		a.setNodePath(mine);
 		TEST_ASSERT(a.resolveNode() == mine);
-		// <application folder>/node/node.exe before the PATH
-		const QString bundledDir = QCoreApplication::applicationDirPath() + "/node";
-		if (!QFileInfo::exists(bundledDir))
-		{
-			QDir().mkpath(bundledDir);
-			Fake::write(bundledDir + "/node.exe", "x");
-			SA b;
-			TEST_ASSERT(QDir::cleanPath(b.resolveNode()) == QDir::cleanPath(bundledDir + "/node.exe"));
-			a.setNodePath(mine);
-			TEST_ASSERT(a.resolveNode() == mine);   // configured still first
-			QDir(bundledDir).removeRecursively();
-		}
+#ifdef Q_OS_WIN
+		Fake::write(t.path() + "/node.cmd", "x");   // shims are refused (cmd.exe would parse the arguments)
+		a.setNodePath(t.path() + "/node.cmd");
+		TEST_ASSERT(a.resolveNode(&err).isEmpty());
+		a.setNodePath(mine);
+#endif
+		// <application folder>/node/node.exe before the PATH (an injected folder: nothing is written next to the real exe)
+		const QString bundledDir = t.path() + "/app/node";
+		QDir().mkpath(bundledDir);
+		Fake::write(bundledDir + "/node.exe", "x");
+		SA b;
+		b.setAppDir(t.path() + "/app");
+		TEST_ASSERT(QDir::cleanPath(b.resolveNode()) == QDir::cleanPath(bundledDir + "/node.exe"));
+		b.setNodePath(mine);
+		TEST_ASSERT(b.resolveNode() == mine);   // configured still first
 		SA c;
+		c.setAppDir(t.path() + "/none");
 		const QString onPath = QStandardPaths::findExecutable("node");
 		TEST_ASSERT(c.resolveNode(&err) == onPath);
 		TEST_ASSERT(!onPath.isEmpty() || err.contains("https://nodejs.org"));

@@ -40,7 +40,8 @@ public:
 	// The advanced override folder ("" = the embedded scripts) and the folder that runs the jobs.
 	QString scriptsRoot() const;
 	QString builtInFolder() const { return m_admin.serverDir(); }   // where the embedded scripts are extracted
-	// The user text of a failed result: the tool's own wording for "not set up" and "not logged in".
+	// The user text of a failed result: the tool's own wording for "not set up" and "not logged in", plus the
+	// script's own message as "Details:" when it differs.
 	QString friendlyMessage(const LicenseTool::ScriptResult& r) const;
 	// Sets (confirmed by the caller) or clears the override and saves it.
 	void setScriptsOverride(const QString& dir);
@@ -99,6 +100,7 @@ signals:
 	void openServerPageRequested();       // a message offered to go to the Server page
 
 private:
+	QString friendlyText(const LicenseTool::ScriptResult& r) const;
 	void setBusy(bool busy);
 	void applyPrefs();
 	void offerInstall(QWidget* parent);

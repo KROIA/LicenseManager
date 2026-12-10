@@ -17,8 +17,10 @@ if /i not "%~1"=="nobuild" (
   call "%ROOT%\build.bat" x64-Release || goto :fail
 )
 if not exist "%ROOT%\build\Release\LicenseManagerTool.exe" (echo Missing build\Release\LicenseManagerTool.exe & goto :fail)
-if not exist "%QT_BIN%\windeployqt.exe" (echo windeployqt.exe not found in %QT_BIN% ^(set QT_BIN^) & goto :fail)
-if not exist "%ISCC%" (echo ISCC.exe not found: %ISCC% ^(install Inno Setup 6 or set ISCC^) & goto :fail)
+if not exist "%QT_BIN%\windeployqt.exe" (echo windeployqt.exe not found in "%QT_BIN%" ^(set QT_BIN^) & goto :fail)
+if not exist "%ISCC%" (echo ISCC.exe not found: "%ISCC%" ^(install Inno Setup 6 or set ISCC^) & goto :fail)
+if not defined QT_LICENSE set "QT_LICENSE=%QT_BIN%\..\..\..\Licenses\LICENSE"
+if not exist "%QT_LICENSE%" (echo Qt license file not found: "%QT_LICENSE%" ^(set QT_LICENSE^) & goto :fail)
 
 rem version from CMakeLists.txt: set(LIBRARY_VERSION "x.y.z")
 set "VERSION="
@@ -26,7 +28,7 @@ for /f tokens^=2^ delims^=^" %%v in ('findstr /b /c:"set(LIBRARY_VERSION" "%ROOT
 if not defined VERSION (echo Could not read LIBRARY_VERSION & goto :fail)
 
 rem Node.js: verify the archive before use
-if not exist "%NODE_ZIP%" (echo Missing %NODE_ZIP% & goto :fail)
+if not exist "%NODE_ZIP%" (echo Missing "%NODE_ZIP%" & goto :fail)
 for /f %%h in ('powershell -NoProfile -Command "(Get-FileHash -Algorithm SHA256 -LiteralPath '%NODE_ZIP%').Hash.ToLower()"') do set "GOT=%%h"
 if /i not "%GOT%"=="%NODE_SHA%" (echo SHA-256 of the Node.js archive does not match & goto :fail)
 
@@ -51,6 +53,9 @@ mkdir "%STAGE%\node" || goto :fail
 for %%f in (node.exe npm npm.cmd npx npx.cmd LICENSE) do copy /y "%NSRC%\%%f" "%STAGE%\node\" >nul || goto :fail
 xcopy /e /i /q /y "%NSRC%\node_modules" "%STAGE%\node\node_modules" >nul || goto :fail
 rmdir /s /q "%NTMP%"
+
+copy /y "%ROOT%\LICENSE" "%STAGE%\LICENSE.txt" >nul || goto :fail
+powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\installer\make-notices.ps1" -Out "%STAGE%\THIRD-PARTY-NOTICES.txt" -QtLicense "%QT_LICENSE%" -OpenSslLicense "%ROOT%\installer\licenses\OpenSSL-3.5.10-LICENSE.txt" -NodeVersion "24.24.0" || goto :fail
 
 "%ISCC%" /Qp "/DAppVersion=%VERSION%" "%ROOT%\installer\LicenseManagerTool.iss" || goto :fail
 echo.

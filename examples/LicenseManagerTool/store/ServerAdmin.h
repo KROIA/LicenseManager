@@ -27,7 +27,7 @@ namespace LicenseTool
 		wranglerFailed,   // script: wrangler_failed (also unknown codes)
 		nodeMissing,
 		scriptsMissing,
-		toolsMissing,     // <root>/node_modules/wrangler is not installed: runInstall() fetches it
+		toolsMissing,     // <root>/node_modules/wrangler is not installed or outdated: runInstall() fetches it
 		startFailed,      // the process did not start or crashed
 		timeout,
 		canceled,
@@ -75,10 +75,13 @@ namespace LicenseTool
 		static bool extractServer(const QString& dest, QString* error, const QString& source = ":/server");
 		// The folder that runs the jobs: the override or serverDir() after extraction. "" and a message on failure.
 		QString effectiveRoot(QString* error = nullptr) const;
-		// <root>/node_modules/wrangler/bin/wrangler.js exists.
+		// wrangler.js exists in <root>/node_modules AND node_modules/.lm-lock.sha256 holds the SHA-256 of package-lock.json
+		// (the marker is written after a successful runInstall(); a changed lock file means "reinstall").
 		bool toolsInstalled() const;
+		static bool toolsReady(const QString& root);
 		// "" = automatic: the configured path, <application folder>/node/node.exe, node on the PATH.
 		void setNodePath(const QString& path) { m_nodePath = path; }
+		void setAppDir(const QString& dir) { m_appDir = dir; }   // tests only: where <dir>/node/node.exe is looked up (default: the exe folder)
 		void setTimeoutMs(int ms) { m_timeoutMs = ms; }   // per call, default 300000 (the script's worst case is about 240 s)
 		// Set up and delete: the scripts have their own timeouts, so this is only a safety net (default 45 minutes). When it
 		// fires the whole process tree (node and wrangler) is killed. Log in has its own limit of 15 minutes.
@@ -91,7 +94,7 @@ namespace LicenseTool
 		static int commandLineLength(const QStringList& args);
 		// npm.cmd next to the node found by resolveNode(); "" and a message when not found.
 		QString resolveNpm(QString* error = nullptr) const;
-		static QStringList installArguments() { return { "ci", "--no-audit", "--no-fund" }; }
+		static QStringList installArguments() { return { "ci", "--omit=dev", "--no-audit", "--no-fund" }; }
 		// "" and a message when not found.
 		QString resolveNode(QString* error = nullptr) const;
 		QString resolveScriptsRoot(QString* error = nullptr) const;
@@ -152,6 +155,7 @@ namespace LicenseTool
 			QByteArray errPending;        // stderr after the last line break
 			QStringList redact;           // secret strings that never appear in progress or the log
 			QString startedAt;
+			QString installRoot;          // runInstall(): the folder whose node_modules gets the lock marker
 			void* jobHandle = nullptr;   // Windows job object that kills the child's tree (not used for `add`)
 		};
 		struct StartOptions
@@ -161,6 +165,7 @@ namespace LicenseTool
 			bool noJobObject = false;           // login: the browser it opens must not die with the job
 			bool treeKill = false;
 			int timeoutMs = 0;                  // 0 = m_timeoutMs
+			QString installRoot;                // runInstall(): writes the lock marker there on success
 			QString program;                    // not empty: run this program (npm) instead of node <script>; output is not parsed
 			QHash<QString, QString> env;        // secrets for this child only
 		};
@@ -173,7 +178,7 @@ namespace LicenseTool
 		void complete(quint64 id);
 		ScriptResult waitFor(quint64 job);
 
-		QString m_scriptsRoot, m_nodePath, m_serverDir = defaultServerDir();
+		QString m_scriptsRoot, m_nodePath, m_appDir, m_serverDir = defaultServerDir();
 		int m_timeoutMs = 300000, m_longTimeoutMs = 900000;
 		quint64 m_next = 1;
 		QHash<quint64, Job*> m_jobs;

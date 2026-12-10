@@ -120,7 +120,7 @@ void OnlineAdmin::setScriptsOverride(const QString& dir)
 	applyPrefs();
 }
 
-QString OnlineAdmin::friendlyMessage(const ScriptResult& r) const
+QString OnlineAdmin::friendlyText(const ScriptResult& r) const
 {
 	if (r.error == ServerError::unknownInstance)
 		return "The server for " + instance() + " is not set up yet. Open the Server page and click Set up.";
@@ -129,6 +129,11 @@ QString OnlineAdmin::friendlyMessage(const ScriptResult& r) const
 	if (r.error == ServerError::toolsMissing)
 		return "The Cloudflare tools (wrangler) are not installed. Click \"Refresh status\" on the Server page to install them.";
 	return r.message.isEmpty() ? serverErrorName(r.error) : r.message;
+}
+QString OnlineAdmin::friendlyMessage(const ScriptResult& r) const
+{
+	const QString text = friendlyText(r);
+	return r.message.isEmpty() || r.message == text ? text : text + "\n\nDetails: " + r.message;
 }
 
 void OnlineAdmin::offerInstall(QWidget* parent)
@@ -151,7 +156,9 @@ void OnlineAdmin::offerInstall(QWidget* parent)
 	setBusy(true);
 	m_statusText = "Cloudflare: installing tools...";
 	emit statusChanged();
-	emit progress("Installing the Cloudflare tools (npm ci). This can take a few minutes.");
+	if (QFileInfo::exists(m_admin.effectiveRoot() + "/node_modules/wrangler/bin/wrangler.js"))
+		emit progress("The installed Cloudflare tools do not match package-lock.json (tool update): reinstalling them.");
+	emit progress("Installing the Cloudflare tools (npm ci --omit=dev). This can take a few minutes.");
 	track(m_admin.runInstall(), nullptr, [this](const ScriptResult& r) {
 		if (r.ok())
 			checkStatus(nullptr, false);
@@ -424,6 +431,8 @@ void OnlineAdmin::track(quint64 job, std::function<void(const ScriptResult&)> la
 			return;
 		}
 		m_log = r.log;
+		if (!r.ok() && !r.message.isEmpty())
+			m_log += (m_log.isEmpty() || m_log.endsWith('\n') ? "" : "\n") + QString("Error: ") + r.message + "\n";
 		emit logChanged();
 		done(r);
 	});

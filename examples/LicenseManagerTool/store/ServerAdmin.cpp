@@ -275,9 +275,13 @@ namespace LicenseTool
 			node = QFileInfo(m_nodePath).isFile() ? m_nodePath : QString();
 		else
 		{
-			const QString bundled = QCoreApplication::applicationDirPath() + "/node/node.exe";   // installer layout
+			const QString bundled = (m_appDir.isEmpty() ? QCoreApplication::applicationDirPath() : m_appDir) + "/node/node.exe";   // installer layout
 			node = QFileInfo(bundled).isFile() ? bundled : QStandardPaths::findExecutable("node");
 		}
+#ifdef Q_OS_WIN
+		if (!node.endsWith(".exe", Qt::CaseInsensitive))   // no node.cmd / node.bat shims (they would run through cmd.exe)
+			node.clear();
+#endif
 		if (node.isEmpty() && error)
 			*error = m_nodePath.isEmpty() ? "Node.js was not found. Install the LTS version from https://nodejs.org or use the installer of the License Management Tool, which includes it."
 										  : "The configured Node.js program does not exist: " + m_nodePath;
@@ -367,10 +371,26 @@ namespace LicenseTool
 		return effectiveRoot(error);
 	}
 
+	static QByteArray lockHash(const QString& root)
+	{
+		QFile f(root + "/package-lock.json");
+		if (!f.open(QIODevice::ReadOnly))
+			return QByteArray();
+		return QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256).toHex();
+	}
+
+	bool ServerAdmin::toolsReady(const QString& root)
+	{
+		if (root.isEmpty() || !QFileInfo::exists(root + "/node_modules/wrangler/bin/wrangler.js"))
+			return false;
+		QFile m(root + "/node_modules/.lm-lock.sha256");
+		const QByteArray want = lockHash(root);
+		return !want.isEmpty() && m.open(QIODevice::ReadOnly) && m.readAll().trimmed() == want;
+	}
+
 	bool ServerAdmin::toolsInstalled() const
 	{
-		const QString root = effectiveRoot();
-		return !root.isEmpty() && QFileInfo::exists(root + "/node_modules/wrangler/bin/wrangler.js");
+		return toolsReady(effectiveRoot());
 	}
 
 	quint64 ServerAdmin::failEarly(ServerError e, const QString& message)
@@ -473,6 +493,7 @@ namespace LicenseTool
 			return failEarly(ServerError::nodeMissing, err);
 		StartOptions o;
 		o.program = npm;
+		o.installRoot = effectiveRoot();
 		o.timeoutMs = 30 * 60 * 1000;
 		return start(QString(), installArguments(), o);
 	}
@@ -499,8 +520,8 @@ namespace LicenseTool
 		const QString root = effectiveRoot(&err);
 		if (root.isEmpty())
 			return failEarly(ServerError::scriptsMissing, err);
-		if (options.program.isEmpty() && !QFileInfo::exists(root + "/node_modules/wrangler/bin/wrangler.js"))
-			return failEarly(ServerError::toolsMissing, "The Cloudflare tools (wrangler) are not installed in " + root + ".");
+		if (options.program.isEmpty() && !toolsReady(root))
+			return failEarly(ServerError::toolsMissing, "The Cloudflare tools (wrangler) are not installed or outdated in " + root + ".");
 		const QStringList command = options.program.isEmpty() ? QStringList{ node, root + "/scripts/" + script } : QStringList{ options.program };
 		if (commandLineLength(command + args) > kMaxCommandLine)
 			return failEarly(ServerError::badArgument, "The command line would be too long (the Windows limit is about 32,000 characters). Use fewer or shorter properties.");
@@ -511,6 +532,7 @@ namespace LicenseTool
 		job->nonCancelable = options.nonCancelable;
 		job->treeKill = options.treeKill;
 		job->rawOutput = !options.program.isEmpty();
+		job->installRoot = options.installRoot;
 		// every line of the key and the application key: nothing of them may reach a log pane even if a script echoed it
 		for (auto it = options.env.begin(); it != options.env.end(); ++it)
 		{
@@ -536,6 +558,8 @@ namespace LicenseTool
 		QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
 		env.remove("LM_SIGNING_KEY_PEM");
 		env.remove("LM_APP_KEY_HEX");
+		env.remove("NODE_OPTIONS");   // nothing of the user's environment may inject code into node or npm
+		env.remove("NODE_PATH");
 		for (auto it = job->secretEnv.begin(); it != job->secretEnv.end(); ++it)
 			env.insert(it.key(), it.value());   // only the setup job: the contract of section 10 (the process keeps its own copy)
 		if (job->rawOutput)   // npm.cmd and the install scripts of packages find node through the PATH
@@ -687,7 +711,16 @@ namespace LicenseTool
 				r.message = sanitize("npm failed (exit code " + QString::number(j->proc->exitCode()) + "). See the log.");
 			}
 			else
+			{
 				r.doc = QJsonObject{ { "ok", true } };
+				if (!j->installRoot.isEmpty())   // the marker toolsReady() compares with package-lock.json
+				{
+					QDir().mkpath(j->installRoot + "/node_modules");
+					QFile m(j->installRoot + "/node_modules/.lm-lock.sha256");
+					if (m.open(QIODevice::WriteOnly | QIODevice::Truncate))
+						m.write(lockHash(j->installRoot));
+				}
+			}
 		}
 		else
 		{
