@@ -97,6 +97,17 @@ NewProjectDialog::NewProjectDialog(const QString& startFolder, QWidget* parent)
 	top->addWidget(m_hint);
 	top->addWidget(m_buttons);
 
+	// Stable names for the GUI tests.
+	m_name->setObjectName("projName");
+	m_offline->setObjectName("projOffline");
+	m_online->setObjectName("projOnline");
+	m_path->setObjectName("projPath");
+	m_pw1->setObjectName("projPw1");
+	m_pw2->setObjectName("projPw2");
+	m_buttons->setObjectName("projButtons");
+	m_hint->setProperty("testId", "projHint");
+	m_git->setProperty("testId", "projGit");
+
 	setTabOrder(m_name, m_offline);
 	connect(m_name, &QLineEdit::textChanged, this, [this]() { if (!m_pathEdited) m_path->setText(LicenseTool::defaultProjectPath(m_folder, m_name->text())); });
 	connect(m_path, &QLineEdit::textEdited, this, [this]() { m_pathEdited = true; });
@@ -186,6 +197,9 @@ UnlockDialog::UnlockDialog(const QString& path, QWidget* parent)
 	top->addWidget(m_pw);
 	top->addWidget(m_error);
 	top->addWidget(buttons);
+	m_pw->setObjectName("unlockPw");
+	buttons->setObjectName("unlockButtons");
+	m_error->setProperty("testId", "unlockError");
 	connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 	connect(m_pw, &QLineEdit::textChanged, this, [buttons](const QString& t) { buttons->button(QDialogButtonBox::Ok)->setEnabled(!t.isEmpty()); });

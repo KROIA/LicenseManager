@@ -202,6 +202,24 @@ NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& cu
 	m_fromLabel = qobject_cast<QLabel*>(form->labelForField(m_from));
 	m_untilLabel = qobject_cast<QLabel*>(form->labelForField(m_until));
 
+	// Stable names for the GUI tests (labels keep their style name in objectName, so they get a testId property).
+	m_kind->setObjectName("newKind");
+	m_customer->setObjectName("newCustomer");
+	m_template->setObjectName("newTemplate");
+	m_name->setObjectName("newName");
+	m_seats->setObjectName("newSeats");
+	m_from->setObjectName("newFrom");
+	m_until->setObjectName("newUntil");
+	m_bind->setObjectName("newBind");
+	m_unbound->setObjectName("newUnbound");
+	m_request->setObjectName("newRequest");
+	m_buttons->setObjectName("newButtons");
+	m_offlineOnly->setObjectName("newOfflineOnly");
+	m_requestInfo->setProperty("testId", "newRequestInfo");
+	m_unboundWarning->setProperty("testId", "newUnboundWarning");
+	m_fromLabel->setProperty("testId", "newFromLabel");
+	m_untilLabel->setProperty("testId", "newUntilLabel");
+
 	connect(m_kind, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &NewLicenseDialog::applyKind);
 	connect(m_template, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &NewLicenseDialog::applyTemplate);
 	connect(m_request, &QPlainTextEdit::textChanged, this, &NewLicenseDialog::refreshRequest);
@@ -379,6 +397,9 @@ ReissueDialog::ReissueDialog(const ProjectDocument& doc, const LicenseRecord& re
 	top->addWidget(m_values);
 	top->addLayout(form);
 	top->addWidget(buttons);
+	m_from->setObjectName("reissueFrom");
+	m_until->setObjectName("reissueUntil");
+	buttons->setObjectName("reissueButtons");
 	connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 }

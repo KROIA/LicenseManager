@@ -123,6 +123,9 @@ void ToolWindow::buildProjectView(QWidget* view)
 	QPushButton* login = m_cloud;
 	m_themeButton = new QPushButton;
 	QPushButton* lock = new QPushButton("Lock");
+	lock->setObjectName("lockButton");
+	m_dirtyMarker->setProperty("testId", "dirtyMarker");
+	m_projectName->setProperty("testId", "projectName");
 	lock->setToolTip("Lock project (Ctrl+L)");
 	QHBoxLayout* barLayout = new QHBoxLayout(bar);
 	barLayout->setContentsMargins(12, 0, 12, 0);

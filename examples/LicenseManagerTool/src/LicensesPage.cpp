@@ -139,6 +139,16 @@ LicensesPage::LicensesPage(Session* session, QWidget* parent)
 	top->setContentsMargins(0, 0, 0, 0);
 	top->addWidget(split);
 
+	// Stable names for the GUI tests.
+	m_filter->setObjectName("licensesFilter");
+	m_new->setProperty("testId", "licensesNew");   // its objectName is the style name "primary"
+	m_table->setObjectName("licensesTable");
+	m_check->setObjectName("licensesCheck");
+	m_dev->setObjectName("licensesDev");
+	m_kind->setObjectName("licensesKind");
+	m_state->setObjectName("licensesState");
+	m_count->setProperty("testId", "licensesCount");
+
 	connect(m_new, &QPushButton::clicked, this, [this]() { newLicense(QString(), QString()); });
 	connect(m_check, &QPushButton::clicked, this, &LicensesPage::checkFile);
 	connect(m_dev, &QPushButton::clicked, this, &LicensesPage::developerLicense);
@@ -440,6 +450,15 @@ void LicensesPage::showDetail()
 	v->addWidget(PageUtil::historyTable(l));
 	v->addStretch(1);
 
+	reveal->setObjectName("detailReveal");
+	copyKey->setObjectName("detailCopyKey");
+	deliveryBtn->setObjectName("detailDelivery");
+	reissueBtn->setObjectName("detailReissue");
+	saveBtn->setObjectName("detailSave");
+	assignBtn->setObjectName("detailAssign");
+	deleteBtn->setObjectName("detailDelete");
+	keyText->setProperty("testId", "detailKey");
+	note->setProperty("testId", "detailNote");
 	connect(reveal, &QPushButton::clicked, this, [this]() { m_reveal = !m_reveal; showDetail(); });
 	connect(copyKey, &QPushButton::clicked, this, [=]() {
 		QGuiApplication::clipboard()->setText(productKey);

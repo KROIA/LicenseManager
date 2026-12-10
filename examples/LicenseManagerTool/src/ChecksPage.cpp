@@ -191,6 +191,30 @@ ChecksPage::ChecksPage(Session* session, QWidget* parent)
 						 "The issuing follows these settings, and the Code page generates the matching application header.", "muted"));
 	top->addWidget(area, 1);
 
+	// Stable names for the GUI tests (labels keep their style name in objectName, so they get a testId property).
+	m_time->setObjectName("checksTime");
+	m_binding->setObjectName("checksBinding");
+	m_tpmKey->setObjectName("checksTpmKey");
+	m_default->setObjectName("checksDefault");
+	m_salt->setObjectName("checksSalt");
+	m_clock->setObjectName("checksClock");
+	m_clockRegistry->setObjectName("checksClockRegistry");
+	m_tpmClock->setObjectName("checksTpmClock");
+	m_sameOnline->setObjectName("checksSameOnline");
+	m_hardwareGroup->setObjectName("checksHardwareGroup");
+	m_clockGroup->setObjectName("checksClockGroup");
+	m_tpmGroup->setObjectName("checksTpmGroup");
+	m_onlineGroup->setObjectName("checksOnlineGroup");
+	for (int i = 0; i < 9; ++i)
+	{
+		m_comp[i]->setObjectName(QString("checksComp%1").arg(i));
+		m_onlineComp[i]->setObjectName(QString("checksOnlineComp%1").arg(i));
+	}
+	m_lockNote->setProperty("testId", "checksLockNote");
+	m_onlineLockNote->setProperty("testId", "checksOnlineLockNote");
+	m_warnings->setProperty("testId", "checksWarnings");
+	m_notMeeting->setProperty("testId", "checksNotMeeting");
+
 	for (QComboBox* c : {m_time, m_binding, m_tpmKey})
 		connect(c, &QComboBox::currentTextChanged, this, &ChecksPage::apply);
 	for (QCheckBox* b : {m_clock, m_clockRegistry, m_tpmClock, m_sameOnline})

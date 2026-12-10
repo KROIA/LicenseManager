@@ -21,7 +21,9 @@ WelcomePage::WelcomePage(QWidget* parent)
 
 	QPushButton* nw = new QPushButton("New project");
 	nw->setObjectName("primary");
+	nw->setProperty("testId", "welcomeNew");   // its objectName is the style name "primary"
 	QPushButton* op = new QPushButton("Open project...");
+	op->setObjectName("welcomeOpen");
 	QPushButton* imOld = new QPushButton("Import old project...");
 	QPushButton* imKeys = new QPushButton("Import keys folder...");
 	QHBoxLayout* row1 = new QHBoxLayout;
