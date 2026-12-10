@@ -8,4 +8,5 @@
 #include "tests/TST_Clock.h"
 #include "tests/TST_LicenseServer.h"
 #include "tests/TST_ProductKey.h"
+#include "tests/TST_GeneratedConfig.h"
 //#include "test_nasted.h"

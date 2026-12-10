@@ -82,6 +82,8 @@ namespace LicenseTool
 		QString codegenFileName = "LicenseConfig.h";
 		QString codegenNamespace = "AppLicense";
 		QString codegenSaveDir;
+		QString codegenLastSavedPath;   // where the header was written last (full path), "" = never
+		QString codegenLastSavedAt;     // UTC "yyyy-MM-ddTHH:mm:ss"
 		QString lastBackup;
 
 		// keys

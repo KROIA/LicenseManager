@@ -39,7 +39,7 @@ QPushButton:hover { border-color: @accent@; }
 QPushButton:focus { border: 2px solid @accent@; padding: 3px 11px; }
 QPushButton:disabled { color: @muted@; background: @bg@; }
 QPushButton#primary { background: @accent@; border-color: @accent@; color: @onaccent@; font-weight: 600; }
-QPushButton#primary:disabled { background: @bg@; border-color: @line@; color: @muted@; }
+QPushButton#primary:disabled { background: @bg@; border-color: @line@; color: @muted@; font-weight: 400; }
 QPushButton#primary:focus { border: 2px solid @ink@; padding: 3px 11px; }
 
 QLineEdit { padding: 3px 6px; border: 1px solid @line@; border-radius: 3px; background: @surface@; selection-background-color: @accent@; selection-color: @onaccent@; }

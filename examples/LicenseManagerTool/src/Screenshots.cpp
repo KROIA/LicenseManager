@@ -40,7 +40,8 @@ namespace
 	// Made-up data: nothing here is real.
 	ProjectDocument sampleDocument()
 	{
-		ProjectDocument d = ProjectStore::newDocument("Sample App", true, true);
+		ProjectDocument d = ProjectStore::newDocument("Sample App", true, true);   // keys are generated here; only public data is shown
+		d.serverUrl = "https://licenses.example.invalid";
 		auto prop = [&d](const char* key, const char* type, const char* def, const char* label, const char* desc, bool retired = false) {
 			Property p;
 			p.key = key;

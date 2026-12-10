@@ -185,6 +185,8 @@ namespace LicenseTool
 		codegen["fileName"] = codegenFileName;
 		codegen["namespace"] = codegenNamespace;
 		codegen["saveDir"] = codegenSaveDir;
+		codegen["lastSavedPath"] = codegenLastSavedPath;
+		codegen["lastSavedAt"] = codegenLastSavedAt;
 		QJsonObject project;
 		project["id"] = id;
 		project["name"] = name;
@@ -324,7 +326,8 @@ namespace LicenseTool
 			!r.str(hardware, "salt", d.hardwareSalt))
 			return done(false);
 		if (!r.object(project, "codegen", codegen) || !r.str(codegen, "fileName", d.codegenFileName) ||
-			!r.str(codegen, "namespace", d.codegenNamespace) || !r.str(codegen, "saveDir", d.codegenSaveDir))
+			!r.str(codegen, "namespace", d.codegenNamespace) || !r.str(codegen, "saveDir", d.codegenSaveDir) ||
+			!r.str(codegen, "lastSavedPath", d.codegenLastSavedPath) || !r.str(codegen, "lastSavedAt", d.codegenLastSavedAt))
 			return done(false);
 
 		if (!readKeyPair(r, keys, "offline", d.offlineKey) || !readKeyPair(r, keys, "server", d.serverKey) ||

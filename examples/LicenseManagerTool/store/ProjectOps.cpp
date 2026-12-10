@@ -1,4 +1,5 @@
 #include "ProjectOps.h"
+#include "CodeGen.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -221,6 +222,9 @@ namespace LicenseTool
 			return fail(error, "A project holds at most 64 properties");
 		if (propertyIndex(doc, property.key) >= 0)
 			return fail(error, "A property with this key exists already");
+		const QString clash = propertyNameClash(doc, property.key);
+		if (!clash.isEmpty())
+			return fail(error, clash);
 		property.addedAt = currentIsoUtc();
 		property.retired = false;
 		doc.properties.append(property);
@@ -241,6 +245,12 @@ namespace LicenseTool
 			return fail(error, "Key and type cannot change once a license exists");
 		if (keyChanged && propertyIndex(doc, changed.key) >= 0)
 			return fail(error, "A property with this key exists already");
+		if (keyChanged)
+		{
+			const QString clash = propertyNameClash(doc, changed.key, key);
+			if (!clash.isEmpty())
+				return fail(error, clash);
+		}
 
 		Property updated = changed;
 		updated.addedAt = old.addedAt;

@@ -4,6 +4,7 @@
 #include "Dialogs.h"
 #include "LicensesPage.h"
 #include "Pages.h"
+#include "CodePage.h"
 #include "PropertiesPage.h"
 #include "ProjectImport.h"
 #include "ProjectOps.h"
@@ -132,7 +133,7 @@ void ToolWindow::buildProjectView(QWidget* view)
 	const QString stage[PageCount] = {
 		QString(), "Customer records follow in stage 3.", "Offline licenses follow in stage 3, online licenses in stage 5.",
 		"Property definitions and templates follow in stage 3.", "Server status, setup and settings follow in stage 6.",
-		"Code generation follows in stage 4.", "Diagnostics follow in a later stage."};
+		QString(), "Diagnostics follow in a later stage."};
 	for (int i = 0; i < PageCount; ++i)
 	{
 		m_nav->addItem(kPageNames[i]);
@@ -143,6 +144,7 @@ void ToolWindow::buildProjectView(QWidget* view)
 		case Customers: page = m_customers = new CustomersPage(&m_session); break;
 		case Licenses: page = m_licenses = new LicensesPage(&m_session); break;
 		case Properties: page = m_properties = new PropertiesPage(&m_session); break;
+		case Code: page = new CodePage(&m_session); break;
 		default: page = new PlaceholderPage(kPageNames[i], stage[i]); break;
 		}
 		m_pages->addWidget(page);
