@@ -93,3 +93,17 @@ private:
 	ValuesEditor* m_values;
 	QLineEdit *m_from, *m_until;
 };
+
+// Edits the project's delivery text with a live preview for one license.
+class DeliveryTextDialog : public QDialog
+{
+	Q_OBJECT
+public:
+	DeliveryTextDialog(const LicenseTool::ProjectDocument& doc, const LicenseTool::LicenseRecord& record, QWidget* parent = nullptr);
+	// What to store in the project: empty when the text equals the default.
+	QString storedText() const;
+
+private:
+	QPlainTextEdit* m_edit;
+	QPlainTextEdit* m_preview;
+};

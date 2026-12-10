@@ -878,7 +878,17 @@ namespace LicenseTool
 		return QString();
 	}
 
+	QString defaultDeliveryText()
+	{
+		return QString("Hello {customer},\n\nthank you for your purchase. Your product key: {licenseId}\nSeats: {seats}\nValid until: {validUntil}\n");
+	}
+
 	QString deliveryText(const ProjectDocument& doc, const LicenseRecord& record)
+	{
+		return expandDeliveryText(doc, record, doc.deliveryText.trimmed().isEmpty() ? defaultDeliveryText() : doc.deliveryText);
+	}
+
+	QString expandDeliveryText(const ProjectDocument& doc, const LicenseRecord& record, const QString& text)
 	{
 		QString customer, company;
 		for (const Customer& c : doc.customers)
@@ -891,7 +901,6 @@ namespace LicenseTool
 		const QString until = record.validUntil.isEmpty() ? QString("no end") : record.validUntil;
 
 		static const QRegularExpression re("\\{(customer|company|licenseId|validUntil|seats)\\}");
-		const QString& text = doc.deliveryText;
 		QString out;
 		int pos = 0;
 		auto it = re.globalMatch(text);

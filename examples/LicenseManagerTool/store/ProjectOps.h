@@ -154,7 +154,11 @@ namespace LicenseTool
 
 	// The project's delivery text with {customer} {company} {licenseId} {validUntil} {seats}.
 	// {licenseId} is the product key with dashes. Placeholders are replaced once, in one pass.
+	// An empty (or whitespace only) project text uses defaultDeliveryText().
 	QString deliveryText(const ProjectDocument& doc, const LicenseRecord& record);
+	QString defaultDeliveryText();
+	// The same expansion for any text (the editor's live preview).
+	QString expandDeliveryText(const ProjectDocument& doc, const LicenseRecord& record, const QString& text);
 
 	struct FileCheck
 	{

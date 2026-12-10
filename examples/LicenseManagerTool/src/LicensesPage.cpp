@@ -419,6 +419,7 @@ void LicensesPage::showDetail()
 	QPushButton* reissueBtn = new QPushButton("Re-issue file...");
 	QPushButton* saveBtn = new QPushButton("Save license file...");
 	QPushButton* deliveryBtn = new QPushButton("Copy delivery text");
+	QPushButton* editDeliveryBtn = new QPushButton("Edit delivery text...");
 	QPushButton* customerBtn = new QPushButton("Open customer");
 	QPushButton* assignBtn = new QPushButton("Assign to customer...");
 	QPushButton* deleteBtn = new QPushButton("Delete license...");
@@ -430,7 +431,7 @@ void LicensesPage::showDetail()
 	deliveryBtn->setEnabled(!productKey.isEmpty());
 	PageUtil::hideUnless(customerBtn, customer != nullptr);
 	QHBoxLayout* actions2 = new QHBoxLayout;
-	for (QPushButton* b : {copyKey, deliveryBtn, customerBtn})
+	for (QPushButton* b : {copyKey, deliveryBtn, editDeliveryBtn, customerBtn})
 		actions->addWidget(b);
 	QHBoxLayout* actions3 = new QHBoxLayout;
 	for (QPushButton* b : {reissueBtn, saveBtn})
@@ -453,6 +454,7 @@ void LicensesPage::showDetail()
 	reveal->setObjectName("detailReveal");
 	copyKey->setObjectName("detailCopyKey");
 	deliveryBtn->setObjectName("detailDelivery");
+	editDeliveryBtn->setObjectName("detailEditDelivery");
 	reissueBtn->setObjectName("detailReissue");
 	saveBtn->setObjectName("detailSave");
 	assignBtn->setObjectName("detailAssign");
@@ -473,6 +475,19 @@ void LicensesPage::showDetail()
 			return;
 		QGuiApplication::clipboard()->setText(deliveryText(m_session->document(), *r));
 		note->setText("Delivery text copied to the clipboard.");
+	});
+	connect(editDeliveryBtn, &QPushButton::clicked, this, [=]() {
+		for (const LicenseRecord& x : m_session->document().licenses)
+			if (x.hash == hash)
+			{
+				DeliveryTextDialog dlg(m_session->document(), x, this);
+				if (dlg.exec() == QDialog::Accepted)
+				{
+					m_session->document().deliveryText = dlg.storedText();
+					m_session->markChanged();
+				}
+				return;
+			}
 	});
 	connect(saveBtn, &QPushButton::clicked, this, [this, hash]() { saveFile(hash); });
 	connect(reissueBtn, &QPushButton::clicked, this, [this, hash]() { reissue(hash); });

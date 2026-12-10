@@ -976,8 +976,14 @@ private:
 		LicenseTool::LicenseRecord open;
 		open.seats = 3;
 		TEST_ASSERT(LicenseTool::deliveryText(d, open) == "{unknown} 3 no end!");
+		// LM-52: an empty (or blank) project text falls back to the built-in default instead of copying nothing
 		d.deliveryText = "";
-		TEST_ASSERT(LicenseTool::deliveryText(d, rec).isEmpty());
+		text = LicenseTool::deliveryText(d, rec);
+		TEST_ASSERT(!text.isEmpty() && text.contains(key) && text.contains("Dora {licenseId}") && text.contains("2999-12-31"));
+		TEST_ASSERT(!text.contains("{customer}") && !text.contains("{seats}"));
+		d.deliveryText = " \n\t";
+		TEST_ASSERT(LicenseTool::deliveryText(d, rec) == text);
+		TEST_ASSERT(LicenseTool::expandDeliveryText(d, rec, LicenseTool::defaultDeliveryText()) == text);
 		d.deliveryText = "{customer}|{company}|{licenseId}";
 		TEST_ASSERT(LicenseTool::deliveryText(d, open) == "||");   // unassigned, no id
 	}

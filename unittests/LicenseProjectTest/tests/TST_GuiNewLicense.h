@@ -32,6 +32,7 @@ public:
 		ADD_TEST(TST_GuiNewLicense::templateWithTimeOff);
 		ADD_TEST(TST_GuiNewLicense::issueCollectsTheInput);
 		ADD_TEST(TST_GuiNewLicense::valuesEditorStoresEnabledOnly);
+		ADD_TEST(TST_GuiNewLicense::deliveryTextDialog);
 	}
 
 private:
@@ -335,6 +336,42 @@ private:
 		for (QLineEdit* e : ed.findChildren<QLineEdit*>())
 			e->setText("0");
 		TEST_ASSERT(ed.values().size() == 1 && ed.values().contains("f.text"));   // "0" is an enabled text, an int 0 is not
+	}
+
+	TEST_FUNCTION(deliveryTextDialog)
+	{
+		TEST_START;
+		using namespace GuiTest;
+		Doc d = baseDoc(false);
+		LicenseTool::Customer c;
+		c.name = "Eva";
+		d.deliveryText = "";
+		const QString cid = LicenseTool::addCustomer(d, c);
+		LicenseTool::OfflineIssue is;
+		is.customerId = cid;
+		TEST_ASSERT(LicenseTool::issueOfflineLicense(d, is).ok);
+		const LicenseTool::LicenseRecord rec = d.licenses[0];
+		{
+			DeliveryTextDialog dlg(d, rec);
+			TEST_ASSERT(present(dlg));
+			QPlainTextEdit* edit = get<QPlainTextEdit>(dlg, "deliveryEdit");
+			QPlainTextEdit* preview = get<QPlainTextEdit>(dlg, "deliveryPreview");
+			TEST_ASSERT(edit && preview);
+			TEST_ASSERT(edit->toPlainText() == LicenseTool::defaultDeliveryText());   // empty project text shows the default
+			TEST_ASSERT(preview->toPlainText().contains("Hello Eva,"));
+			TEST_ASSERT(dlg.storedText().isEmpty());
+			edit->setPlainText("Dear {customer}, key {licenseId}");
+			TEST_ASSERT(preview->toPlainText().startsWith("Dear Eva, key "));   // live preview
+			TEST_ASSERT(dlg.storedText() == "Dear {customer}, key {licenseId}");
+			TEST_ASSERT(G::click(get<QPushButton>(dlg, "deliveryReset")));
+			TEST_ASSERT(edit->toPlainText() == LicenseTool::defaultDeliveryText());
+			TEST_ASSERT(preview->toPlainText().contains("Hello Eva,"));
+			TEST_ASSERT(dlg.storedText().isEmpty());   // equal to the default: store "" so a later default change applies
+		}
+		d.deliveryText = "Custom {seats}";
+		DeliveryTextDialog dlg(d, rec);
+		TEST_ASSERT(get<QPlainTextEdit>(dlg, "deliveryEdit")->toPlainText() == "Custom {seats}");
+		TEST_ASSERT(dlg.storedText() == "Custom {seats}");
 	}
 };
 

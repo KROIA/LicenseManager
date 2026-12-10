@@ -411,9 +411,12 @@ void LicensesPage::showOnlineDetail(const Row& row)
 	QHBoxLayout* more = new QHBoxLayout;
 	QPushButton* deliveryBtn = new QPushButton("Copy delivery text");
 	deliveryBtn->setEnabled(!productKey.isEmpty());
+	QPushButton* editDeliveryBtn = new QPushButton("Edit delivery text...");
+	editDeliveryBtn->setObjectName("detailEditDelivery");
 	QPushButton* customerBtn = new QPushButton("Open customer");
 	PageUtil::hideUnless(customerBtn, customer != nullptr);
 	more->addWidget(deliveryBtn);
+	more->addWidget(editDeliveryBtn);
 	more->addWidget(customerBtn);
 	more->addStretch(1);
 	v->addLayout(more);
@@ -437,6 +440,17 @@ void LicensesPage::showOnlineDetail(const Row& row)
 		{
 			QGuiApplication::clipboard()->setText(deliveryText(m_session->document(), *r));
 			note->setText("Delivery text copied to the clipboard.");
+		}
+	});
+	connect(editDeliveryBtn, &QPushButton::clicked, this, [this, hash]() {
+		if (const LicenseRecord* r = record(hash))
+		{
+			DeliveryTextDialog dlg(m_session->document(), *r, this);
+			if (dlg.exec() == QDialog::Accepted)
+			{
+				m_session->document().deliveryText = dlg.storedText();
+				m_session->markChanged();
+			}
 		}
 	});
 	if (customer)

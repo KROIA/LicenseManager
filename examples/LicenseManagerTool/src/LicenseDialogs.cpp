@@ -1,6 +1,7 @@
 #include "LicenseDialogs.h"
 
 #include "PageUtil.h"
+#include "ProjectOps.h"
 #include "RequestInfo.h"
 
 #include <QCheckBox>
@@ -418,4 +419,51 @@ ReissueChanges ReissueDialog::changes() const
 	c.validUntil = m_until->text().trimmed();
 	c.setValidity = c.validFrom != m_record.validFrom || c.validUntil != m_record.validUntil;
 	return c;
+}
+
+// ---------------------------------------------------------------- DeliveryTextDialog
+
+DeliveryTextDialog::DeliveryTextDialog(const ProjectDocument& doc, const LicenseRecord& record, QWidget* parent)
+	: QDialog(parent)
+{
+	setWindowTitle("Delivery text");
+	setMinimumWidth(560);
+	m_edit = new QPlainTextEdit(doc.deliveryText.trimmed().isEmpty() ? defaultDeliveryText() : doc.deliveryText);
+	m_edit->setAccessibleName("Delivery text");
+	m_edit->setMinimumHeight(140);
+	m_preview = new QPlainTextEdit;
+	m_preview->setReadOnly(true);
+	m_preview->setAccessibleName("Preview");
+	m_preview->setMinimumHeight(110);
+	QPushButton* reset = new QPushButton("Reset to default");
+	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+	buttons->addButton(reset, QDialogButtonBox::ResetRole);
+	buttons->button(QDialogButtonBox::Ok)->setObjectName("primary");
+	QVBoxLayout* v = new QVBoxLayout(this);
+	v->setContentsMargins(18, 16, 18, 14);
+	v->setSpacing(8);
+	v->addWidget(label("Delivery text", "h1"));
+	v->addWidget(label("Copied by \"Copy delivery text\". Placeholders: {customer} {company} {licenseId} {validUntil} {seats}. "
+					   "Offline licenses: attach the license file yourself.", "muted"));
+	v->addWidget(m_edit);
+	v->addWidget(label("PREVIEW", "h2"));
+	v->addWidget(m_preview);
+	v->addWidget(buttons);
+	m_edit->setObjectName("deliveryEdit");
+	m_preview->setObjectName("deliveryPreview");
+	reset->setObjectName("deliveryReset");
+	buttons->setObjectName("deliveryButtons");
+	connect(m_edit, &QPlainTextEdit::textChanged, this, [this, doc, record]() {
+		m_preview->setPlainText(expandDeliveryText(doc, record, m_edit->toPlainText()));
+	});
+	connect(reset, &QPushButton::clicked, this, [this]() { m_edit->setPlainText(defaultDeliveryText()); });
+	connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+	m_preview->setPlainText(expandDeliveryText(doc, record, m_edit->toPlainText()));
+}
+
+QString DeliveryTextDialog::storedText() const
+{
+	const QString t = m_edit->toPlainText();
+	return t == defaultDeliveryText() ? QString() : t;
 }
