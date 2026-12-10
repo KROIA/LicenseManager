@@ -38,18 +38,19 @@ private:
 	TEST_FUNCTION(defaults)
 	{
 		TEST_START;
+		// LM-51: a missing key is off / 0 / "", whatever the property default says.
 		L lic;
 		TEST_ASSERT(AppLicense::editionPro(lic) == false);
-		TEST_ASSERT(AppLicense::maxProjects(lic) == 3);
-		TEST_ASSERT(AppLicense::bigLimit(lic) == INT64_MIN);
-		TEST_ASSERT(AppLicense::supportLevel(lic) == "community");
-		TEST_ASSERT(AppLicense::uiTitle(lic) == "Say \"hi\" \\ ??/ \xC3\xBC");
-		TEST_ASSERT(AppLicense::class_(lic) == true);
-		TEST_ASSERT(AppLicense::max_(lic) == 10);
+		TEST_ASSERT(AppLicense::maxProjects(lic) == 0);
+		TEST_ASSERT(AppLicense::bigLimit(lic) == 0);
+		TEST_ASSERT(AppLicense::supportLevel(lic) == "");
+		TEST_ASSERT(AppLicense::uiTitle(lic) == "");
+		TEST_ASSERT(AppLicense::class_(lic) == false);
+		TEST_ASSERT(AppLicense::max_(lic) == 0);
 #if defined(_MSC_VER)
 #pragma warning(suppress : 4996)
 #endif
-		TEST_ASSERT(AppLicense::oldFeature(lic) == true);   // deprecated, still readable
+		TEST_ASSERT(AppLicense::oldFeature(lic) == false);   // deprecated, still readable
 	}
 
 	TEST_FUNCTION(setValues)
@@ -62,7 +63,7 @@ private:
 		TEST_ASSERT(AppLicense::maxProjects(lic) == 42);
 		TEST_ASSERT(AppLicense::bigLimit(lic) == -7);
 		TEST_ASSERT(AppLicense::supportLevel(lic) == "priority");
-		TEST_ASSERT(AppLicense::uiTitle(lic) == "");   // set to empty: not the default
+		TEST_ASSERT(AppLicense::uiTitle(lic) == "");
 		TEST_ASSERT(AppLicense::class_(lic) == false);
 		// survives the file format
 		L loaded;
@@ -76,8 +77,8 @@ private:
 		L lic;
 		lic.setLicenseData({{"edition.pro", "yes"}, {"max.projects", "12a"}, {"big.limit", "9223372036854775808"}});
 		TEST_ASSERT(AppLicense::editionPro(lic) == false);
-		TEST_ASSERT(AppLicense::maxProjects(lic) == 3);
-		TEST_ASSERT(AppLicense::bigLimit(lic) == INT64_MIN);
+		TEST_ASSERT(AppLicense::maxProjects(lic) == 0);
+		TEST_ASSERT(AppLicense::bigLimit(lic) == 0);
 	}
 
 	TEST_FUNCTION(constantsAndWrappers)

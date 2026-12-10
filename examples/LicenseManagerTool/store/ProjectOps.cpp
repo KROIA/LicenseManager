@@ -181,6 +181,33 @@ namespace LicenseTool
 		return fail(error, "Unknown property type");
 	}
 
+	bool isEnabledValue(const Property& property, const QString& value)
+	{
+		if (property.type == "bool")
+			return value != "0";   // an invalid value is not ours to drop: validateValues refuses it
+		if (property.type == "int")
+		{
+			if (value.isEmpty())
+				return false;
+			bool ok = false;
+			const qlonglong n = value.toLongLong(&ok);
+			return !ok || n != 0;   // an unparsable value is not ours to drop: validateValues refuses it
+		}
+		return !value.isEmpty();
+	}
+
+	QMap<QString, QString> enabledValues(const ProjectDocument& doc, const QMap<QString, QString>& values)
+	{
+		QMap<QString, QString> out;
+		for (auto it = values.begin(); it != values.end(); ++it)
+		{
+			const int i = propertyIndex(doc, it.key());
+			if (i < 0 || isEnabledValue(doc.properties[i], it.value()))
+				out.insert(it.key(), it.value());
+		}
+		return out;
+	}
+
 	bool validateValues(const ProjectDocument& doc, const QMap<QString, QString>& values, QString* error)
 	{
 		for (auto it = values.begin(); it != values.end(); ++it)
@@ -305,6 +332,7 @@ namespace LicenseTool
 		if (templateIndex(doc, tpl.name) >= 0)
 			return fail(error, "A template with this name exists already");
 		doc.templates.append(tpl);
+		doc.templates.last().values = enabledValues(doc, tpl.values);
 		return true;
 	}
 
@@ -319,6 +347,7 @@ namespace LicenseTool
 		if (other >= 0 && other != i)
 			return fail(error, "A template with this name exists already");
 		doc.templates[i] = tpl;   // existing licenses keep their copy of the values
+		doc.templates[i].values = enabledValues(doc, tpl.values);
 		return true;
 	}
 
@@ -600,7 +629,8 @@ namespace LicenseTool
 		lic.setNonce(nonceSource.substr(0, 32));
 		wipeStd(nonceSource);
 		lic.setName(licenseName.toStdString());
-		lic.setLicenseData(toStdMap(issue.values));
+		const QMap<QString, QString> issueValues = enabledValues(doc, issue.values);
+		lic.setLicenseData(toStdMap(issueValues));
 		lic.setHardwareId(hardwareId);
 		lic.setValidFrom(issue.validFrom.toStdString());
 		lic.setValidUntil(validUntil.toStdString());
@@ -636,7 +666,7 @@ namespace LicenseTool
 		rec.kind = "offline";
 		rec.customerId = issue.customerId;
 		rec.templateName = issue.templateName;
-		rec.values = issue.values;
+		rec.values = issueValues;
 		rec.seats = 1;
 		rec.validFrom = issue.validFrom;
 		rec.validUntil = validUntil;
@@ -705,7 +735,7 @@ namespace LicenseTool
 		if (doc.offlineKey.privatePem.isEmpty())
 			return issueFail("The project has no offline key");
 
-		QMap<QString, QString> values = changes.setValues ? changes.values : rec.values;
+		QMap<QString, QString> values = enabledValues(doc, changes.setValues ? changes.values : rec.values);
 		QString from = changes.setValidity ? changes.validFrom : rec.validFrom;
 		QString until = changes.setValidity ? endOfDay(changes.validUntil) : rec.validUntil;
 		QString why;

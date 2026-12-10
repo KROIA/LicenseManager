@@ -24,10 +24,11 @@ class ValuesEditor : public QWidget
 	Q_OBJECT
 public:
 	explicit ValuesEditor(QWidget* parent = nullptr);
-	void setup(const LicenseTool::ProjectDocument& doc, const QMap<QString, QString>& values);
-	// A value is kept when it differs from the property's default or was in the initial values
-	// (so a changed default later does not change old licenses silently). Values of retired
-	// properties in the initial map are carried through unchanged.
+	// A missing key is off / 0 / "": the property default prefills only when prefillDefaults is set
+	// (new license or template without a source).
+	void setup(const LicenseTool::ProjectDocument& doc, const QMap<QString, QString>& values, bool prefillDefaults = false);
+	// Only enabled values are returned (bool on, text not empty, int != 0; LM-51), also of retired
+	// properties carried through from the initial values.
 	QMap<QString, QString> values() const;
 
 signals:
@@ -39,11 +40,11 @@ private:
 		LicenseTool::Property prop;
 		QCheckBox* box = nullptr;
 		QLineEdit* edit = nullptr;
-		bool initial = false;
 	};
 	QFormLayout* m_form;
 	QList<Row> m_rows;
 	QMap<QString, QString> m_carry;
+	QMap<QString, LicenseTool::Property> m_carryProps;
 };
 
 class NewLicenseDialog : public QDialog

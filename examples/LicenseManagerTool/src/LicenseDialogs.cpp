@@ -30,24 +30,28 @@ ValuesEditor::ValuesEditor(QWidget* parent)
 	m_form->setContentsMargins(0, 0, 0, 0);
 }
 
-void ValuesEditor::setup(const ProjectDocument& doc, const QMap<QString, QString>& values)
+void ValuesEditor::setup(const ProjectDocument& doc, const QMap<QString, QString>& values, bool prefillDefaults)
 {
 	while (m_form->rowCount() > 0)
 		m_form->removeRow(0);
 	m_rows.clear();
 	m_carry.clear();
+	m_carryProps.clear();
 	for (const Property& p : doc.properties)
 	{
 		if (p.retired)
 		{
 			if (values.contains(p.key))
+			{
 				m_carry[p.key] = values.value(p.key);
+				m_carryProps[p.key] = p;
+			}
 			continue;
 		}
 		Row r;
 		r.prop = p;
-		r.initial = values.contains(p.key);
-		const QString v = values.value(p.key, p.defaultValue);
+		// A missing key is off / 0 / "": the default only prefills a new license or template.
+		const QString v = values.value(p.key, prefillDefaults ? p.defaultValue : QString());
 		const QString caption = (p.label.isEmpty() ? p.key : p.label) + "  [" + p.key + "]";
 		if (p.type == "bool")
 		{
@@ -76,13 +80,14 @@ void ValuesEditor::setup(const ProjectDocument& doc, const QMap<QString, QString
 
 QMap<QString, QString> ValuesEditor::values() const
 {
-	QMap<QString, QString> out = m_carry;
+	QMap<QString, QString> out;
+	for (auto it = m_carry.begin(); it != m_carry.end(); ++it)
+		if (isEnabledValue(m_carryProps.value(it.key()), it.value()))
+			out[it.key()] = it.value();
 	for (const Row& r : m_rows)
 	{
-		QString v = r.box ? (r.box->isChecked() ? "1" : "0") : r.edit->text();
-		if (v.isEmpty() && r.prop.type == "int")
-			v = r.prop.defaultValue;
-		if (v != r.prop.defaultValue || r.initial)
+		const QString v = r.box ? (r.box->isChecked() ? "1" : "0") : r.edit->text();
+		if (isEnabledValue(r.prop, v))
 			out[r.prop.key] = v;
 	}
 	return out;
@@ -300,7 +305,7 @@ void NewLicenseDialog::applyTemplate()
 	}
 	else
 	{
-		m_values->setup(m_doc, {});
+		m_values->setup(m_doc, {}, true);
 		m_from->clear();
 		m_until->clear();
 		m_seats->setValue(1);

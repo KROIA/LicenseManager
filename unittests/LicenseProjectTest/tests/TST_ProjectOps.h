@@ -55,6 +55,7 @@ public:
 		ADD_TEST(TST_ProjectOps::offlineModeOff);
 		ADD_TEST(TST_ProjectOps::fileCheckLegacyAndUnverified);
 		ADD_TEST(TST_ProjectOps::assignAndDeleteLicense);
+		ADD_TEST(TST_ProjectOps::enabledValuesOnly);
 	}
 
 private:
@@ -831,6 +832,50 @@ private:
 		forged.setName("changed");   // the signature no longer matches
 		LicenseTool::FileCheck f = LicenseTool::checkLicenseFile(d, QString::fromStdString(forged.saveToString()));
 		TEST_ASSERT(f.loaded && f.result == VR::invalidSignature && f.licenseId.isEmpty() && f.matchedHash.isEmpty());
+	}
+
+	// LM-51: a license stores only enabled values; the property default decides nothing.
+	TEST_FUNCTION(enabledValuesOnly)
+	{
+		TEST_START;
+		Doc d = baseDoc();   // edition.pro bool "0", max.users int "5", note text ""
+		const Prop& b = d.properties[0];
+		const Prop& n = d.properties[1];
+		const Prop& t = d.properties[2];
+		TEST_ASSERT(LicenseTool::isEnabledValue(b, "1") && !LicenseTool::isEnabledValue(b, "0"));
+		TEST_ASSERT(LicenseTool::isEnabledValue(n, "5") && LicenseTool::isEnabledValue(n, "-1") && !LicenseTool::isEnabledValue(n, "0") && !LicenseTool::isEnabledValue(n, ""));
+		TEST_ASSERT(LicenseTool::isEnabledValue(t, "x") && !LicenseTool::isEnabledValue(t, ""));
+		const QMap<QString, QString> off = { { "edition.pro", "0" }, { "max.users", "0" }, { "note", "" } };
+		TEST_ASSERT(LicenseTool::enabledValues(d, off).isEmpty());
+		const QMap<QString, QString> on = { { "edition.pro", "1" }, { "max.users", "5" }, { "note", "hi" } };   // 5 equals the default and is stored
+		TEST_ASSERT(LicenseTool::enabledValues(d, on) == on);
+
+		// templates
+		QString err;
+		LicenseTool::Template tpl;
+		tpl.name = "T";
+		tpl.values = off;
+		TEST_ASSERT(LicenseTool::addTemplate(d, tpl, &err) && d.templates[0].values.isEmpty());
+		tpl.values = on;
+		tpl.values["max.users"] = "0";
+		TEST_ASSERT(LicenseTool::changeTemplate(d, "T", tpl, &err));
+		TEST_ASSERT(d.templates[0].values.size() == 2 && !d.templates[0].values.contains("max.users"));
+
+		// offline issue and re-issue
+		LicenseTool::OfflineIssue is;
+		is.values = off;
+		LicenseTool::IssueResult r = LicenseTool::issueOfflineLicense(d, is);
+		TEST_ASSERT(r.ok && d.licenses.last().values.isEmpty());
+		L lic;
+		TEST_ASSERT(lic.loadFromString(r.fileText.toStdString()) && lic.getLicenseData().empty());
+		is.values = on;
+		r = LicenseTool::issueOfflineLicense(d, is);
+		TEST_ASSERT(r.ok && d.licenses.last().values == on);
+		LicenseTool::ReissueChanges ch;
+		ch.setValues = true;
+		ch.values = { { "edition.pro", "0" }, { "max.users", "5" } };
+		TEST_ASSERT(LicenseTool::reissueOfflineLicense(d, r.hash, ch).ok);
+		TEST_ASSERT(d.licenses.last().values == (QMap<QString, QString>{ { "max.users", "5" } }));
 	}
 
 	TEST_FUNCTION(assignAndDeleteLicense)

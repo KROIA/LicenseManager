@@ -31,6 +31,7 @@ public:
 		ADD_TEST(TST_GuiNewLicense::templateAppliedPerKind);
 		ADD_TEST(TST_GuiNewLicense::templateWithTimeOff);
 		ADD_TEST(TST_GuiNewLicense::issueCollectsTheInput);
+		ADD_TEST(TST_GuiNewLicense::valuesEditorStoresEnabledOnly);
 	}
 
 private:
@@ -301,6 +302,39 @@ private:
 		TEST_ASSERT(is.bind && is.requestText == request(d));
 		// what the dialog collected is accepted by the issuing rules
 		TEST_ASSERT(LicenseTool::issueOfflineLicense(d, is).ok);
+	}
+
+	// LM-51: only enabled values come out; the default prefills only without a source.
+	TEST_FUNCTION(valuesEditorStoresEnabledOnly)
+	{
+		TEST_START;
+		LicenseTool::ProjectDocument d;
+		const char* keys[] = { "f.bool", "f.int", "f.text" };
+		const char* types[] = { "bool", "int", "text" };
+		const char* defs[] = { "1", "3", "std" };
+		for (int k = 0; k < 3; ++k)
+		{
+			LicenseTool::Property p;
+			p.key = keys[k];
+			p.type = types[k];
+			p.defaultValue = defs[k];
+			TEST_ASSERT(LicenseTool::addProperty(d, p));
+		}
+		ValuesEditor ed;
+		ed.setup(d, {}, true);   // prefilled with the defaults: all enabled and equal to the default, so stored
+		TEST_ASSERT(ed.values() == (QMap<QString, QString>{ { "f.bool", "1" }, { "f.int", "3" }, { "f.text", "std" } }));
+		ed.setup(d, {});         // existing license without values: missing means off
+		TEST_ASSERT(ed.values().isEmpty());
+		ed.setup(d, { { "f.bool", "1" } });
+		TEST_ASSERT(ed.values() == (QMap<QString, QString>{ { "f.bool", "1" } }));
+		for (QCheckBox* c : ed.findChildren<QCheckBox*>())
+			c->setChecked(false);
+		for (QLineEdit* e : ed.findChildren<QLineEdit*>())
+			e->setText(QString());
+		TEST_ASSERT(ed.values().isEmpty());   // an off bool, "" and 0 are not stored although the defaults are not off
+		for (QLineEdit* e : ed.findChildren<QLineEdit*>())
+			e->setText("0");
+		TEST_ASSERT(ed.values().size() == 1 && ed.values().contains("f.text"));   // "0" is an enabled text, an int 0 is not
 	}
 };
 

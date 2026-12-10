@@ -82,7 +82,7 @@ bool startLicensed(const std::string& typedKey, const std::string& appData)
         return false;
     }
 
-    // Features from the license properties (one typed function per property, defined on the Properties page).
+    // Features from the license properties (one typed function per property, defined on the Properties page; a license without the value reads as false, 0 or "").
     bool pro = AppLicense::editionPro(lease);
 
     // Non-boolean use: only after the check returned valid.

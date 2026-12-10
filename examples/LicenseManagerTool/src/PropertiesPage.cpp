@@ -273,8 +273,8 @@ void PropertiesPage::showProperty()
 	tip(key, "Name of the value in the license file and in the generated code (accessor name). "
 			 "Lowercase letters, digits, _ and ., starts with a letter, at most 40 characters. Locked once the project has licenses.");
 	tip(type, "Kind of value: bool (on/off switch), int (whole number, e.g. a limit) or text. Locked once the project has licenses.");
-	tip(defBool, "Value a license gets for this property when nothing else is set; also the fallback in the generated code.");
-	tip(defText, "Value a license gets for this property when nothing else is set; also the fallback in the generated code.");
+	tip(defBool, "Prefills the license editor for new licenses and templates. A license stores only enabled values; a missing value means off, 0 or empty, also in the generated code.");
+	tip(defText, "Prefills the license editor for new licenses and templates. A license stores only enabled values; a missing value means off, 0 or empty, also in the generated code.");
 	tip(label_, "Readable name shown in the license editors and as comment in the generated code. "
 				"Not stored in licenses; can be changed at any time. Empty = the key is shown.");
 	tip(desc, "Your own note about the property. Only kept in the project file.");
@@ -328,7 +328,7 @@ void PropertiesPage::showProperty()
 	buttons->addStretch(1);
 	v->addLayout(buttons);
 	v->addWidget(label("Key: lowercase letters, digits, _ and ., starts with a letter, at most 40 characters, unique; the prefix lm. is reserved. "
-					   "Values: bool 1 or 0, int a signed 64-bit number, text up to 256 characters. A changed default affects applications built after the code was generated again.", "muted"));
+					   "Values: bool 1 or 0, int a signed 64-bit number, text up to 256 characters. The default only prefills the license editor; a license without the value means off, 0 or empty.", "muted"));
 	v->addStretch(1);
 
 	connect(save, &QPushButton::clicked, this, [=]() {
@@ -467,7 +467,7 @@ void PropertiesPage::showTemplate()
 	days->setRange(0, 36500);
 	days->setValue(before.validDays);
 	ValuesEditor* values = new ValuesEditor;
-	values->setup(doc, before.values);
+	values->setup(doc, before.values, adding);
 	auto touched = [this]() { m_tplDirty = true; };
 	connect(name, &QLineEdit::textChanged, this, touched);
 	connect(kind, QOverload<int>::of(&QComboBox::currentIndexChanged), this, touched);

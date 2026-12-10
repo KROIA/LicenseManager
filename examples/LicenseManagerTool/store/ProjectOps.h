@@ -31,6 +31,11 @@ namespace LicenseTool
 	bool validatePropertyValue(const Property& property, const QString& value, QString* error = nullptr);
 	// Every key must be a defined property and every value valid for its type.
 	bool validateValues(const ProjectDocument& doc, const QMap<QString, QString>& values, QString* error = nullptr);
+	// A license stores only enabled values (LM-51): bool "1", int != 0, text not empty. A missing key
+	// means off / 0 / "". The property default only prefills the editor.
+	bool isEnabledValue(const Property& property, const QString& value);
+	// The map without its off values. Keys the project does not define stay (validateValues refuses them).
+	QMap<QString, QString> enabledValues(const ProjectDocument& doc, const QMap<QString, QString>& values);
 	bool propertyUsedByLicense(const ProjectDocument& doc, const QString& key);
 	// Warnings to show before a definition is saved (before == nullptr for a new one).
 	QStringList propertyWarnings(const Property* before, const Property& after);

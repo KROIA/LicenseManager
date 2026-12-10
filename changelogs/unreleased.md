@@ -7,6 +7,12 @@
 | ![bugfix] | Cloudflare tools install: npm 11 no longer warns about the esbuild/workerd install scripts (allowed by name in package.json), and the tool only counts the tools as installed when wrangler actually runs (LM-46). |
 | ![bugfix] | A failed Cloudflare tools install always ends with an 'Installation failed: ...' line in the Server page log, and the error popup opens in front of the tool window (LM-46). |
 
+## Licensing
+
+| Tag | Change |
+|---:|---|
+| ![breaking] | <details open><summary>A license stores only enabled property values; a missing value means off, 0 or empty (LM-51)</summary><br>A bool is stored only when on, a text when not empty, an int when not 0. The property default now only prefills the editor for new licenses and templates; it no longer decides what is stored. The generated accessors return `false`, `0` or `""` when the key is missing.<br><br>**Migration:** licenses issued before this change left out a value equal to a non-zero default. In an app built with the newly generated code such a value reads as off or 0. Re-issue those licenses (the editor then shows the missing value as off) or set the value explicitly.</details> |
+
 ## UI / UX
 
 | Tag | Change |

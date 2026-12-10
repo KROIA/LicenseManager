@@ -395,8 +395,9 @@ namespace LicenseTool
 			o << "--from" << from;
 		if (!until.isEmpty())
 			o << "--until" << until;
-		if (!issue.values.isEmpty())
-			o << "--data" << dataJson(issue.values);
+		const QMap<QString, QString> values = enabledValues(doc, issue.values);
+		if (!values.isEmpty())
+			o << "--data" << dataJson(values);
 		return accept("add", o);
 	}
 
@@ -544,7 +545,7 @@ namespace LicenseTool
 		rec.kind = "online";
 		rec.customerId = issue.customerId;
 		rec.templateName = issue.templateName;
-		rec.values = issue.values;
+		rec.values = enabledValues(doc, issue.values);
 		rec.seats = issue.seats;
 		rec.validFrom = from;
 		rec.validUntil = until;

@@ -24,6 +24,7 @@ public:
 		ADD_TEST(TST_OnlineOps::callValidation);
 		ADD_TEST(TST_OnlineOps::callArguments);
 		ADD_TEST(TST_OnlineOps::applyAddRules);
+		ADD_TEST(TST_OnlineOps::offValuesAreNotSent);
 		ADD_TEST(TST_OnlineOps::applyOperations);
 		ADD_TEST(TST_OnlineOps::assignServerOnlyRow);
 		ADD_TEST(TST_OnlineOps::supportLookupRules);
@@ -292,6 +293,26 @@ private:
 		// never a license id as an argument
 		for (const OnlineCall& x : { c, rc, callBlock(h('a'), true), callDelete(h('a')) })
 			TEST_ASSERT(!x.options.contains("--id"));
+	}
+
+	// LM-51: off values are neither sent to the server nor stored in the record.
+	TEST_FUNCTION(offValuesAreNotSent)
+	{
+		TEST_START;
+		using namespace LicenseTool;
+		Doc d = baseDoc();
+		OnlineIssue i;
+		i.seats = 1;
+		i.values = { { "edition.pro", "0" }, { "note", "" }, { "max.users", "0" } };
+		OnlineCall c = callAdd(d, i);
+		TEST_ASSERT(c.ok && !c.options.contains("--data"));
+		i.values["max.users"] = "7";
+		i.values["note"] = "v";
+		c = callAdd(d, i);
+		TEST_ASSERT(c.options.contains("{\"max.users\":\"7\",\"note\":\"v\"}"));
+		const QString hash = sha(id1());
+		TEST_ASSERT(applyAdd(d, i, okResult(QJsonObject{ { "ok", true }, { "id", id1() }, { "hash", hash } })).ok);
+		TEST_ASSERT(d.licenses[0].values == (QMap<QString, QString>{ { "max.users", "7" }, { "note", "v" } }));
 	}
 
 	TEST_FUNCTION(applyAddRules)

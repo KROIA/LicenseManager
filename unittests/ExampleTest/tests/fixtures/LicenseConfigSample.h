@@ -158,58 +158,58 @@ namespace AppLicense
 	// --- License properties ---
 
 	// Big limit: Smallest 64 bit value
-	// Property "big.limit", default: -9223372036854775808.
+	// Property "big.limit"; a license without it reads as 0 (the editor default only prefills new licenses).
 	inline long long bigLimit(const LicenseManager::License& license)
 	{
-		return license.getIntProperty("big.limit", (-9223372036854775807LL - 1));
+		return license.getIntProperty("big.limit", 0);
 	}
 
 	// Keyword: A C++ keyword as key
-	// Property "class", default: true.
+	// Property "class"; a license without it reads as false (the editor default only prefills new licenses).
 	inline bool class_(const LicenseManager::License& license)
 	{
-		return license.getBoolProperty("class", true);
+		return license.getBoolProperty("class", false);
 	}
 
 	// Pro edition: Unlocks export and scripting
-	// Property "edition.pro", default: false.
+	// Property "edition.pro"; a license without it reads as false (the editor default only prefills new licenses).
 	inline bool editionPro(const LicenseManager::License& license)
 	{
 		return license.getBoolProperty("edition.pro", false);
 	}
 
 	// Max: A name that is a macro on some platforms
-	// Property "max", default: 10.
+	// Property "max"; a license without it reads as 0 (the editor default only prefills new licenses).
 	inline long long max_(const LicenseManager::License& license)
 	{
-		return license.getIntProperty("max", 10LL);
+		return license.getIntProperty("max", 0);
 	}
 
 	// Maximum projects: Projects open at the same time
-	// Property "max.projects", default: 3.
+	// Property "max.projects"; a license without it reads as 0 (the editor default only prefills new licenses).
 	inline long long maxProjects(const LicenseManager::License& license)
 	{
-		return license.getIntProperty("max.projects", 3LL);
+		return license.getIntProperty("max.projects", 0);
 	}
 
 	// Old feature: Replaced by edition.pro
-	// Property "old.feature", default: true. Retired.
+	// Property "old.feature"; a license without it reads as false (the editor default only prefills new licenses). Retired.
 	[[deprecated("retired license property")]] inline bool oldFeature(const LicenseManager::License& license)
 	{
-		return license.getBoolProperty("old.feature", true);
+		return license.getBoolProperty("old.feature", false);
 	}
 
 	// Support level: Shown in the About box
-	// Property "support.level", default: "community".
+	// Property "support.level"; a license without it reads as "" (the editor default only prefills new licenses).
 	inline std::string supportLevel(const LicenseManager::License& license)
 	{
-		return license.getTextProperty("support.level", "community");
+		return license.getTextProperty("support.level", std::string());
 	}
 
 	// Title: Quotes, backslash, trigraph and umlaut in the default
-	// Property "ui.title", default: "Say "hi" / ? ?/ _".
+	// Property "ui.title"; a license without it reads as "" (the editor default only prefills new licenses).
 	inline std::string uiTitle(const LicenseManager::License& license)
 	{
-		return license.getTextProperty("ui.title", "Say \"hi\" \\ \077\077/ \303\274");
+		return license.getTextProperty("ui.title", std::string());
 	}
 }

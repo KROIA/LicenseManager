@@ -168,7 +168,7 @@ ApplyPropertyDialog::ApplyPropertyDialog(const ProjectDocument& doc, int license
 	m_box = new QCheckBox("On");
 	m_edit = new QLineEdit;
 	m_edit->setAccessibleName("Value");
-	m_remove = new QCheckBox("Remove the key from the licenses (they use the default)");
+	m_remove = new QCheckBox("Remove the key from the licenses (off / 0 / empty)");
 	QFormLayout* form = new QFormLayout;
 	form->addRow("Property", m_prop);
 	form->addRow("Value", m_box);
@@ -216,20 +216,26 @@ QMap<QString, QString> ApplyPropertyDialog::merge() const
 	const QString key = m_prop->currentData().toString();
 	for (const Property& p : m_doc.properties)
 		if (p.key == key)
-			return { { key, p.type == "bool" ? (m_box->isChecked() ? "1" : "0") : m_edit->text() } };
+		{
+			const QString v = p.type == "bool" ? (m_box->isChecked() ? "1" : "0") : m_edit->text();
+			// An off value is not stored: it removes the key (see remove()).
+			return isEnabledValue(p, v) ? QMap<QString, QString>{ { key, v } } : QMap<QString, QString>();
+		}
 	return {};
 }
 
 QStringList ApplyPropertyDialog::remove() const
 {
-	return m_remove->isChecked() ? QStringList{ m_prop->currentData().toString() } : QStringList();
+	if (m_remove->isChecked() || (merge().isEmpty() && !m_prop->currentData().toString().isEmpty()))
+		return { m_prop->currentData().toString() };
+	return {};
 }
 
 QString ApplyPropertyDialog::summary() const
 {
 	const QString key = m_prop->currentData().toString();
-	if (m_remove->isChecked())
-		return "remove " + key;
+	if (!remove().isEmpty())
+		return "remove " + key + (m_remove->isChecked() ? QString() : " (off value)");
 	for (const Property& p : m_doc.properties)
 		if (p.key == key)
 			return key + " = " + PageUtil::displayValue(p, merge().value(key));

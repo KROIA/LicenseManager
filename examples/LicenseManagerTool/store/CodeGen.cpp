@@ -126,17 +126,6 @@ namespace LicenseTool
 			return s;
 		}
 
-		QString intLiteral(const QString& value)
-		{
-			bool ok = false;
-			const qlonglong v = value.toLongLong(&ok);
-			if (!ok)
-				return "0";
-			if (v == std::numeric_limits<qlonglong>::min())
-				return "(-9223372036854775807LL - 1)";
-			return QString::number(v) + "LL";
-		}
-
 		bool isPublicKeyPem(const QString& pem)
 		{
 			const QByteArray b = pem.toUtf8();
@@ -457,25 +446,25 @@ namespace LicenseTool
 			if (p.type == "bool")
 			{
 				type = "bool";
-				dflt = p.defaultValue == "1" ? "true" : "false";
+				dflt = "false";
 				shown = dflt;
 				call = "getBoolProperty";
 			}
 			else if (p.type == "int")
 			{
 				type = "long long";
-				dflt = intLiteral(p.defaultValue);
-				shown = QString::number(p.defaultValue.toLongLong());
+				dflt = "0";
+				shown = "0";
 				call = "getIntProperty";
 			}
 			else
 			{
 				type = "std::string";
-				dflt = stringExpr(p.defaultValue);
-				shown = "\"" + commentTruncated(p.defaultValue, 60) + "\"";
+				dflt = "std::string()";
+				shown = "\"\"";
 				call = "getTextProperty";
 			}
-			body += QString("\n\t// %1\n\t// Property \"%2\", default: %3.%4\n").arg(what, p.key, shown, p.retired ? " Retired." : "");
+			body += QString("\n\t// %1\n\t// Property \"%2\"; a license without it reads as %3 (the editor default only prefills new licenses).%4\n").arg(what, p.key, shown, p.retired ? " Retired." : "");
 			body += QString("\t%1inline %2 %3(const LicenseManager::License& license)\n\t{\n\t\treturn license.%4(\"%5\", %6);\n\t}\n")
 						.arg(p.retired ? "[[deprecated(\"retired license property\")]] " : "", type, names.value(it.key()), call, it.key(), dflt);
 		}

@@ -192,18 +192,28 @@ private:
 			if (line.contains("EVILDESC") || line.contains("EVILLABEL") || line.contains("Evil"))
 				TEST_ASSERT(line.trimmed().startsWith("//"));
 		}
-		TEST_ASSERT(h.contains("\\\");EVILDEF();//"));
+		// LM-51: the default is not part of the generated code any more (it only prefills the editor).
+		TEST_ASSERT(!h.contains("EVILDEF"));
+		TEST_ASSERT(h.contains("return license.getTextProperty(\"evil\", std::string());"));
+		// The salt still goes through the string escaping.
 		TEST_ASSERT(h.contains("\\303\\244"));   // umlaut as UTF-8 octal escapes
-		TEST_ASSERT(h.contains("\\342\\202\\254"));
-		TEST_ASSERT(h.contains("\\001"));
-		// A default with a NUL gets an explicit length.
-		p.defaultValue = QString("a") + QChar(0) + "b";
-		d.properties = {p};
+		d.hardwareSalt = QString("a") + QChar(0) + "b";
 		TEST_ASSERT(LicenseTool::generateLicenseConfig(d).contains("std::string(\"a\\000b\", 3)"));
-		// "%1" in a default must not be taken for an argument placeholder of the generator
-		p.defaultValue = QString("50%1") + QChar(0) + "x";
-		d.properties = {p};
+		// "%1" in a salt must not be taken for an argument placeholder of the generator
+		d.hardwareSalt = QString("50%1") + QChar(0) + "x";
 		TEST_ASSERT(LicenseTool::generateLicenseConfig(d).contains("std::string(\"50%1\\000x\", 6)"));
+	}
+
+	TEST_FUNCTION(missingValueFallback)
+	{
+		TEST_START;
+		const QString h = LicenseTool::generateLicenseConfig(sampleDocument());
+		// A missing key is off / 0 / "", whatever the property default is.
+		TEST_ASSERT(h.contains("getBoolProperty(\"class\", false)"));            // default "1"
+		TEST_ASSERT(h.contains("getIntProperty(\"max.projects\", 0)"));          // default "3"
+		TEST_ASSERT(h.contains("getIntProperty(\"big.limit\", 0)"));
+		TEST_ASSERT(h.contains("getTextProperty(\"support.level\", std::string())"));   // default "community"
+		TEST_ASSERT(!h.contains("community") && !h.contains("true)"));
 	}
 
 	TEST_FUNCTION(names)
