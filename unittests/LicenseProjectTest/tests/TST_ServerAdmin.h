@@ -49,6 +49,7 @@ public:
 		ADD_TEST(TST_ServerAdmin::realNpmInstall);
 		ADD_TEST(TST_ServerAdmin::nodeResolutionOrder);
 		ADD_TEST(TST_ServerAdmin::commandLineLimit);
+		ADD_TEST(TST_ServerAdmin::allowCommand);
 		ADD_TEST(TST_ServerAdmin::buildersMatchTheScript);
 		ADD_TEST(TST_ServerAdmin::setupLoginDelete);
 		ADD_TEST(TST_ServerAdmin::backupJobs);
@@ -588,6 +589,25 @@ else out({ ok: true, name, url: 'https://' + name + '.fake.workers.dev', databas
 		Result r = a.runLicenseSync("data", "echo", { "--all", "--merge", QString(40000, 'x') });
 		TEST_ASSERT(r.error == SE::badArgument && r.message.contains("too long"));
 		TEST_ASSERT(SA::commandLineLength({ "ab", "c\"d" }) == (2 + 3) + (3 + 1 + 3));
+	}
+
+	// LM-53: `allow` is a license command, and a list of 250 PCs fits the command line
+	TEST_FUNCTION(allowCommand)
+	{
+		TEST_START;
+		Fake f;
+		SA a;
+		a.setScriptsRoot(f.root);
+		QStringList ids;
+		for (int k = 0; k < 250; ++k)
+			ids << QString("%1").arg(k + 1, 64, 16, QChar('0'));
+		const QStringList opts = { "--hash", QString(64, 'a'), "--set", ids.join(",") };
+		TEST_ASSERT(SA::commandLineLength(opts) < 30000);
+		Result r = a.runLicenseSync("allow", "echo", opts);
+		TEST_ASSERT(r.error != SE::badArgument || !r.message.contains("Unknown command"));
+		TEST_ASSERT(!r.message.contains("too long"));
+		// not a license command that does not exist
+		TEST_ASSERT(a.runLicenseSync("allowx", "echo", opts).error == SE::badArgument);
 	}
 
 	// the id of an add is never lost: no cancel, a document wins over a kill, the destructor waits

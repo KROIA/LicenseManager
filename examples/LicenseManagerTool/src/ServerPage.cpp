@@ -350,6 +350,7 @@ void ServerPage::deploy(bool changeSettings)
 		doc.leaseDays = lease;
 		doc.maxReleasesPer30Days = releases;
 		doc.serverDeployedAt = currentIsoUtc();
+		doc.serverProtocol = 2;   // the deployed scripts know PC lists (LM-53)
 		self->m_session->markChanged();
 		self->setResult(url.startsWith("https://") ? "Deployed. The server URL was stored in the project." : "Deployed, but the script returned no URL: the URL of the project is unchanged.", false);
 		self->m_online->checkStatus(self, false);
@@ -393,6 +394,7 @@ void ServerPage::deleteServer()
 		ProjectDocument& doc = self->m_session->document();
 		doc.serverUrl.clear();   // the address is gone with the Worker; the licenses stay as local records
 		doc.serverDeployedAt.clear();
+		doc.serverProtocol = 1;
 		self->m_session->markChanged();
 		self->m_online->forgetServer();   // every online record is local only now
 		self->setResult("Deleted. Local license records stay and show as \"local only\"; the keys stay in the project.", false);

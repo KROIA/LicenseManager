@@ -559,7 +559,7 @@ namespace LicenseTool
 		bool recordBound(const LicenseRecord& rec) { return !rec.hardwareId.isEmpty() || !rec.pcs.isEmpty(); }
 
 		// Parses and checks a PC list; the message names the PC. existing: PCs a kept PC (no request text) may refer to.
-		QString parsePcRequests(const ProjectDocument& doc, const QList<PcRequest>& requests, const QList<SeatPc>& existing, ParsedPcs& out)
+		QString parsePcRequests(const ProjectDocument& doc, const QList<PcRequest>& requests, const QList<SeatPc>& existing, ParsedPcs& out, bool online = false)
 		{
 			if (requests.isEmpty())
 				return "Add at least one PC";
@@ -592,15 +592,16 @@ namespace LicenseTool
 					HardwareId::LicenseRequest req;
 					HardwareId::RequestError err = HardwareId::RequestError::None;
 					const bool ok = HardwareId::parseLicenseRequest(text.toStdString(), req, &err);
-					p.hardwareId = QString::fromStdString(req.hardwareId);
-					p.machineKey = req.machineKey;
+					p.hardwareId = QString::fromStdString(online ? req.onlineHardwareId : req.hardwareId);
+					p.machineKey = online ? std::string() : req.machineKey;
 					wipeStd(req.machineKey);
 					if (!ok)
 						return who + (err == HardwareId::RequestError::Checksum
 							? ": the request code contains a typo (checksum does not match), copy it again"
 							: ": this is not a request code or a hardware id");
-					if (req.components != 0 && req.components != static_cast<std::uint32_t>(doc.hardwareComponents))
-						return who + ": the request was made with other hardware components (app built with an old license header?)";
+					if (online ? (req.onlineComponents != 0 && req.onlineComponents != effectiveOnlineComponents(doc))
+							   : (req.components != 0 && req.components != static_cast<std::uint32_t>(doc.hardwareComponents)))
+						return who + ": the request was made with other hardware components (app built with an older license header?)";
 				}
 				for (const ParsedPc& q : out.list)
 					if (q.hardwareId == p.hardwareId)
@@ -611,10 +612,22 @@ namespace LicenseTool
 		}
 	}
 
-	QString validatePcRequests(const ProjectDocument& doc, const QList<PcRequest>& pcs, const QList<SeatPc>& existing)
+	quint32 effectiveOnlineComponents(const ProjectDocument& doc)
+	{
+		return static_cast<quint32>(doc.checks.onlineComponents != 0 ? doc.checks.onlineComponents : doc.hardwareComponents);
+	}
+
+	QString validatePcRequests(const ProjectDocument& doc, const QList<PcRequest>& pcs, const QList<SeatPc>& existing, bool online, QList<SeatPc>* resolved)
 	{
 		ParsedPcs parsed;
-		return parsePcRequests(doc, pcs, existing, parsed);
+		const QString err = parsePcRequests(doc, pcs, existing, parsed, online);
+		if (err.isEmpty() && resolved)
+		{
+			resolved->clear();
+			for (const ParsedPc& p : parsed.list)
+				resolved->append({ p.name, p.hardwareId });
+		}
+		return err;
 	}
 
 	QString profileRefusal(const ProjectDocument& doc, const QString& validFrom, const QString& validUntil,

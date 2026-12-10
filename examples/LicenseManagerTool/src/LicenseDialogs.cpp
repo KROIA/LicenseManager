@@ -113,8 +113,8 @@ namespace
 	}
 }
 
-PcListEditor::PcListEditor(const ProjectDocument& doc, const QList<SeatPc>& existing, QWidget* parent)
-	: QWidget(parent), m_doc(doc), m_existing(existing)
+PcListEditor::PcListEditor(const ProjectDocument& doc, const QList<SeatPc>& existing, bool online, QWidget* parent)
+	: QWidget(parent), m_doc(doc), m_existing(existing), m_online(online)
 {
 	for (const SeatPc& p : existing)
 		m_entries.append({ p.name, p.hardwareId, QString() });
@@ -231,6 +231,38 @@ PcListEditor::~PcListEditor()
 		wipeString(e.requestText);
 }
 
+void PcListEditor::setOnline(bool online)
+{
+	if (online == m_online)
+		return;
+	m_online = online;
+	for (Entry& e : m_entries)
+		wipeString(e.requestText);
+	m_entries.clear();   // the ids of the other kind do not apply
+	refreshTable();
+}
+
+QList<SeatPc> PcListEditor::pcs() const
+{
+	QList<SeatPc> out;
+	for (const Entry& e : m_entries)
+		out.append({ e.name, e.hardwareId });
+	return out;
+}
+
+QString PcListEditor::idOf(const QString& text) const
+{
+	if (!m_online)
+		return hardwareIdFromInput(text);
+	LicenseManager::HardwareId::LicenseRequest req;
+	if (LicenseManager::HardwareId::parseLicenseRequest(text.trimmed().toStdString(), req))
+	{
+		wipeStd(req.machineKey);
+		return QString::fromStdString(req.onlineHardwareId);
+	}
+	return hardwareIdFromInput(text);   // a bare hardware id
+}
+
 QList<PcRequest> PcListEditor::requests() const
 {
 	QList<PcRequest> out;
@@ -244,7 +276,7 @@ QString PcListEditor::check(const QList<Entry>& list) const
 	QList<PcRequest> reqs;
 	for (const Entry& e : list)
 		reqs.append({ e.name, e.requestText, e.requestText.isEmpty() ? e.hardwareId : QString() });
-	return validatePcRequests(m_doc, reqs, m_existing);
+	return validatePcRequests(m_doc, reqs, m_existing, m_online);
 }
 
 bool PcListEditor::isValid() const { return !m_entries.isEmpty() && check(m_entries).isEmpty(); }
@@ -276,7 +308,7 @@ bool PcListEditor::changed() const
 QString PcListEditor::addPc(const QString& name, const QString& requestText)
 {
 	QList<Entry> list = m_entries;
-	list.append({ name.trimmed(), hardwareIdFromInput(requestText), requestText.trimmed() });
+	list.append({ name.trimmed(), idOf(requestText), requestText.trimmed() });
 	if (list.size() > kMaxSeatPcs)
 		return QString("A license holds at most %1 PCs").arg(kMaxSeatPcs);
 	const QString err = check(list);
@@ -303,7 +335,7 @@ QString PcListEditor::importLines(const QString& text)
 		if (sep < 0)
 			return QString("Line %1: expected the name, a TAB or ';', then the request code").arg(i + 1);
 		const QString code = line.mid(sep + 1).trimmed();
-		list.append({ line.left(sep).trimmed(), hardwareIdFromInput(code), code });
+		list.append({ line.left(sep).trimmed(), idOf(code), code });
 		const QString err = list.size() > kMaxSeatPcs ? QString("A license holds at most %1 PCs").arg(kMaxSeatPcs) : check(list);
 		if (!err.isEmpty())
 			return QString("Line %1: %2").arg(i + 1).arg(err);
@@ -373,7 +405,7 @@ void PcListEditor::refreshInput()
 	else
 	{
 		QList<Entry> list = m_entries;
-		list.append({ name.trimmed(), hardwareIdFromInput(code), code.trimmed() });
+		list.append({ name.trimmed(), idOf(code), code.trimmed() });
 		text = check(list);
 		bad = !text.isEmpty();
 		if (!bad)
@@ -468,8 +500,6 @@ NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& cu
 	ol->setContentsMargins(0, 0, 0, 0);
 	ol->setSpacing(8);
 	ol->addWidget(label("Machine binding", "h2"));
-	ol->addWidget(m_bindPcs);
-	ol->addWidget(m_pcs);
 	ol->addWidget(m_bind);
 	ol->addWidget(m_request);
 	ol->addWidget(m_requestInfo);
@@ -484,6 +514,8 @@ NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& cu
 	top->addLayout(form);
 	top->addWidget(label("Property values", "h2"));
 	top->addWidget(valuesArea);
+	top->addWidget(m_bindPcs);   // offline and online
+	top->addWidget(m_pcs);
 	top->addWidget(m_offlineOnly);
 	top->addWidget(m_buttons);
 
@@ -546,7 +578,9 @@ bool NewLicenseDialog::isOnline() const { return m_kind->currentData().toString(
 // The PC list needs binding, and no TPM key can be required (a seat list has none). Online licenses: not yet.
 bool NewLicenseDialog::usePcs() const
 {
-	return !isOnline() && m_doc.checks.binding != "off" && m_doc.checks.tpmKey != "required" && m_bindPcs->isChecked();
+	if (isOnline())
+		return m_doc.serverProtocol >= 2 && m_bindPcs->isChecked();
+	return m_doc.checks.binding != "off" && m_doc.checks.tpmKey != "required" && m_bindPcs->isChecked();
 }
 
 void NewLicenseDialog::prefillDeveloper(const QString& requestText, const QMap<QString, QString>& values)
@@ -622,15 +656,25 @@ void NewLicenseDialog::applyTemplate()
 
 void NewLicenseDialog::refreshRequest()
 {
-	if (isOnline())
-	{
-		m_buttons->button(QDialogButtonBox::Ok)->setEnabled(true);
-		return;
-	}
 	const bool pcs = usePcs();
 	const CheckProfile& checks = m_doc.checks;
-	m_bindPcs->setVisible(checks.binding != "off" && checks.tpmKey != "required");
+	m_pcs->setOnline(isOnline());
 	m_pcs->setVisible(pcs);
+	if (isOnline())
+	{
+		// An older server ignores PC lists: the choice is shown but off until the project's server is redeployed.
+		const bool known = m_doc.serverProtocol >= 2;
+		m_bindPcs->setVisible(true);
+		m_bindPcs->setEnabled(known);
+		m_bindPcs->setToolTip(known ? "The license works on a list of PCs, one request code per PC. The server lets only these PCs take a seat; seats = number of PCs."
+									: "Redeploy the server first: an older server ignores PC lists.");
+		m_seats->setVisible(!pcs);
+		m_seatsLabel->setVisible(!pcs);
+		m_buttons->button(QDialogButtonBox::Ok)->setEnabled(!pcs || m_pcs->isValid());
+		return;
+	}
+	m_bindPcs->setEnabled(true);
+	m_bindPcs->setVisible(checks.binding != "off" && checks.tpmKey != "required");
 	m_bind->setVisible(!pcs && checks.binding != "off");
 	m_unbound->setVisible(!pcs && !(checks.binding == "required" || checks.tpmKey == "required"));
 	m_requestInfo->setVisible(!pcs);
@@ -694,7 +738,13 @@ OnlineIssue NewLicenseDialog::onlineIssue() const
 	i.customerId = m_customer->currentData().toString();
 	i.templateName = m_template->currentData().toString();
 	i.values = m_values->values();
-	i.seats = m_seats->value();
+	if (usePcs())
+	{
+		i.pcs = m_pcs->pcs();
+		i.seats = static_cast<int>(i.pcs.size());
+	}
+	else
+		i.seats = m_seats->value();
 	i.validFrom = m_from->text().trimmed();
 	i.validUntil = m_until->text().trimmed();
 	return i;

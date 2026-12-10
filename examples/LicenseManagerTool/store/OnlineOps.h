@@ -27,6 +27,7 @@ namespace LicenseTool
 		QMap<QString, QString> data;
 		QString createdAt;
 		int releases30d = 0;
+		QStringList allowed;   // PC list (hardware ids, sorted): empty = no list. Meaningful only with ServerSnapshot::hasAllowed.
 	};
 	struct ServerActivation
 	{
@@ -41,6 +42,7 @@ namespace LicenseTool
 		QList<ServerLicense> licenses;
 		QList<ServerActivation> activations;
 		QList<ServerRelease> releases;
+		bool hasAllowed = false;   // the server answer had an `allowed` part (protocol 2); an older server has none
 		QString readAt;   // UTC start time of the call that read it (ScriptResult::startedAt); "" = unknown
 		int indexOf(const QString& hash) const;
 	};
@@ -49,6 +51,18 @@ namespace LicenseTool
 	bool parseSnapshot(const QJsonObject& doc, ServerSnapshot& out, QString* error = nullptr, const QString& readAt = QString());
 	// Result of `activations`: fills activations and releases only.
 	bool parseActivations(const QJsonObject& doc, ServerSnapshot& out, QString* error = nullptr, const QString& readAt = QString());
+
+	// ---- PC lists (LM-53): drift between the project's list and the server's
+	struct PcDrift
+	{
+		bool known = false;          // the record has pcs, the server answered with an `allowed` part
+		QStringList onlyLocal;       // names of PCs in the project that the server does not list
+		QStringList onlyServer;      // short ids of server-listed PCs the project does not have
+		bool inSync() const { return known && onlyLocal.isEmpty() && onlyServer.isEmpty(); }
+	};
+	PcDrift pcDrift(const LicenseRecord& record, const ServerSnapshot& snapshot);
+	// Names the activations of a record: hardware id -> PC name ("" when the PC is not in the record's list).
+	QString pcNameOf(const LicenseRecord& record, const QString& hardwareId);
 
 	// ---- Join by hash (9.2) --------------------------------------------------------------------------
 	enum class LinkState { linked, serverOnly, localOnly };
@@ -90,7 +104,11 @@ namespace LicenseTool
 		int seats = 1;
 		QString validFrom;        // "" = open
 		QString validUntil;       // "" = open; a date-only end means "through that day": T23:59:59
+		// LM-53: seats bound to PCs. name + online hardware id of 1..250 PCs; seats is then the number of PCs and is not sent.
+		QList<SeatPc> pcs;
 	};
+	// Refusal text for PC-list calls to a server that does not know them (project.serverProtocol < 2); "" when fine.
+	QString pcProtocolRefusal(const ProjectDocument& doc);
 	// Dates: YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS, real calendar dates from 1970; "" is allowed (open).
 	bool isValidServerDate(const QString& text);
 	// Date-only end -> <date>T23:59:59 (same rule as the offline licenses).
@@ -111,9 +129,13 @@ namespace LicenseTool
 	// Seats >= 1, validity dates valid and ordered, values valid for the defined properties (no `lm.`), at most 64 keys.
 	OnlineCall callAdd(const ProjectDocument& doc, const OnlineIssue& issue);
 	// `add --hash` from the local record (seats, validity, values), for a local-only license.
-	OnlineCall callRestore(const LicenseRecord& record);
+	// serverProtocol: the project's; a record with pcs needs 2.
+	OnlineCall callRestore(const LicenseRecord& record, int serverProtocol = 1);
 	OnlineCall callBlock(const QString& hash, bool block);
-	OnlineCall callSeats(const QString& hash, int seats);
+	// record: when given, a license with a PC list is refused (its seats are its PCs: use callAllow).
+	OnlineCall callSeats(const QString& hash, int seats, const LicenseRecord* record = nullptr);
+	// `allow --hash H --set ids`: the server's list becomes exactly these PCs (1..250, online hardware ids), the others are freed.
+	OnlineCall callAllow(const ProjectDocument& doc, const QString& hash, const QList<SeatPc>& pcs);
 	OnlineCall callValidity(const QString& hash, const QString& from, const QString& until);
 	// One license (hash) or all (hash empty). `merge` keys must be defined properties with valid values,
 	// `remove` keys must be valid keys; `lm.` is refused; at most 64 keys per call.
@@ -140,6 +162,8 @@ namespace LicenseTool
 	// is none (a "server only" row): the operation on the server still happened.
 	bool applyBlock(ProjectDocument& doc, const QString& hash, bool blocked);
 	bool applySeats(ProjectDocument& doc, const QString& hash, int seats);
+	// New PC list of the record (names stay in the project); seats = number of PCs; history lists added and removed names.
+	bool applyAllow(ProjectDocument& doc, const QString& hash, const QList<SeatPc>& pcs, int freed);
 	bool applyValidity(ProjectDocument& doc, const QString& hash, const QString& from, const QString& until);
 	bool applyData(ProjectDocument& doc, const QString& hash, const QMap<QString, QString>& merge, const QStringList& remove);
 	// `data --all`: every online record that is on the server.

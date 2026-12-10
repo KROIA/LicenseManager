@@ -56,7 +56,7 @@ namespace LicenseTool
 		bool commandAllowed(const QString& c)
 		{
 			static const QStringList all = { "add", "list", "snapshot", "activations", "revoke", "unrevoke",
-											 "seats", "validity", "data", "free", "delete" };
+											 "seats", "validity", "data", "free", "delete", "allow" };
 			return all.contains(c);
 		}
 

@@ -90,6 +90,8 @@ private:
 	bool typedConfirm(const QString& title, const QString& text, const QString& word);
 	void blockLicense(const QString& hash, bool block);
 	void changeSeats(const QString& hash);
+	void editPcs(const QString& hash);
+	void sendPcList(const QString& hash);
 	void changeValidity(const QString& hash, const QString& suggestedUntil = QString());
 	void changePropertiesDialog(const QString& hash);
 	void applyPropertyToAll();

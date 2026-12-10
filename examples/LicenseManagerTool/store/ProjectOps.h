@@ -104,8 +104,14 @@ namespace LicenseTool
 		QString requestText;
 		QString hardwareId;     // only for a kept PC (empty request text)
 	};
+	// What the online mode uses to identify the machine: its own mask, 0 = the same as the offline one.
+	quint32 effectiveOnlineComponents(const ProjectDocument& doc);
 	// "" when the list is fine, else a message that names the PC. existing = the PCs the license has already (re-issue).
-	QString validatePcRequests(const ProjectDocument& doc, const QList<PcRequest>& pcs, const QList<SeatPc>& existing = QList<SeatPc>());
+	// online: the request's online hardware id and mask (project.checks.onlineComponents) count instead of the offline ones;
+	// a request code whose mask differs (also a code without "o") is refused as made by an older license header.
+	// resolved (optional): name and hardware id (the online id with online) of every PC, in order.
+	QString validatePcRequests(const ProjectDocument& doc, const QList<PcRequest>& pcs, const QList<SeatPc>& existing = QList<SeatPc>(),
+							   bool online = false, QList<SeatPc>* resolved = nullptr);
 
 	struct OfflineIssue
 	{

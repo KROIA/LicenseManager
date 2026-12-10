@@ -320,7 +320,33 @@ void LicensesPage::showOnlineDetail(const Row& row)
 	}
 	else if (rec)
 		form->addRow("Seats", label(QString::number(rec->seats) + " (project record)"));
+	if (rec && !rec->pcs.isEmpty())
+		form->addRow("Bound to", label(QString("%1 PCs: only these PCs can take a seat.").arg(rec->pcs.size())));
 	v->addLayout(form);
+
+	// Drift between the project's PC list and the server's (an older server sends no list: nothing to compare).
+	if (rec && sv)
+	{
+		const PcDrift drift = pcDrift(*rec, m_online->snapshot());
+		if (drift.known && !drift.inSync())
+		{
+			QStringList parts;
+			if (!drift.onlyLocal.isEmpty())
+				parts << "not on the server: " + drift.onlyLocal.join(", ");
+			if (!drift.onlyServer.isEmpty())
+				parts << "only on the server: " + drift.onlyServer.join(", ");
+			QLabel* driftNote = label("The PC list of the server differs from the project (" + parts.join("; ") + "). \"Send PC list\" makes the server's list equal to the project's.", "warn");
+			driftNote->setProperty("testId", "detailPcDrift");
+			QPushButton* send = new QPushButton("Send PC list");
+			send->setObjectName("detailSendPcs");
+			send->setProperty("base", true);
+			send->setEnabled(!busy);
+			m_actions.append(send);
+			connect(send, &QPushButton::clicked, this, [this, hash]() { sendPcList(hash); });
+			v->addWidget(driftNote);
+			v->addWidget(send, 0, Qt::AlignLeft);
+		}
+	}
 
 	v->addWidget(label("PROPERTY VALUES", "h2"));
 	v->addWidget(PageUtil::valuesTable(doc, sv ? sv->data : (rec ? rec->values : QMap<QString, QString>())));
@@ -343,7 +369,8 @@ void LicensesPage::showOnlineDetail(const Row& row)
 				continue;
 			const int r = ++n;
 			const QString hw = a.hardwareId;
-			g->addWidget(label(hw.left(12) + "...", "mono", false), r, 0);
+			const QString pcName = rec ? pcNameOf(*rec, hw) : QString();
+			g->addWidget(label((pcName.isEmpty() ? QString() : pcName + "  ") + hw.left(12) + "...", "mono", false), r, 0);
 			QPushButton* copy = new QPushButton("Copy");
 			copy->setAccessibleName("Copy hardware id " + hw.left(12));
 			connect(copy, &QPushButton::clicked, this, [hw]() { QGuiApplication::clipboard()->setText(hw); });
@@ -387,7 +414,12 @@ void LicensesPage::showOnlineDetail(const Row& row)
 	const QString effects = OnlineTexts::offlinePc(lease);
 	act(sv && sv->revoked ? "Unblock" : "Block", "Takes effect at the next contact with the server. " + effects, onServer,
 		[this, hash, blocked = sv && sv->revoked]() { blockLicense(hash, !blocked); });
-	act("Seats...", "Takes effect at once for new machines. " + OnlineTexts::lowerSeats(), onServer, [this, hash]() { changeSeats(hash); });
+	const bool hasPcs = rec && !rec->pcs.isEmpty();
+	act("Seats...", hasPcs ? "Not available: the seats of this license are its PCs. Use Edit PCs." : "Takes effect at once for new machines. " + OnlineTexts::lowerSeats(),
+		onServer && !hasPcs, [this, hash]() { changeSeats(hash); });
+	if (hasPcs)
+		act("Edit PCs...", "Takes effect at once for new contacts; a removed PC loses its seat and is refused at its next contact. " + effects, onServer,
+			[this, hash]() { editPcs(hash); });
 	act("Validity...", "Takes effect with the next lease (next application start).", onServer, [this, hash]() { changeValidity(hash); });
 	act("Properties...", "Takes effect with the next lease. " + effects, onServer, [this, hash]() { changePropertiesDialog(hash); });
 	act("Apply a property to all...", "One property for all online licenses of the server; a confirmation lists what changes.",
@@ -490,10 +522,77 @@ void LicensesPage::changeSeats(const QString& hash)
 	if (dlg.exec() != QDialog::Accepted || dlg.seats() == before.seats || !unchangedAfterDialog(before))
 		return;
 	const int seats = dlg.seats();
-	runCall(callSeats(hash, seats), [this, hash, seats](const ScriptResult& r) {
+	runCall(callSeats(hash, seats, record(hash)), [this, hash, seats](const ScriptResult& r) {
 		if (failed(r))
 			return;
 		afterChange(applySeats(m_session->document(), hash, seats));
+	});
+}
+
+void LicensesPage::editPcs(const QString& hash)
+{
+	if (busyRefused())
+		return;
+	const ServerLicense* sv = serverRow(hash);
+	const LicenseRecord* rec = record(hash);
+	if (!sv || !rec || rec->pcs.isEmpty())
+		return;
+	const ProjectDocument& doc = m_session->document();
+	const ServerLicense before = *sv;   // a copy: the snapshot can be replaced while the dialog is open
+	QDialog dlg(this);
+	dlg.setWindowTitle("Edit PCs");
+	dlg.setMinimumWidth(620);
+	PcListEditor* editor = new PcListEditor(doc, rec->pcs, true);
+	editor->setObjectName("editPcs");
+	QLabel* removedNote = label(QString(), "warn");
+	removedNote->setVisible(false);
+	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+	buttons->button(QDialogButtonBox::Ok)->setText("Send PC list");
+	buttons->button(QDialogButtonBox::Ok)->setObjectName("primary");
+	QVBoxLayout* v = new QVBoxLayout(&dlg);
+	v->setContentsMargins(18, 16, 18, 14);
+	v->addWidget(label("PCs of the license", "h1"));
+	v->addWidget(label("Only these PCs can take a seat. The server list becomes exactly this list; a removed PC loses its seat now and is refused at its next contact. " +
+					   OnlineTexts::offlinePc(doc.leaseDays), "muted"));
+	v->addWidget(editor);
+	v->addWidget(removedNote);
+	v->addWidget(buttons);
+	auto refresh = [&]() {
+		const QStringList removed = editor->removedNames();
+		removedNote->setText(removed.isEmpty() ? QString() : "Removed: " + removed.join(", ") + ". Their seats are freed.");
+		removedNote->setVisible(!removed.isEmpty());
+		buttons->button(QDialogButtonBox::Ok)->setEnabled(editor->isValid() && editor->changed());
+	};
+	connect(editor, &PcListEditor::edited, &dlg, refresh);
+	refresh();
+	connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+	connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+	if (dlg.exec() != QDialog::Accepted || !unchangedAfterDialog(before))
+		return;
+	const QList<SeatPc> pcs = editor->pcs();
+	runCall(callAllow(m_session->document(), hash, pcs), [this, hash, pcs](const ScriptResult& r) {
+		if (failed(r))
+			return;
+		afterChange(applyAllow(m_session->document(), hash, pcs, r.doc.value("freed").toInt()));
+	});
+}
+
+void LicensesPage::sendPcList(const QString& hash)
+{
+	if (busyRefused())
+		return;
+	const LicenseRecord* rec = record(hash);
+	if (!rec || rec->pcs.isEmpty() || !serverRow(hash))
+		return;
+	const QList<SeatPc> pcs = rec->pcs;
+	if (!confirm("Send PC list", QString("The server's PC list becomes the project's list (%1 PCs). PCs that are not in it lose their seat and are refused at their next contact.").arg(pcs.size()),
+				 "Send PC list") ||
+		!serverRow(hash))
+		return;
+	runCall(callAllow(m_session->document(), hash, pcs), [this, hash, pcs](const ScriptResult& r) {
+		if (failed(r))
+			return;
+		afterChange(applyAllow(m_session->document(), hash, pcs, r.doc.value("freed").toInt()));
 	});
 }
 
@@ -633,7 +732,7 @@ void LicensesPage::restoreLicense(const QString& hash)
 	const LicenseRecord* rec = record(hash);
 	if (!rec || rec->pending)
 		return;
-	const OnlineCall call = callRestore(*rec);   // built from the record now: the call holds copies
+	const OnlineCall call = callRestore(*rec, m_session->document().serverProtocol);   // built from the record now: the call holds copies
 	if (!call.ok)
 	{
 		QMessageBox::warning(this, "Not sent", call.error);

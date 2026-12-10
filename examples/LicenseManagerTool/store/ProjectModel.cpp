@@ -224,6 +224,8 @@ namespace LicenseTool
 		server["leaseDays"] = leaseDays;
 		server["maxReleasesPer30Days"] = maxReleasesPer30Days;
 		server["deployedAt"] = serverDeployedAt;
+		if (serverProtocol != 1)
+			server["protocol"] = serverProtocol;
 
 		QJsonArray props;
 		for (const Property& p : properties)
@@ -392,7 +394,8 @@ namespace LicenseTool
 		if (!r.str(server, "instance", d.serverInstance) || !r.str(server, "url", d.serverUrl) ||
 			!r.str(server, "deployedAt", d.serverDeployedAt) ||
 			!r.integer(server, "leaseDays", d.leaseDays, 1, 3650) ||
-			!r.integer(server, "maxReleasesPer30Days", d.maxReleasesPer30Days, 0, 100000))
+			!r.integer(server, "maxReleasesPer30Days", d.maxReleasesPer30Days, 0, 100000) ||
+			!r.integer(server, "protocol", d.serverProtocol, 1, 1000))   // optional: files of earlier versions have none
 			return done(false);
 
 		QJsonArray arr;

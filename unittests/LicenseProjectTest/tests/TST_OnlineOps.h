@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
+#include "LicenseManager.h"
 
 /* Pure functions of the online administration: server view parsing, join, call builders, applying results, lookup. */
 
@@ -33,6 +34,10 @@ public:
 		ADD_TEST(TST_OnlineOps::longCommandLine);
 		ADD_TEST(TST_OnlineOps::instanceNames);
 		ADD_TEST(TST_OnlineOps::scriptsFolder);
+		ADD_TEST(TST_OnlineOps::pcCalls);
+		ADD_TEST(TST_OnlineOps::pcApplyAndRestore);
+		ADD_TEST(TST_OnlineOps::pcSnapshotAndDrift);
+		ADD_TEST(TST_OnlineOps::pcOnlineMask);
 	}
 
 private:
@@ -597,6 +602,174 @@ private:
 		TEST_ASSERT(instanceNameFor(d) == "sample-app");
 		d.serverInstance = "Prod-One";
 		TEST_ASSERT(instanceNameFor(d) == "prod-one");
+	}
+
+	static QList<LicenseTool::SeatPc> pcList(std::initializer_list<char> ids)
+	{
+		QList<LicenseTool::SeatPc> l;
+		for (char c : ids)
+			l.append({ QString("PC ") + c, h(c) });
+		return l;
+	}
+
+	TEST_FUNCTION(pcCalls)
+	{
+		TEST_START;
+		using namespace LicenseTool;
+		Doc d = baseDoc();
+		OnlineIssue i;
+		i.pcs = pcList({ 'a', 'b' });
+		// the gate: a server that does not know PC lists
+		d.serverProtocol = 1;
+		OnlineCall c = callAdd(d, i);
+		TEST_ASSERT(!c.ok && c.error == "Redeploy the server first: an older server ignores PC lists.");
+		TEST_ASSERT(!callAllow(d, h('c'), i.pcs).ok && callAllow(d, h('c'), i.pcs).error.contains("Redeploy"));
+		d.serverProtocol = 2;
+		c = callAdd(d, i);
+		TEST_ASSERT(c.ok && c.command == "add" && c.options.contains("--allow") && !c.options.contains("--seats"));
+		TEST_ASSERT(c.options[c.options.indexOf("--allow") + 1] == h('a') + "," + h('b'));
+		i.pcs = pcList({ 'a', 'a' });
+		TEST_ASSERT(!callAdd(d, i).ok);   // twice
+		i.pcs[1].hardwareId = h('b');
+		TEST_ASSERT(!callAdd(d, i).ok);   // same name
+		i.pcs = { { "x", "short" } };
+		TEST_ASSERT(!callAdd(d, i).ok);
+		i.pcs.clear();
+		i.seats = 3;
+		c = callAdd(d, i);
+		TEST_ASSERT(c.ok && c.options.contains("--seats") && !c.options.contains("--allow"));   // no list: as before
+
+		c = callAllow(d, h('c'), pcList({ 'a', 'b' }));
+		TEST_ASSERT(c.ok && c.command == "allow" && c.options == QStringList({ "--hash", h('c'), "--set", h('a') + "," + h('b') }));
+		TEST_ASSERT(!callAllow(d, h('c'), QList<SeatPc>()).ok && !callAllow(d, "bad", pcList({ 'a' })).ok);
+
+		// 250 PCs fit the command line, 251 are refused
+		QList<SeatPc> big;
+		for (int k = 0; k < 251; ++k)
+			big.append({ QString("pc%1").arg(k), QString("%1").arg(k + 1, 64, 16, QChar('0')) });
+		TEST_ASSERT(!callAllow(d, h('c'), big).ok);
+		big.removeLast();
+		c = callAllow(d, h('c'), big);
+		TEST_ASSERT(c.ok && ServerAdmin::commandLineLength(c.options) < 30000);
+
+		// seats of a license with a PC list: refused
+		Rec r = online(h('c'));
+		TEST_ASSERT(callSeats(h('c'), 3, &r).ok);
+		r.pcs = pcList({ 'a' });
+		TEST_ASSERT(!callSeats(h('c'), 3, &r).ok && callSeats(h('c'), 3, &r).error.contains("PCs"));
+		TEST_ASSERT(callSeats(h('c'), 3).ok);
+	}
+
+	TEST_FUNCTION(pcApplyAndRestore)
+	{
+		TEST_START;
+		using namespace LicenseTool;
+		Doc d = baseDoc();
+		d.serverProtocol = 2;
+		OnlineIssue i;
+		i.pcs = pcList({ 'a', 'b' });
+		i.seats = 7;   // ignored
+		const AddOutcome ao = applyAdd(d, i, okResult(QJsonObject{ { "ok", true }, { "id", id1() }, { "hash", sha(id1()) } }));
+		TEST_ASSERT(ao.ok && d.licenses[0].pcs.size() == 2 && d.licenses[0].seats == 2 && d.licenses[0].pcs[1].name == "PC b");
+		const QString hash = d.licenses[0].hash;
+
+		// allow: a, c; b removed
+		TEST_ASSERT(applyAllow(d, hash, pcList({ 'a', 'c' }), 1));
+		TEST_ASSERT(d.licenses[0].pcs.size() == 2 && d.licenses[0].pcs[1].name == "PC c" && d.licenses[0].seats == 2);
+		const HistoryEntry last = d.licenses[0].history.last();
+		TEST_ASSERT(last.action == "PC list changed" && last.detail.contains("added PC c") && last.detail.contains("removed PC b") && last.detail.contains("1 seat"));
+		TEST_ASSERT(!applyAllow(d, h('z'), pcList({ 'a' }), 0));
+
+		// restore of a record with pcs: --allow and no --seats, gated
+		OnlineCall c = callRestore(d.licenses[0], 2);
+		TEST_ASSERT(c.ok && c.options.contains("--allow") && !c.options.contains("--seats"));
+		c = callRestore(d.licenses[0], 1);
+		TEST_ASSERT(!c.ok && c.error.contains("Redeploy"));
+		TEST_ASSERT(callRestore(online(h('d')), 1).ok && callRestore(online(h('d')), 1).options.contains("--seats"));
+	}
+
+	TEST_FUNCTION(pcSnapshotAndDrift)
+	{
+		TEST_START;
+		using namespace LicenseTool;
+		auto allowedEntry = [](char lic, char hw) { return QJsonObject{ { "hash", h(lic) }, { "hardwareId", h(hw) } }; };
+
+		// without the part: an older server
+		Snap old = snapOf({ licJson(h('a')) });
+		TEST_ASSERT(!old.hasAllowed && old.licenses[0].allowed.isEmpty());
+		Rec r = online(h('a'));
+		r.pcs = pcList({ '1', '2' });
+		TEST_ASSERT(!pcDrift(r, old).known);
+
+		// with the part
+		QJsonObject doc = snapJson({ licJson(h('a')), licJson(h('c')) });
+		doc["allowed"] = QJsonArray{ allowedEntry('a', '2'), allowedEntry('a', '1'), allowedEntry('c', '4') };
+		Snap s;
+		QString err;
+		TEST_ASSERT_M(parseSnapshot(doc, s, &err, "2099-01-01T00:00:00"), err.toStdString());
+		TEST_ASSERT(s.hasAllowed && s.licenses[0].allowed == QStringList({ h('1'), h('2') }) && s.licenses[1].allowed == QStringList({ h('4') }));
+		PcDrift dr = pcDrift(r, s);
+		TEST_ASSERT(dr.known && dr.inSync());
+		r.pcs = pcList({ '1', '3' });
+		dr = pcDrift(r, s);
+		TEST_ASSERT(dr.known && !dr.inSync() && dr.onlyLocal == QStringList({ "PC 3" }) && dr.onlyServer.size() == 1 && dr.onlyServer[0].startsWith("2222"));
+		// a part that is there but empty for this license: everything is missing on the server
+		Snap emptyList;
+		doc["allowed"] = QJsonArray();
+		TEST_ASSERT(parseSnapshot(doc, emptyList, &err, "2099-01-01T00:00:00") && emptyList.hasAllowed);
+		TEST_ASSERT(pcDrift(r, emptyList).onlyLocal.size() == 2);
+		// bad shapes
+		doc["allowed"] = QJsonArray{ QJsonObject{ { "hash", "short" }, { "hardwareId", h('a') } } };
+		TEST_ASSERT(!parseSnapshot(doc, emptyList, &err));
+		doc["allowed"] = QJsonObject();
+		TEST_ASSERT(!parseSnapshot(doc, emptyList, &err));
+
+		// applySnapshot never touches the names
+		Doc d = baseDoc();
+		d.licenses.append(r);
+		d.licenses[0].createdAt = "2020-01-01T00:00:00";
+		ApplySummary sum = applySnapshot(d, s);
+		TEST_ASSERT(sum.linked == 1 && d.licenses[0].pcs.size() == 2 && d.licenses[0].pcs[1].name == "PC 3");
+
+		// a server-only license with a list gets a record with PCs named by id
+		TEST_ASSERT(assignServerOnly(d, s.licenses[1], QString()));
+		TEST_ASSERT(d.licenses.last().pcs.size() == 1 && d.licenses.last().pcs[0].hardwareId == h('4') && d.licenses.last().pcs[0].name.startsWith("PC 4444"));
+	}
+
+	TEST_FUNCTION(pcOnlineMask)
+	{
+		TEST_START;
+		using HW = LicenseManager::HardwareId;
+		Doc d = baseDoc();
+		const std::uint32_t off = HW::Default, on = HW::CpuInfo | HW::MachineGuid;
+		d.hardwareComponents = off;
+		d.checks.onlineComponents = on;
+		TEST_ASSERT(LicenseTool::effectiveOnlineComponents(d) == on);
+		const std::string o = HW::generate(on, "salt-A");
+		const QString good = QString::fromStdString(HW::makeLicenseRequest(off, "salt-A", on));
+		QList<LicenseTool::SeatPc> resolved;
+		QList<LicenseTool::PcRequest> pcs = { { "Office", good, QString() } };
+		TEST_ASSERT(LicenseTool::validatePcRequests(d, pcs, {}, true, &resolved).isEmpty());
+		TEST_ASSERT(resolved.size() == 1 && resolved[0].hardwareId.toStdString() == o && resolved[0].name == "Office");
+		// the offline check of the same code is unaffected
+		TEST_ASSERT(LicenseTool::validatePcRequests(d, pcs, {}, false, &resolved).isEmpty() && resolved[0].hardwareId.toStdString() == HW::generate(off, "salt-A"));
+
+		// an old header: no o, and its mask is not the online mask
+		const QString old = QString::fromStdString(HW::makeLicenseRequest(off, "salt-A"));
+		pcs = { { "Old", old, QString() } };
+		const QString err = LicenseTool::validatePcRequests(d, pcs, {}, true);
+		TEST_ASSERT(err.contains("'Old'") && err.contains("older license header"));
+		// a code with other online components than the project
+		pcs = { { "Other", QString::fromStdString(HW::makeLicenseRequest(off, "salt-A", HW::Default | HW::MachineGuid)), QString() } };
+		TEST_ASSERT(LicenseTool::validatePcRequests(d, pcs, {}, true).contains("older license header") || HW::Default == (HW::Default | HW::MachineGuid));
+		// same mask offline and online: a plain code is fine
+		d.checks.onlineComponents = 0;
+		TEST_ASSERT(LicenseTool::validatePcRequests(d, { { "Same", old, QString() } }, {}, true).isEmpty());
+		// a bare hardware id carries no mask
+		d.checks.onlineComponents = on;
+		TEST_ASSERT(LicenseTool::validatePcRequests(d, { { "Bare", QString::fromStdString(o), QString() } }, {}, true).isEmpty());
+		// two codes of the same PC
+		TEST_ASSERT(LicenseTool::validatePcRequests(d, { { "A", good, QString() }, { "B", good, QString() } }, {}, true).contains("same hardware id"));
 	}
 };
 

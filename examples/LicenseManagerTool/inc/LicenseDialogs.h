@@ -56,10 +56,14 @@ class PcListEditor : public QWidget
 	Q_OBJECT
 public:
 	// existing: the PCs the license has already (re-issue); they are kept by hardware id, without request code.
-	PcListEditor(const LicenseTool::ProjectDocument& doc, const QList<LicenseTool::SeatPc>& existing = QList<LicenseTool::SeatPc>(), QWidget* parent = nullptr);
+	// online: the PCs are identified by the online hardware id of the request (online license); changing it empties the list.
+	PcListEditor(const LicenseTool::ProjectDocument& doc, const QList<LicenseTool::SeatPc>& existing = QList<LicenseTool::SeatPc>(), bool online = false, QWidget* parent = nullptr);
+	void setOnline(bool online);
 	~PcListEditor() override;
 	// Kept PCs (hardware id, no request text) and new ones, in table order.
 	QList<LicenseTool::PcRequest> requests() const;
+	// Name and hardware id (online id for an online editor) of every PC, in table order.
+	QList<LicenseTool::SeatPc> pcs() const;
 	int count() const { return m_entries.size(); }
 	// At least one PC and no problem.
 	bool isValid() const;
@@ -82,11 +86,13 @@ private:
 		QString name, hardwareId, requestText;   // requestText empty for a kept PC
 	};
 	QString check(const QList<Entry>& list) const;
+	QString idOf(const QString& text) const;
 	void refreshTable();
 	void refreshInput();
 
 	const LicenseTool::ProjectDocument& m_doc;
 	QList<LicenseTool::SeatPc> m_existing;
+	bool m_online;
 	QList<Entry> m_entries;
 	QTableWidget* m_table;
 	QLineEdit* m_name;

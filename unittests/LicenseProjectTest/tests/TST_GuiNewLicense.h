@@ -35,6 +35,7 @@ public:
 		ADD_TEST(TST_GuiNewLicense::valuesEditorStoresEnabledOnly);
 		ADD_TEST(TST_GuiNewLicense::deliveryTextDialog);
 		ADD_TEST(TST_GuiNewLicense::pcCheckboxSwapsWidgets);
+		ADD_TEST(TST_GuiNewLicense::pcCheckboxOnline);
 		ADD_TEST(TST_GuiNewLicense::pcLineImport);
 		ADD_TEST(TST_GuiNewLicense::pcAddDisabledAt250);
 		ADD_TEST(TST_GuiNewLicense::pcIssueThroughDialog);
@@ -415,12 +416,39 @@ private:
 		tpm.checks.tpmKey = "required";
 		NewLicenseDialog dTpm(tpm, QString(), QString());
 		TEST_ASSERT(present(dTpm) && !shown(dTpm, "newBindPcs"));
-		Doc both = baseDoc(true);
-		NewLicenseDialog dBoth(both, QString(), QString());
-		TEST_ASSERT(present(dBoth));
-		TEST_ASSERT(G::click(get<QCheckBox>(dBoth, "newBindPcs")));
-		get<QComboBox>(dBoth, "newKind")->setCurrentIndex(get<QComboBox>(dBoth, "newKind")->findData("online"));
-		TEST_ASSERT(!shown(dBoth, "newBindPcs") && !shown(dBoth, "newPcs") && ok(dBoth)->isEnabled());
+	}
+
+	TEST_FUNCTION(pcCheckboxOnline)
+	{
+		TEST_START;
+		using namespace GuiTest;
+		// an older server: the choice shows but is off, with the reason
+		Doc old = baseDoc(true);
+		old.serverProtocol = 1;
+		NewLicenseDialog dOld(old, QString(), QString());
+		TEST_ASSERT(present(dOld));
+		get<QComboBox>(dOld, "newKind")->setCurrentIndex(get<QComboBox>(dOld, "newKind")->findData("online"));
+		TEST_ASSERT(shown(dOld, "newBindPcs") && !get<QCheckBox>(dOld, "newBindPcs")->isEnabled() && get<QCheckBox>(dOld, "newBindPcs")->toolTip().contains("Redeploy"));
+		TEST_ASSERT(!G::click(get<QCheckBox>(dOld, "newBindPcs")) && shown(dOld, "newSeats"));
+
+		Doc d = baseDoc(true);
+		d.serverProtocol = 2;
+		NewLicenseDialog dlg(d, QString(), QString());
+		TEST_ASSERT(present(dlg));
+		TEST_ASSERT(shown(dlg, "newBindPcs") && !shown(dlg, "newPcs"));   // offline first
+		get<QComboBox>(dlg, "newKind")->setCurrentIndex(get<QComboBox>(dlg, "newKind")->findData("online"));
+		TEST_ASSERT(shown(dlg, "newBindPcs") && shown(dlg, "newSeats") && !shown(dlg, "newPcs") && ok(dlg)->isEnabled());
+		TEST_ASSERT(G::click(get<QCheckBox>(dlg, "newBindPcs")));
+		TEST_ASSERT(shown(dlg, "newPcs") && !shown(dlg, "newSeats") && !ok(dlg)->isEnabled());
+		// a request code of the online identity is added; the list gives the online ids
+		PcListEditor* ed = get<PcListEditor>(dlg, "newPcs");
+		TEST_ASSERT(ed->addPc("Office", pcCode(d, "a")).isEmpty() && ok(dlg)->isEnabled());
+		const LicenseTool::OnlineIssue oi = dlg.onlineIssue();
+		TEST_ASSERT(oi.pcs.size() == 1 && oi.seats == 1 && oi.pcs[0].name == "Office");
+		TEST_ASSERT(oi.pcs[0].hardwareId.toStdString() == pcHw(d, "a"));   // same mask offline and online here
+		// back to offline: the list of the other kind is gone
+		get<QComboBox>(dlg, "newKind")->setCurrentIndex(get<QComboBox>(dlg, "newKind")->findData("offline"));
+		TEST_ASSERT(ed->count() == 0);
 	}
 
 	TEST_FUNCTION(pcLineImport)

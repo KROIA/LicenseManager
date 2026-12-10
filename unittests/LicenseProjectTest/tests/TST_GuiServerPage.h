@@ -26,6 +26,7 @@ public:
 	{
 		ADD_TEST(TST_GuiServerPage::backupControls);
 		ADD_TEST(TST_GuiServerPage::safetyExportBeforeReplace);
+		ADD_TEST(TST_GuiServerPage::deploySetsProtocol2);
 	}
 
 private:
@@ -100,6 +101,51 @@ else { if (a[0] === 'export') writeFileSync(a[a.indexOf('--out') + 1], 'INSERT I
 		LicenseTool::ScriptResult bad = runIt("noexport", out.filePath("never.lmserverbackup"));
 		TEST_ASSERT(!bad.ok() && bad.message.contains("nothing was replaced"));
 		TEST_ASSERT(calls() == QStringList({ "export noexport" }) && !QFile::exists(out.filePath("never.lmserverbackup")));
+	}
+
+	// LM-53: a successful deploy marks the project's server as protocol 2 (it knows PC lists)
+	TEST_FUNCTION(deploySetsProtocol2)
+	{
+		TEST_START;
+		using namespace GuiTest;
+		if (QStandardPaths::findExecutable("node").isEmpty())
+			return;
+		QTemporaryDir root;
+		write(root.filePath("scripts/setup.mjs"), "console.log(JSON.stringify({ ok: true, url: 'https://t.example.workers.dev' }));\n");
+		write(root.filePath("scripts/backup.mjs"), "");
+		write(root.filePath("scripts/license.mjs"), "");
+		write(root.filePath("package.json"), "{}");
+		write(root.filePath("node_modules/wrangler/bin/wrangler.js"), "");
+		write(root.filePath("package-lock.json"), "{}");
+		write(root.filePath("node_modules/.lm-lock.sha256"), "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a");
+		Doc d = baseDoc(true);
+		d.serverDeployedAt = "2026-01-01T00:00:00";   // not the first deploy: no status needed first
+		Project p(d);
+		TEST_ASSERT(p.ok && p.doc().serverProtocol == 1);
+		Preferences prefs;
+		prefs.persistent = false;
+		prefs.scriptsRoot = root.path();
+		OnlineAdmin admin(&p.session, &prefs);
+		ServerPage page(&p.session, &admin);
+		TEST_ASSERT(present(page));
+		QPushButton* setup = nullptr;
+		for (QPushButton* b : page.findChildren<QPushButton*>())
+			if (b->text().startsWith("Set up"))
+				setup = b;
+		TEST_ASSERT(setup);
+		QString title, boxText;
+		answerNextMessageBox(&title, &boxText, "Deploy");
+		TEST_ASSERT(G::click(setup));
+		QEventLoop loop;
+		QTimer poll, limit;
+		QObject::connect(&poll, &QTimer::timeout, [&]() { if (p.doc().serverProtocol == 2) loop.quit(); });
+		QObject::connect(&limit, &QTimer::timeout, &loop, &QEventLoop::quit);
+		poll.start(100);
+		limit.start(20000);
+		loop.exec();
+		TEST_ASSERT_M(p.doc().serverProtocol == 2, ("the deploy did not finish: " + boxText).toStdString());
+		TEST_ASSERT(p.doc().serverUrl == "https://t.example.workers.dev");
+		(void)title;
 	}
 
 	TEST_FUNCTION(backupControls)

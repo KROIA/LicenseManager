@@ -1,4 +1,5 @@
 #include "CodeGen.h"
+#include "ProjectOps.h"
 
 #include <QCryptographicHash>
 #include <QRegularExpression>
@@ -139,12 +140,6 @@ namespace LicenseTool
 		}
 
 		bool validPropertyType(const QString& t) { return t == "bool" || t == "int" || t == "text"; }
-
-		// What the online mode uses to identify the machine: its own mask, 0 = the same as the offline one.
-		quint32 effectiveOnlineComponents(const ProjectDocument& doc)
-		{
-			return static_cast<quint32>(doc.checks.onlineComponents != 0 ? doc.checks.onlineComponents : doc.hardwareComponents);
-		}
 
 		QString hex32(quint32 v) { return QString("0x%1u").arg(v, 8, 16, QChar('0')); }
 

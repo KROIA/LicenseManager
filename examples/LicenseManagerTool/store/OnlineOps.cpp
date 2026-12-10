@@ -186,8 +186,31 @@ namespace LicenseTool
 					return fail(error, "Bad release entry in the server answer");
 				s.releases.append(r);
 			}
+			if (withLicenses && doc.contains("allowed"))
+			{
+				// optional part (protocol 2): [{hash, hardwareId}]
+				const QJsonValue pv = doc.value("allowed");
+				if (!pv.isArray())
+					return fail(error, "Bad PC list in the server answer");
+				s.hasAllowed = true;
+				for (const QJsonValue& v : pv.toArray())
+				{
+					QString hash, hw;
+					if (!v.isObject() || !strField(v.toObject(), "hash", hash, false, error) || !isHex64(hash) ||
+						!strField(v.toObject(), "hardwareId", hw, false, error) || !isHex64(hw))
+						return fail(error, "Bad PC list entry in the server answer");
+					for (ServerLicense& l : s.licenses)
+						if (l.hash == hash)
+							l.allowed << hw;
+				}
+				for (ServerLicense& l : s.licenses)
+					l.allowed.sort();
+			}
 			if (withLicenses)
+			{
 				out.licenses = s.licenses;
+				out.hasAllowed = s.hasAllowed;
+			}
 			out.activations = s.activations;
 			out.releases = s.releases;
 			out.readAt = readAt;
@@ -239,6 +262,33 @@ namespace LicenseTool
 	bool parseActivations(const QJsonObject& doc, ServerSnapshot& out, QString* error, const QString& readAt)
 	{
 		return parseTables(doc, out, false, error, readAt);
+	}
+
+	// ---- PC lists ---------------------------------------------------------------------------------------------
+
+	PcDrift pcDrift(const LicenseRecord& record, const ServerSnapshot& snapshot)
+	{
+		PcDrift d;
+		const int i = snapshot.indexOf(record.hash);
+		if (record.pcs.isEmpty() || i < 0 || !snapshot.hasAllowed)
+			return d;
+		d.known = true;
+		const QStringList& server = snapshot.licenses[i].allowed;
+		for (const SeatPc& p : record.pcs)
+			if (!server.contains(p.hardwareId))
+				d.onlyLocal << p.name;
+		for (const QString& hw : server)
+			if (pcNameOf(record, hw).isEmpty())
+				d.onlyServer << hw.left(12) + "...";
+		return d;
+	}
+
+	QString pcNameOf(const LicenseRecord& record, const QString& hardwareId)
+	{
+		for (const SeatPc& p : record.pcs)
+			if (p.hardwareId == hardwareId)
+				return p.name;
+		return QString();
 	}
 
 	// ---- Join ---------------------------------------------------------------------------------------------
@@ -367,6 +417,40 @@ namespace LicenseTool
 			   QFileInfo(dir + "/package.json").isFile();
 	}
 
+	QString pcProtocolRefusal(const ProjectDocument& doc)
+	{
+		return doc.serverProtocol >= 2 ? QString() : QString("Redeploy the server first: an older server ignores PC lists.");
+	}
+
+	namespace
+	{
+		// 1..250 PCs with valid names and distinct online hardware ids; "" when fine.
+		QString checkPcs(const QList<SeatPc>& pcs)
+		{
+			if (pcs.isEmpty() || pcs.size() > kMaxSeatPcs)
+				return QString("A license holds 1 to %1 PCs").arg(kMaxSeatPcs);
+			QSet<QString> ids, names;
+			for (const SeatPc& p : pcs)
+			{
+				if (!isHex64(p.hardwareId) || p.name.isEmpty() || p.name.size() > 64 || p.name != p.name.trimmed())
+					return "Bad PC entry: " + p.name.left(40);
+				if (ids.contains(p.hardwareId) || names.contains(p.name.toLower()))
+					return "A PC appears twice: " + p.name.left(40);
+				ids.insert(p.hardwareId);
+				names.insert(p.name.toLower());
+			}
+			return QString();
+		}
+
+		QString idList(const QList<SeatPc>& pcs)
+		{
+			QStringList ids;
+			for (const SeatPc& p : pcs)
+				ids << p.hardwareId;
+			return ids.join(",");
+		}
+	}
+
 	OnlineCall callSnapshot()
 	{
 		return accept("snapshot", {});
@@ -382,7 +466,13 @@ namespace LicenseTool
 	OnlineCall callAdd(const ProjectDocument& doc, const OnlineIssue& issue)
 	{
 		QString err, from, until;
-		if (issue.seats < 1 || issue.seats > kMaxSeats)
+		const bool listed = !issue.pcs.isEmpty();
+		if (listed)
+		{
+			if (!(err = pcProtocolRefusal(doc)).isEmpty() || !(err = checkPcs(issue.pcs)).isEmpty())
+				return refuse(err);
+		}
+		else if (issue.seats < 1 || issue.seats > kMaxSeats)
 			return refuse("The seat count must be at least 1");
 		if (!checkValidity(issue.validFrom, issue.validUntil, from, until, &err))
 			return refuse(err);
@@ -390,7 +480,7 @@ namespace LicenseTool
 			return refuse("At most 64 properties per license");
 		if (!validateValues(doc, issue.values, &err))
 			return refuse(err);
-		QStringList o = { "--seats", QString::number(issue.seats) };
+		QStringList o = listed ? QStringList{ "--allow", idList(issue.pcs) } : QStringList{ "--seats", QString::number(issue.seats) };
 		if (!from.isEmpty())
 			o << "--from" << from;
 		if (!until.isEmpty())
@@ -401,12 +491,17 @@ namespace LicenseTool
 		return accept("add", o);
 	}
 
-	OnlineCall callRestore(const LicenseRecord& record)
+	OnlineCall callRestore(const LicenseRecord& record, int serverProtocol)
 	{
 		if (record.kind != "online" || !isHex64(record.hash))
 			return refuse("Only an online license with a hash can be restored");
 		QString err, from, until;
-		if (record.seats < 1 || record.seats > kMaxSeats)
+		const bool listed = !record.pcs.isEmpty();
+		if (listed && serverProtocol < 2)
+			return refuse("Redeploy the server first: an older server ignores PC lists.");
+		if (listed && !(err = checkPcs(record.pcs)).isEmpty())
+			return refuse(err);
+		if (!listed && (record.seats < 1 || record.seats > kMaxSeats))
 			return refuse("The seat count must be at least 1");
 		if (!checkValidity(record.validFrom, record.validUntil, from, until, &err))
 			return refuse(err);
@@ -415,7 +510,8 @@ namespace LicenseTool
 		for (auto it = record.values.begin(); it != record.values.end(); ++it)
 			if (isReservedPropertyKey(it.key()) || !isValidPropertyKey(it.key()) || it.value().size() > kMaxTextValue)
 				return refuse("Bad property in the record: " + it.key().left(40));
-		QStringList o = { "--hash", record.hash, "--seats", QString::number(record.seats) };
+		QStringList o = listed ? QStringList{ "--hash", record.hash, "--allow", idList(record.pcs) }
+							   : QStringList{ "--hash", record.hash, "--seats", QString::number(record.seats) };
 		if (!from.isEmpty())
 			o << "--from" << from;
 		if (!until.isEmpty())
@@ -432,13 +528,27 @@ namespace LicenseTool
 		return accept(block ? "revoke" : "unrevoke", { "--hash", hash });
 	}
 
-	OnlineCall callSeats(const QString& hash, int seats)
+	OnlineCall callSeats(const QString& hash, int seats, const LicenseRecord* record)
 	{
 		if (!isHex64(hash))
 			return refuse("Bad license hash");
+		if (record && !record->pcs.isEmpty())
+			return refuse("The seats of this license are its PCs: change the PC list instead.");
 		if (seats < 1 || seats > kMaxSeats)
 			return refuse("The seat count must be at least 1");
 		return accept("seats", { "--hash", hash, "--seats", QString::number(seats) });
+	}
+
+	OnlineCall callAllow(const ProjectDocument& doc, const QString& hash, const QList<SeatPc>& pcs)
+	{
+		if (!isHex64(hash))
+			return refuse("Bad license hash");
+		QString err = pcProtocolRefusal(doc);
+		if (err.isEmpty())
+			err = checkPcs(pcs);
+		if (!err.isEmpty())
+			return refuse(err);
+		return accept("allow", { "--hash", hash, "--set", idList(pcs) });
 	}
 
 	OnlineCall callValidity(const QString& hash, const QString& from, const QString& until)
@@ -546,7 +656,8 @@ namespace LicenseTool
 		rec.customerId = issue.customerId;
 		rec.templateName = issue.templateName;
 		rec.values = enabledValues(doc, issue.values);
-		rec.seats = issue.seats;
+		rec.seats = issue.pcs.isEmpty() ? issue.seats : static_cast<int>(issue.pcs.size());
+		rec.pcs = issue.pcs;
 		rec.validFrom = from;
 		rec.validUntil = until;
 		rec.onServer = !pending;
@@ -578,6 +689,36 @@ namespace LicenseTool
 		LicenseRecord& r = doc.licenses[i];
 		appendHistory(r, "seats changed", QString("%1 -> %2").arg(r.seats).arg(seats));
 		r.seats = seats;
+		return true;
+	}
+
+	bool applyAllow(ProjectDocument& doc, const QString& hash, const QList<SeatPc>& pcs, int freed)
+	{
+		const int i = recordIndex(doc, hash);
+		if (i < 0)
+			return false;
+		LicenseRecord& r = doc.licenses[i];
+		QStringList added, removed;
+		for (const SeatPc& p : pcs)
+			if (pcNameOf(r, p.hardwareId).isEmpty())
+				added << p.name;
+		for (const SeatPc& p : r.pcs)
+		{
+			bool kept = false;
+			for (const SeatPc& q : pcs)
+				kept = kept || q.hardwareId == p.hardwareId;
+			if (!kept)
+				removed << p.name;
+		}
+		r.pcs = pcs;
+		r.seats = static_cast<int>(pcs.size());
+		QStringList parts;
+		if (!added.isEmpty())
+			parts << "added " + added.join(", ");
+		if (!removed.isEmpty())
+			parts << "removed " + removed.join(", ");
+		parts << QString("%1 seat(s) freed").arg(freed);
+		appendHistory(r, "PC list changed", parts.join("; "));
 		return true;
 	}
 
@@ -668,6 +809,8 @@ namespace LicenseTool
 		rec.customerId = customerId;
 		rec.values = row.data;
 		rec.seats = row.seats;
+		for (const QString& hw : row.allowed)   // a list on the server: the record gets it, named by the id
+			rec.pcs.append({ "PC " + hw.left(12), hw });
 		rec.validFrom = row.validFrom;
 		rec.validUntil = row.validUntil;
 		rec.blocked = row.revoked;

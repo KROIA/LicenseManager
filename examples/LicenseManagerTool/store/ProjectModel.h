@@ -118,6 +118,9 @@ namespace LicenseTool
 		QString serverInstance, serverUrl, serverDeployedAt;
 		int leaseDays = 14;
 		int maxReleasesPer30Days = 3;
+		// What the deployed server understands: 1 = before PC lists (LM-53), 2 = knows `allow`. Set to 2 after a deploy
+		// with this tool version; a missing key reads as 1. PC-list calls are refused below 2.
+		int serverProtocol = 1;
 
 		QList<Property> properties;
 		QList<Template> templates;
