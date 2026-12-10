@@ -50,7 +50,8 @@ namespace LicenseManager
             std::string key;           // secret mixed into the HMAC, e.g. HardwareId::generateMachineKey()
             // Opt-in: also anchor the mark to the TPM 2.0 clock (Tpm::readClock), so replaying an
             // older state file / restoring a VM snapshot of it cannot lower the mark. Falls back to
-            // the normal check if the TPM is unreadable or was cleared. Records written with this
+            // the normal check if the TPM was cleared (reset counter / clock went down). Once an LMC2
+            // record exists, an unreadable TPM fails closed (see tpmMustFailClosed). Records written with this
             // flag (LMC2) are read as `tampered` by older library versions.
             bool useTpmClock = false;
         };
@@ -70,6 +71,11 @@ namespace LicenseManager
         // and is fine. Pure function.
         static std::int64_t tpmClockFloor(std::int64_t anchorWall, std::uint64_t anchorMs, std::uint32_t anchorReset,
                                           std::uint64_t nowMs, std::uint32_t nowReset);
+
+        // Fail-closed rule of the TPM clock: true if the state opted in, a valid LMC2 record exists
+        // but the TPM cannot be read now. checkClock then returns rolledBack and writes nothing
+        // (an LMC2 store is never downgraded to LMC1). Pure function.
+        static bool tpmMustFailClosed(bool useTpmClock, bool tpmReadable, bool anyLmc2Record);
 
         // Checks nowUnix against the stored mark and floorUnix (signed evidence
         // that a time has passed, e.g. a license's issuedAt) and records the new

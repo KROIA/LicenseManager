@@ -97,11 +97,12 @@ namespace LicenseManager
 
     // --- Clock state ------------------------------------------------------
     // Record LMC1 = "LMC1" + int64 LE wall + HMAC-SHA256(magic + wall).
-    // Record LMC2 = "LMC2" + int64 wall + uint64 tpmMs + uint32 resetCount + HMAC (TPM fields authenticated).
+    // Record LMC2 = "LMC2" + int64 wall + uint64 tpmMs + uint32 resetCount + 16 bytes TPM id (zeros if
+    // unreadable) + HMAC (all fields authenticated).
     namespace
     {
         const std::size_t kRecordSize = 4 + 8 + 32;
-        const std::size_t kRecordSize2 = 4 + 8 + 8 + 4 + 32;
+        const std::size_t kRecordSize2 = 4 + 8 + 8 + 4 + 16 + 32;
         enum class StoreRead { absent, invalid, valid };
 
         struct Rec
@@ -110,6 +111,7 @@ namespace LicenseManager
             bool hasTpm = false;
             std::uint64_t tpmMs = 0;
             std::uint32_t resetCount = 0;
+            std::string tpmId = std::string(16, '\0');   // identity of the TPM that wrote the anchor
         };
 
         void putLE(std::string& s, std::uint64_t v, int n)
@@ -145,6 +147,7 @@ namespace LicenseManager
             {
                 putLE(rec, r.tpmMs, 8);
                 putLE(rec, r.resetCount, 4);
+                rec.append(r.tpmId.data(), 16);
             }
             std::string k = hmacKey(key);
             if (k.empty())
@@ -170,6 +173,7 @@ namespace LicenseManager
                 r.hasTpm = true;
                 r.tpmMs = getLE(rec, 12, 8);
                 r.resetCount = static_cast<std::uint32_t>(getLE(rec, 20, 4));
+                r.tpmId = rec.substr(24, 16);
             }
             else
                 return false;
@@ -254,6 +258,9 @@ namespace LicenseManager
         bool tpmNow(const AntiTamper::ClockState& st, Rec& r)
         {
             r.hasTpm = st.useTpmClock && Tpm::readClock(r.tpmMs, r.resetCount);
+            unsigned char id[16];
+            if (r.hasTpm && Tpm::readId(id))
+                r.tpmId.assign(reinterpret_cast<char*>(id), 16);
             return r.hasTpm;
         }
 
@@ -292,20 +299,37 @@ namespace LicenseManager
         if (anyInvalid && !anyValid)
             return ClockResult::tampered;
 
+        if (floorUnix > mark)
+            mark = floorUnix;
+
         // Opt-in TPM clock: a valid LMC2 record anchors a floor that a replayed old state cannot undo.
+        // The floor is only compared against and used for `effective`; the stored wall mark stays
+        // free of it (markBase), so a fast TPM clock cannot accumulate across checks.
+        const std::int64_t markBase = mark;
         Rec nowTpm;
-        if (tpmNow(state, nowTpm))
-            for (int i = 0; i < 2; ++i)
-                if (results[i] == StoreRead::valid && values[i].hasTpm)
+        const bool tpmOk = tpmNow(state, nowTpm);
+        bool anyLmc2 = false;
+        for (int i = 0; i < 2; ++i)
+            if (results[i] == StoreRead::valid && values[i].hasTpm)
+            {
+                anyLmc2 = true;
+                // an anchor written by another TPM (roaming / synced store) is ignored and re-anchored
+                const std::string zero(16, '\0');
+                const bool sameTpm = values[i].tpmId == zero || nowTpm.tpmId == zero || values[i].tpmId == nowTpm.tpmId;
+                if (tpmOk && sameTpm)
                 {
                     std::int64_t f = tpmClockFloor(values[i].wall, values[i].tpmMs, values[i].resetCount,
                                                    nowTpm.tpmMs, nowTpm.resetCount);
                     if (f > mark)
                         mark = f;
                 }
-
-        if (floorUnix > mark)
-            mark = floorUnix;
+            }
+        if (tpmMustFailClosed(state.useTpmClock, tpmOk, anyLmc2))
+        {
+            if (effectiveUnix)
+                *effectiveUnix = mark;
+            return ClockResult::rolledBack;   // nothing written: never downgrade LMC2 to LMC1
+        }
 
         if (nowUnix < mark - clockToleranceSeconds)
         {
@@ -315,7 +339,7 @@ namespace LicenseManager
         }
 
         std::int64_t effective = nowUnix > mark ? nowUnix : mark;
-        nowTpm.wall = effective;
+        nowTpm.wall = tpmOk ? (nowUnix > markBase ? nowUnix : markBase) : effective;
         if (!writeAll(state, nowTpm))
             return ClockResult::tampered;
         if (effectiveUnix)
@@ -337,9 +361,21 @@ namespace LicenseManager
     void AntiTamper::setTrustedTime(const ClockState& state, std::int64_t trustedUnix)
     {
         Rec r;
-        tpmNow(state, r);
+        if (!tpmNow(state, r) && state.useTpmClock)
+        {
+            // TPM unreadable: do not downgrade an existing LMC2 store to LMC1
+            Rec v;
+            if ((readFileStore(state, v) == StoreRead::valid && v.hasTpm) ||
+                (readRegStore(state, v) == StoreRead::valid && v.hasTpm))
+                return;
+        }
         r.wall = trustedUnix;
         writeAll(state, r);
+    }
+
+    bool AntiTamper::tpmMustFailClosed(bool useTpmClock, bool tpmReadable, bool anyLmc2Record)
+    {
+        return useTpmClock && !tpmReadable && anyLmc2Record;
     }
 
     std::int64_t AntiTamper::tpmClockFloor(std::int64_t anchorWall, std::uint64_t anchorMs, std::uint32_t anchorReset,

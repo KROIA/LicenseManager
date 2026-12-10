@@ -232,20 +232,34 @@ authenticated `LMC2` record. On the next check, the time the TPM has counted
 since that record gives a lower bound of "now", and the mark is raised to it. The TPM
 clock keeps running while the application is closed and survives reboots (only
 `TPM2_Clear` resets it).
-* It protects against **replaying an old state** (copying back an older state file
-  or registry value) and against **restoring a VM snapshot of the state file**:
-  the TPM clock has moved on, so the mark does not drop.
+* It protects against **replaying an old state**: copying back an older state file
+  or registry value alone (also from a VM snapshot, as long as the TPM itself is not
+  rewound). The TPM clock has moved on, so the mark does not drop. A **whole-VM
+  snapshot restore also restores the virtual TPM**, so it is not covered.
 * It does **not** protect against deleting **both** stores (no record, no anchor), nor
   against time that passes while the PC is switched off (the TPM clock only runs
   while the TPM is powered).
 * Slack: the TPM clock may run fast, so only 97 % of the TPM-elapsed time is
   counted (`AntiTamper::tpmClockSlackPercent = 3`). An attacker can therefore
   still gain at most 3 % of the powered-on time. The floor is computed by
-  `AntiTamper::tpmClockFloor`.
-* Fallback: without a TPM, or when the TPM reset counter or clock went down (TPM
-  cleared or replaced), no floor is applied and the normal check runs. A normal
-  reboot raises the reset counter and is **not** a fallback case. If the TPM is
-  unreadable, a plain `LMC1` record is written again.
+  `AntiTamper::tpmClockFloor`. Assumption: the TPM clock runs less than about 3 %
+  fast. Faster clocks are harmless in practice: the stored wall mark never contains
+  the TPM contribution (it is `max(now, stored marks)`), so drift is bounded to one
+  check interval and does not accumulate into a false `rolledBack`.
+* Fallback: without a TPM record, or when the TPM reset counter or clock went down
+  (TPM cleared or replaced), no floor is applied and the normal check runs. A normal
+  reboot raises the reset counter and is **not** a fallback case. Transient TPM
+  answers (retry / testing / yielded) are retried a few times.
+* **Fail closed:** once a valid `LMC2` record exists and the TPM cannot be read
+  (e.g. the TBS service is stopped), `checkClock` returns `rolledBack` and writes
+  nothing; an `LMC2` store is never downgraded to `LMC1` (`setTrustedTime` also
+  keeps it). Accepted limits: `LMC1` records written before the opt-in can still
+  be replayed once, and a broken TPM service blocks applications that opted in.
+* TPM binding: the record carries a 16-byte identity of the TPM (hash of the
+  persistent EK public area, `Tpm::readId`, readable without admin). A store
+  moved to another PC (roaming profile, synced folder) is re-anchored instead of
+  giving a false `rolledBack`. Limit: if the persistent EK (handle 0x81010001) is
+  not provisioned, the identity is zeros and the record is not bound.
 * **Downgrade:** an older library version does not know `LMC2` and reads such a
   store as `tampered`. Only enable the flag when no older build reads the same
   store. With the flag off, the record format and behaviour are unchanged (`LMC1`).
@@ -257,7 +271,7 @@ back inside a validity window.
 * Deleting **both** stores resets the mark; only the `issuedAt` floor remains.
 * The HMAC key is derived from values the PC's owner can compute. It stops casual
   editing, not a determined attacker.
-* Restoring a VM snapshot rewinds everything local, including the mark.
+* Restoring a VM snapshot rewinds everything local, including the mark (and a virtual TPM).
 * A user whose clock was wrongly set far ahead gets `clockTampering` after
   correcting it, until the state is reset. Offline: delete the state file and the
   registry value. With [online leases](OnlineLicensing.md) the next lease from the
