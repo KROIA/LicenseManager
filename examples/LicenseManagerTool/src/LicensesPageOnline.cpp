@@ -5,6 +5,7 @@
 #include "LicenseDialogs.h"
 #include "OnlineAdmin.h"
 #include "OnlineDialogs.h"
+#include "OverviewOps.h"
 #include "PageUtil.h"
 #include "ProjectOps.h"
 #include "Session.h"
@@ -52,6 +53,34 @@ namespace
 			return value.left(10);
 		return value;
 	}
+}
+
+namespace
+{
+	// The fields an action depends on: an answer that no longer matches means the server view changed under an open dialog.
+	bool sameServerView(const ServerLicense& a, const ServerLicense& b)
+	{
+		return a.hash == b.hash && a.seats == b.seats && a.inUse == b.inUse && a.validFrom == b.validFrom && a.validUntil == b.validUntil &&
+			   a.revoked == b.revoked && a.data == b.data;
+	}
+}
+
+bool LicensesPage::busyRefused()
+{
+	if (!m_online || !m_online->busy())
+		return false;
+	QMessageBox::information(this, "Server call running", "A server call is running; wait for it to finish.");
+	return true;
+}
+
+// Looks the license up again after a dialog: false (with a message) when it vanished or changed while the dialog was open.
+bool LicensesPage::unchangedAfterDialog(const ServerLicense& before)
+{
+	const ServerLicense* now = serverRow(before.hash);
+	if (now && sameServerView(before, *now))
+		return true;
+	QMessageBox::information(this, "Server data changed", "The server data of this license changed while the dialog was open. Nothing was sent. Try again.");
+	return false;
 }
 
 bool LicensesPage::onlineActive() const
@@ -117,21 +146,9 @@ QList<LicensesPage::Row> LicensesPage::rows() const
 
 StateInfo LicensesPage::stateOf(const Row& row) const
 {
-	LicenseRecord t;
-	if (row.rec >= 0)
-		t = m_session->document().licenses.at(row.rec);
-	if (row.srv >= 0)
-	{
-		// The server is the truth: its validity, seats and blocked flag decide the state.
-		const ServerLicense& s = m_online->snapshot().licenses.at(row.srv);
-		t.kind = "online";
-		t.seats = s.seats;
-		t.validFrom = s.validFrom;
-		t.validUntil = s.validUntil;
-		t.blocked = s.revoked;
-		return licenseState(t, QString(), s.inUse);
-	}
-	return licenseState(t);
+	// The server is the truth: its validity, seats and blocked flag decide the state.
+	return effectiveState(row.rec >= 0 ? &m_session->document().licenses.at(row.rec) : nullptr,
+						  row.srv >= 0 ? &m_online->snapshot().licenses.at(row.srv) : nullptr);
 }
 
 void LicensesPage::updateBusy()
@@ -423,14 +440,14 @@ void LicensesPage::showOnlineDetail(const Row& row)
 
 void LicensesPage::blockLicense(const QString& hash, bool block)
 {
-	const ServerLicense* sv = serverRow(hash);
-	if (!sv)
+	if (busyRefused() || !serverRow(hash))
 		return;
 	const int lease = m_session->document().leaseDays;
 	if (!confirm(block ? "Block license" : "Unblock license",
 				 (block ? "The license is refused at the next contact of each machine with the server.\n\n" : "The license works again at the next contact with the server.\n\n") +
 					 OnlineTexts::offlinePc(lease),
-				 block ? "Block" : "Unblock"))
+				 block ? "Block" : "Unblock") ||
+		!serverRow(hash))   // gone while the question was open
 		return;
 	runCall(callBlock(hash, block), [this, hash, block](const ScriptResult& r) {
 		if (failed(r))
@@ -441,11 +458,14 @@ void LicensesPage::blockLicense(const QString& hash, bool block)
 
 void LicensesPage::changeSeats(const QString& hash)
 {
+	if (busyRefused())
+		return;
 	const ServerLicense* sv = serverRow(hash);
 	if (!sv)
 		return;
-	SeatsDialog dlg(sv->seats, sv->inUse, this);
-	if (dlg.exec() != QDialog::Accepted || dlg.seats() == sv->seats)
+	const ServerLicense before = *sv;   // a copy: the snapshot can be replaced while the dialog is open
+	SeatsDialog dlg(before.seats, before.inUse, this);
+	if (dlg.exec() != QDialog::Accepted || dlg.seats() == before.seats || !unchangedAfterDialog(before))
 		return;
 	const int seats = dlg.seats();
 	runCall(callSeats(hash, seats), [this, hash, seats](const ScriptResult& r) {
@@ -455,18 +475,24 @@ void LicensesPage::changeSeats(const QString& hash)
 	});
 }
 
-void LicensesPage::changeValidity(const QString& hash)
+void LicensesPage::changeValidity(const QString& hash, const QString& suggestedUntil)
 {
+	if (busyRefused())
+		return;
 	const ServerLicense* sv = serverRow(hash);
 	if (!sv)
+	{
+		QMessageBox::information(this, "Change validity", "The license is not in the last server reading. Press \"Refresh from server\" on the Licenses page first.");
 		return;
-	const QString oldFrom = editable(sv->validFrom, false), oldUntil = editable(sv->validUntil, true);
-	ValidityDialog dlg(oldFrom, oldUntil, m_session->document().leaseDays, this);
-	if (dlg.exec() != QDialog::Accepted || (dlg.from() == oldFrom && dlg.until() == oldUntil))
+	}
+	const ServerLicense before = *sv;   // a copy: the snapshot can be replaced while the dialog is open
+	const QString oldFrom = editable(before.validFrom, false), oldUntil = editable(before.validUntil, true);
+	ValidityDialog dlg(oldFrom, suggestedUntil.isEmpty() ? oldUntil : suggestedUntil, m_session->document().leaseDays, this);
+	if (dlg.exec() != QDialog::Accepted || (dlg.from() == oldFrom && dlg.until() == oldUntil) || !unchangedAfterDialog(before))
 		return;
 	// The script takes both dates: the unchanged one is sent as the server holds it.
-	const QString from = dlg.from() == oldFrom ? sv->validFrom : dlg.from();
-	const QString until = dlg.until() == oldUntil ? sv->validUntil : dlg.until();
+	const QString from = dlg.from() == oldFrom ? before.validFrom : dlg.from();
+	const QString until = dlg.until() == oldUntil ? before.validUntil : dlg.until();
 	runCall(callValidity(hash, from, until), [this, hash, from, until](const ScriptResult& r) {
 		if (failed(r))
 			return;
@@ -476,11 +502,14 @@ void LicensesPage::changeValidity(const QString& hash)
 
 void LicensesPage::changePropertiesDialog(const QString& hash)
 {
+	if (busyRefused())
+		return;
 	const ServerLicense* sv = serverRow(hash);
 	if (!sv)
 		return;
 	const ProjectDocument& doc = m_session->document();
-	const QMap<QString, QString> current = sv->data;
+	const ServerLicense before = *sv;   // a copy: the snapshot can be replaced while the dialog is open
+	const QMap<QString, QString> current = before.data;
 	QDialog dlg(this);
 	dlg.setWindowTitle("Properties of the license");
 	dlg.setMinimumWidth(560);
@@ -505,7 +534,7 @@ void LicensesPage::changePropertiesDialog(const QString& hash)
 	v->addWidget(buttons);
 	connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-	if (dlg.exec() != QDialog::Accepted)
+	if (dlg.exec() != QDialog::Accepted || !unchangedAfterDialog(before))
 		return;
 	const QMap<QString, QString> now = editor->values();
 	QMap<QString, QString> merge;
@@ -527,13 +556,18 @@ void LicensesPage::changePropertiesDialog(const QString& hash)
 
 void LicensesPage::applyPropertyToAll()
 {
-	if (!m_online->hasSnapshot())
+	if (busyRefused() || !m_online->hasSnapshot())
 		return;
 	const ProjectDocument& doc = m_session->document();
 	const int count = m_online->snapshot().licenses.size();
 	ApplyPropertyDialog dlg(doc, count, this);
-	if (dlg.exec() != QDialog::Accepted)
+	if (dlg.exec() != QDialog::Accepted || !m_online->hasSnapshot())
 		return;
+	if (m_online->snapshot().licenses.size() != count)
+	{
+		QMessageBox::information(this, "Server data changed", "The number of licenses on the server changed while the dialog was open. Nothing was sent. Try again.");
+		return;
+	}
 	const QMap<QString, QString> merge = dlg.merge();
 	const QStringList remove = dlg.remove();
 	const OnlineCall call = callData(doc, QString(), merge, remove);
@@ -555,12 +589,13 @@ void LicensesPage::applyPropertyToAll()
 
 void LicensesPage::freeSeat(const QString& hash, const QString& hardwareId)
 {
-	if (!serverRow(hash))
+	if (busyRefused() || !serverRow(hash))
 		return;
 	const QString what = hardwareId.isEmpty() ? QString("all machines of this license") : "the machine " + hardwareId.left(12) + "...";
 	if (!confirm("Free seat", "Frees the seat of " + what + ".\n\nThe seat is free at once. The machine is refused at its next contact with the server. " +
 					 OnlineTexts::offlinePc(m_session->document().leaseDays) + "\n\n" + OnlineTexts::freeSeat(),
-				 "Free seat"))
+				 "Free seat") ||
+		!serverRow(hash))   // gone while the question was open
 		return;
 	runCall(callFree(hash, hardwareId), [this, hash, hardwareId](const ScriptResult& r) {
 		if (failed(r))
@@ -571,17 +606,20 @@ void LicensesPage::freeSeat(const QString& hash, const QString& hardwareId)
 
 void LicensesPage::restoreLicense(const QString& hash)
 {
+	if (busyRefused())
+		return;
 	const LicenseRecord* rec = record(hash);
 	if (!rec || rec->pending)
 		return;
-	const OnlineCall call = callRestore(*rec);
+	const OnlineCall call = callRestore(*rec);   // built from the record now: the call holds copies
 	if (!call.ok)
 	{
 		QMessageBox::warning(this, "Not sent", call.error);
 		return;
 	}
 	if (!confirm("Restore to server", "Adds this license to the server again with the stored hash. Seats, validity and values come from the project record. "
-				 "Machines must activate again.", "Restore to server"))
+				 "Machines must activate again.", "Restore to server") ||
+		!record(hash) || serverRow(hash))   // the record vanished, or the license is on the server by now
 		return;
 	runCall(call, [this, hash](const ScriptResult& r) {
 		if (failed(r))
@@ -592,6 +630,8 @@ void LicensesPage::restoreLicense(const QString& hash)
 
 void LicensesPage::deleteOnline(const QString& hash)
 {
+	if (busyRefused())
+		return;
 	if (const LicenseRecord* p = record(hash))
 		if (p->pending)   // the license may exist and this record holds its only copy of the product key
 			return;
@@ -600,7 +640,8 @@ void LicensesPage::deleteOnline(const QString& hash)
 	if (!typedConfirm("Delete license",
 					  onServer ? "This removes the license, its machines and releases from the server and the local record. This cannot be undone."
 							   : "This removes the local record from the project. The server does not have the license.",
-					  word))
+					  word) ||
+		(serverRow(hash) != nullptr) != onServer)   // the server view changed while the question was open
 		return;
 	if (!onServer)
 	{

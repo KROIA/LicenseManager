@@ -16,6 +16,8 @@ class QStackedWidget;
 class OnlineAdmin;
 class WelcomePage;
 class CustomersPage;
+class DiagnosticsPage;
+class OverviewPage;
 class LicensesPage;
 class PropertiesPage;
 class ServerPage;
@@ -37,6 +39,8 @@ public:
 	PropertiesPage* propertiesPage() { return m_properties; }
 	OnlineAdmin* online() { return m_online; }
 	ServerPage* serverPage() { return m_server; }
+	OverviewPage* overviewPage() { return m_overview; }
+	DiagnosticsPage* diagnosticsPage() { return m_diag; }
 
 protected:
 	void closeEvent(QCloseEvent* event) override;
@@ -84,6 +88,11 @@ private:
 	QListWidget* m_results = nullptr;
 	OnlineAdmin* m_online = nullptr;
 	ServerPage* m_server = nullptr;
+	OverviewPage* m_overview = nullptr;
+	DiagnosticsPage* m_diag = nullptr;
+	QWidget* m_backupBar = nullptr;
+	QLabel* m_backupText = nullptr;
+	void checkBackupBar();
 	QPushButton* m_cloud = nullptr;
 	QLabel *m_projectName, *m_dirtyMarker, *m_status;
 	QPushButton* m_themeButton;

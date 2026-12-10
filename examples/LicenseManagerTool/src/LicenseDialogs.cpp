@@ -200,6 +200,17 @@ NewLicenseDialog::~NewLicenseDialog()
 
 bool NewLicenseDialog::isOnline() const { return m_kind->currentData().toString() == "online"; }
 
+void NewLicenseDialog::prefillDeveloper(const QString& requestText, const QMap<QString, QString>& values)
+{
+	m_kind->setCurrentIndex(qMax(0, m_kind->findData("offline")));
+	m_title->setText("Developer license for this PC");
+	setWindowTitle("Developer license for this PC");
+	m_template->setCurrentIndex(0);
+	m_values->setup(m_doc, values);
+	m_bind->setChecked(true);
+	m_request->setPlainText(requestText);
+}
+
 void NewLicenseDialog::applyKind()
 {
 	const bool online = isOnline();
@@ -307,7 +318,7 @@ OnlineIssue NewLicenseDialog::onlineIssue() const
 
 // ---------------------------------------------------------------- ReissueDialog
 
-ReissueDialog::ReissueDialog(const ProjectDocument& doc, const LicenseRecord& record, QWidget* parent)
+ReissueDialog::ReissueDialog(const ProjectDocument& doc, const LicenseRecord& record, const QString& suggestedUntil, QWidget* parent)
 	: QDialog(parent), m_record(record)
 {
 	setWindowTitle("Re-issue license file");
@@ -315,7 +326,7 @@ ReissueDialog::ReissueDialog(const ProjectDocument& doc, const LicenseRecord& re
 	m_values = new ValuesEditor;
 	m_values->setup(doc, record.values);
 	m_from = new QLineEdit(record.validFrom);
-	m_until = new QLineEdit(record.validUntil);
+	m_until = new QLineEdit(suggestedUntil.isEmpty() ? record.validUntil : suggestedUntil);
 	m_from->setPlaceholderText("YYYY-MM-DD, empty = from now on");
 	m_until->setPlaceholderText("YYYY-MM-DD, empty = no end");
 	QFormLayout* form = new QFormLayout;

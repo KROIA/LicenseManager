@@ -1,6 +1,9 @@
 #include "ToolWindow.h"
 
 #include "CustomersPage.h"
+#include "DiagnosticsPage.h"
+#include "OverviewOps.h"
+#include "OverviewPage.h"
 #include "Dialogs.h"
 #include "LicensesPage.h"
 #include "OnlineAdmin.h"
@@ -67,6 +70,8 @@ ToolWindow::ToolWindow(Preferences& prefs, QWidget* parent)
 	connect(&m_session, &Session::closed, this, clearSearch);
 	connect(&m_session, &Session::opened, this, &ToolWindow::refreshState);
 	connect(&m_session, &Session::closed, this, &ToolWindow::refreshState);
+	connect(&m_session, &Session::opened, this, &ToolWindow::checkBackupBar);
+	connect(&m_session, &Session::closed, this, [this]() { m_backupBar->hide(); });
 	connect(&m_session, &Session::opened, m_online, &OnlineAdmin::projectChanged);
 	connect(&m_session, &Session::closed, m_online, &OnlineAdmin::projectChanged);
 	connect(&m_session, &Session::changed, this, &ToolWindow::refreshState);
@@ -147,7 +152,8 @@ void ToolWindow::buildProjectView(QWidget* view)
 		QWidget* page = nullptr;
 		switch (i)
 		{
-		case Overview: page = new OverviewPage(&m_session); break;
+		case Overview: page = m_overview = new OverviewPage(&m_session, m_online); break;
+		case Diagnostics: page = m_diag = new DiagnosticsPage(&m_session, m_online); break;
 		case Customers: page = m_customers = new CustomersPage(&m_session); break;
 		case Licenses: page = m_licenses = new LicensesPage(&m_session); break;
 		case Properties: page = m_properties = new PropertiesPage(&m_session); break;
@@ -165,6 +171,14 @@ void ToolWindow::buildProjectView(QWidget* view)
 		if (!m_online->statusDetail().isEmpty() && !m_online->loggedIn() && m_online->statusText() != "Cloudflare: checking...")
 			QMessageBox::information(this, "Cloudflare", m_online->statusDetail());
 	});
+	m_diag->setPreferences(&m_prefs);
+	auto openLicense = [this](const QString& hash) { showPage(Licenses); m_licenses->selectLicense(hash); };
+	connect(m_overview, &OverviewPage::openLicenseRequested, this, openLicense);
+	connect(m_overview, &OverviewPage::extendRequested, this, [this](const QString& hash) { showPage(Licenses); m_licenses->extendLicense(hash); });
+	connect(m_overview, &OverviewPage::exportBackupRequested, this, &ToolWindow::exportBackup);
+	connect(m_overview, &OverviewPage::openServerRequested, this, [this]() { showPage(Server); });
+	connect(m_diag, &DiagnosticsPage::openLicenseRequested, this, openLicense);
+	connect(m_diag, &DiagnosticsPage::showLinkRequested, this, [this](int link) { showPage(Licenses); m_licenses->showLink(link); });
 	connect(m_customers, &CustomersPage::openLicenseRequested, this, [this](const QString& hash) { showPage(Licenses); m_licenses->selectLicense(hash); });
 	connect(m_customers, &CustomersPage::newLicenseRequested, this, [this](const QString& id) { showPage(Licenses); m_licenses->newLicense(id, QString()); });
 	connect(m_licenses, &LicensesPage::openCustomerRequested, this, [this](const QString& id) { showPage(Customers); m_customers->selectCustomer(id); });
@@ -181,6 +195,23 @@ void ToolWindow::buildProjectView(QWidget* view)
 	v->setContentsMargins(0, 0, 0, 0);
 	v->setSpacing(0);
 	v->addWidget(bar);
+	// Backup reminder: a bar shown once per opened project when the backup is overdue (spec 5.2, 13).
+	QFrame* banner = new QFrame;
+	banner->setObjectName("banner");
+	m_backupBar = banner;
+	m_backupText = new QLabel;
+	m_backupText->setTextFormat(Qt::PlainText);
+	QPushButton* bannerExport = new QPushButton("Export backup...");
+	QPushButton* bannerHide = new QPushButton("Dismiss");
+	QHBoxLayout* bl = new QHBoxLayout(banner);
+	bl->setContentsMargins(12, 6, 12, 6);
+	bl->addWidget(m_backupText, 1);
+	bl->addWidget(bannerExport);
+	bl->addWidget(bannerHide);
+	banner->hide();
+	connect(bannerExport, &QPushButton::clicked, this, &ToolWindow::exportBackup);
+	connect(bannerHide, &QPushButton::clicked, banner, &QWidget::hide);
+	v->addWidget(banner);
 	v->addLayout(body, 1);
 
 	m_results = new QListWidget(view);
@@ -250,6 +281,15 @@ void ToolWindow::showPage(int page)
 {
 	m_results->hide();
 	m_nav->setCurrentRow(page);
+}
+
+void ToolWindow::checkBackupBar()
+{
+	int days = 0;
+	const bool overdue = m_session.isOpen() && LicenseTool::backupOverdue(m_session.document(), QString(), &days);
+	if (overdue)
+		m_backupText->setText(QString("Backup overdue: the last backup is %1 days old and the project changed since.").arg(days));
+	m_backupBar->setVisible(overdue);
 }
 
 void ToolWindow::updateCloudChip()
@@ -607,6 +647,8 @@ void ToolWindow::exportBackup()
 							 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
 		return;
 	auto e = m_session.exportBackup(dest);
+	if (e == Session::Error::none)
+		m_backupBar->hide();
 	if (e == Session::Error::none)
 		QMessageBox::information(this, "Backup exported", "Backup written to:\n" + dest);
 	else

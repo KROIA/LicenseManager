@@ -19,7 +19,6 @@ namespace LicenseTool
 		const int kMaxTemplateName = 80;
 		const int kMaxCustomerField = 256;
 		const int kMaxCustomerNotes = 4000;
-		const qint64 kMaxLicenseFile = 1024 * 1024;
 
 		bool fail(QString* error, const QString& message)
 		{
@@ -797,7 +796,26 @@ namespace LicenseTool
 			return r;
 		}
 		r.loaded = true;
-		const std::string pub = offlinePublicKey(doc);
+		// A license file is signed by the offline key; a cached lease by the server key. Both belong to the project.
+		std::string pub = offlinePublicKey(doc);
+		if (pub.empty() || !lic.isVerified(pub))
+		{
+			std::string serverPub = doc.serverKey.publicPem.toStdString();
+			if (serverPub.empty() && !doc.serverKey.privatePem.isEmpty())
+			{
+				std::string priv = doc.serverKey.privatePem.toStdString();
+				serverPub = License::getPublicKeyFromPrivateKey(priv);
+				wipeStd(priv);
+			}
+			if (!serverPub.empty() && lic.isVerified(serverPub))
+			{
+				pub = serverPub;
+				r.keyName = "server key";
+			}
+		}
+		else
+			r.keyName = "offline key";
+		r.boundTo = QString::fromStdString(lic.getHardwareId()).left(12);
 		const std::string hw = hardwareId.isEmpty() ? lic.getHardwareId() : hardwareId.toStdString();
 		r.result = pub.empty() ? License::VerificationResult::invalidSignature
 							   : lic.check(pub, hw, nowIso.toStdString());
@@ -805,7 +823,7 @@ namespace LicenseTool
 		if (!lic.getLicenseId().empty())
 		{
 			// Only a license with a valid signature may name itself.
-			if (!pub.empty() && lic.isVerified(pub))
+			if (!r.keyName.isEmpty())
 			{
 				r.licenseId = QString::fromStdString(License::formatProductKey(lic.getLicenseId()));
 				const QString hash = sha256Hex(QByteArray::fromStdString(lic.getLicenseId()));

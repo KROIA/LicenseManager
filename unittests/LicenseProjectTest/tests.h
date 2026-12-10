@@ -9,4 +9,5 @@
 #include "tests/TST_CodeGen.h"
 #include "tests/TST_ServerAdmin.h"
 #include "tests/TST_OnlineOps.h"
+#include "tests/TST_OverviewOps.h"
 

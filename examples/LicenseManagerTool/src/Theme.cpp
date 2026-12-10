@@ -86,6 +86,7 @@ QListWidget#nav { background: @navbg@; border: 0; border-right: 1px solid @line@
 QListWidget#nav::item { padding: 7px 14px; border-left: 3px solid transparent; font-size: 13.5px; }
 QListWidget#nav::item:selected { background: @surface@; color: @ink@; border-left: 3px solid @accent@; font-weight: 700; }
 QListWidget#nav:focus { border: 2px solid @accent@; }
+QFrame#banner { background: @surface@; border-bottom: 2px solid @warn@; }
 QFrame#page { background: @surface@; }
 QFrame#card { background: @surface@; border: 1px solid @line@; }
 )";

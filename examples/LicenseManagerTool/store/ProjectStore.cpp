@@ -161,6 +161,7 @@ namespace LicenseTool
 		d.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
 		d.name = name;
 		d.created = QDateTime::currentDateTimeUtc().toString("yyyy-MM-ddTHH:mm:ss");
+		d.changedAt = d.created;   // a new project holds keys that exist nowhere else: it counts as changed
 		d.offlineMode = offlineMode;
 		d.onlineMode = onlineMode;
 		d.hardwareComponents = static_cast<int>(LicenseManager::HardwareId::Default);

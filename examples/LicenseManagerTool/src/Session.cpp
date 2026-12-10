@@ -1,5 +1,7 @@
 #include "Session.h"
 
+#include "ProjectOps.h"
+
 using LicenseTool::ProjectStore;
 
 void Session::markChanged()
@@ -7,6 +9,7 @@ void Session::markChanged()
 	if (!isOpen())
 		return;
 	m_dirty = true;
+	m_store.document().changedAt = LicenseTool::currentIsoUtc();
 	emit changed();
 }
 

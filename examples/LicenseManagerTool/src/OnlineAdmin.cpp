@@ -4,6 +4,7 @@
 #include "OnlineDialogs.h"
 #include "PageUtil.h"
 #include "ProjectOps.h"
+#include "ConnectionTest.h"
 #include "LicenseManager.h"
 #include "Session.h"
 
@@ -11,6 +12,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QMessageBox>
+#include <QThread>
 #include <memory>
 
 using namespace LicenseTool;
@@ -91,6 +93,7 @@ void OnlineAdmin::projectChanged()
 	m_loggedIn = false;
 	m_statusDetail.clear();
 	m_statusDoc = QJsonObject();
+	m_lastTest = ConnectionRecord();
 	m_statusText = "Cloudflare: not checked";
 	emit busyChanged();
 	emit snapshotChanged();
@@ -151,6 +154,40 @@ void OnlineAdmin::checkStatus(QWidget* parent, bool interactive)
 		m_statusRunning = false;
 		acceptStatus(r);
 	});
+}
+
+bool OnlineAdmin::startConnectionTest(QWidget* parent)
+{
+	if (m_canned || !m_session->isOpen() || m_testRunning)
+		return false;
+	const ProjectDocument& doc = m_session->document();
+	if (doc.serverUrl.isEmpty())
+	{
+		QMessageBox::information(parent, "Connection test", "The project has no server URL yet. Deploy the server first.");
+		return false;
+	}
+	// The WinHTTP client blocks: it runs in a thread of its own that owns nothing of the tool and ends by itself.
+	const QString url = doc.serverUrl, pub = doc.serverKey.publicPem;
+	auto result = std::make_shared<LicenseTool::ConnectionResult>();
+	const quint64 gen = m_generation;
+	QThread* t = QThread::create([result, url, pub]() { *result = runConnectionTest(url, pub); });
+	connect(t, &QThread::finished, t, &QObject::deleteLater);
+	m_testRunning = true;
+	m_lastTest = ConnectionRecord();
+	connect(t, &QThread::finished, this, [this, result, gen]() {
+		m_testRunning = false;
+		if (gen == m_generation)   // the project was not changed meanwhile
+		{
+			m_lastTest.done = true;
+			m_lastTest.ok = result->ok;
+			m_lastTest.text = result->text;
+			m_lastTest.at = currentIsoUtc();
+		}
+		emit connectionTestChanged();
+	});
+	t->start();
+	emit connectionTestChanged();
+	return true;
 }
 
 void OnlineAdmin::cancelCurrent()

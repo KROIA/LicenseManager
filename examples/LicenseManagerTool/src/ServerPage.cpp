@@ -3,7 +3,6 @@
 #include "OnlineAdmin.h"
 #include "OnlineDialogs.h"
 #include "PageUtil.h"
-#include "ConnectionTest.h"
 #include "ProjectOps.h"
 #include "Session.h"
 
@@ -16,7 +15,6 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QStyle>
-#include <QThread>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <memory>
@@ -118,6 +116,14 @@ ServerPage::ServerPage(Session* session, OnlineAdmin* online, QWidget* parent)
 	connect(m_deleteBtn, &QPushButton::clicked, this, &ServerPage::deleteServer);
 	connect(m_online, &OnlineAdmin::progress, this, [this](const QString& line) { m_log->appendPlainText(line); });
 	connect(m_online, &OnlineAdmin::statusChanged, this, &ServerPage::refresh);
+	connect(m_online, &OnlineAdmin::connectionTestChanged, this, [this]() {
+		const OnlineAdmin::ConnectionRecord t = m_online->lastConnectionTest();
+		if (m_online->connectionTestRunning())
+			setResult("Testing...", false);
+		else if (t.done)
+			setResult("Connection test: " + t.text, !t.ok);
+		refresh();
+	});
 	connect(m_online, &OnlineAdmin::busyChanged, this, &ServerPage::refresh);
 	auto changed = [this]() { ++m_epoch; m_log->clear(); setResult(QString(), false); refresh(); };
 	connect(session, &Session::opened, this, changed);
@@ -174,7 +180,7 @@ void ServerPage::refresh()
 	const bool busy = m_online->busy() || m_online->statusRunning();
 	for (QPushButton* b : {m_refreshBtn, m_loginBtn, m_testBtn, m_setupBtn, m_settingsBtn, m_deleteBtn})
 		b->setEnabled(online && !busy);
-	if (m_testRunning)
+	if (m_online->connectionTestRunning())
 		m_testBtn->setEnabled(false);
 	m_dashBtn->setEnabled(online);
 	m_cancelBtn->setVisible(m_online->cancelable());
@@ -340,36 +346,7 @@ void ServerPage::deleteServer()
 
 void ServerPage::connectionTest()
 {
-	if (!m_session->isOpen())
-		return;
-	const ProjectDocument& doc = m_session->document();
-	if (doc.serverUrl.isEmpty())
-	{
-		QMessageBox::information(this, "Connection test", "The project has no server URL yet. Deploy the server first.");
-		return;
-	}
-	if (m_testRunning)
-		return;
-	// The WinHTTP client blocks: it runs in its own thread, which owns nothing of the page and ends on its own. The answer
-	// is shown only when the page and the project are still the same.
-	const QString url = doc.serverUrl, pub = doc.serverKey.publicPem;
-	auto result = std::make_shared<ConnectionResult>();
-	const int epoch = m_epoch;
-	setResult("Testing...", false);
-	QThread* t = QThread::create([result, url, pub]() { *result = runConnectionTest(url, pub); });
-	connect(t, &QThread::finished, t, &QObject::deleteLater);
-	m_testRunning = true;
-	QPointer<ServerPage> self(this);
-	connect(t, &QThread::finished, this, [self, result, epoch]() {
-		if (!self)
-			return;
-		self->m_testRunning = false;
-		if (epoch == self->m_epoch)
-			self->setResult(result->text, !result->ok);
-		self->refresh();
-	});
-	t->start();
-	refresh();
+	m_online->startConnectionTest(this);
 }
 
 void ServerPage::openDashboard()

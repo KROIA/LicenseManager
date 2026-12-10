@@ -55,6 +55,8 @@ public:
 	~NewLicenseDialog() override;
 	// The kind is chosen first (spec 7.5); only the modes the project enables are offered.
 	bool isOnline() const;
+	// Developer license: offline, bound to the given request code, customer and values preset.
+	void prefillDeveloper(const QString& requestText, const QMap<QString, QString>& values);
 	LicenseTool::OfflineIssue issue() const;
 	LicenseTool::OnlineIssue onlineIssue() const;
 
@@ -80,7 +82,8 @@ class ReissueDialog : public QDialog
 {
 	Q_OBJECT
 public:
-	ReissueDialog(const LicenseTool::ProjectDocument& doc, const LicenseTool::LicenseRecord& record, QWidget* parent = nullptr);
+	// suggestedUntil ("" = none) only fills the end field: changes() still compares with the record.
+	ReissueDialog(const LicenseTool::ProjectDocument& doc, const LicenseTool::LicenseRecord& record, const QString& suggestedUntil = QString(), QWidget* parent = nullptr);
 	LicenseTool::ReissueChanges changes() const;
 
 private:

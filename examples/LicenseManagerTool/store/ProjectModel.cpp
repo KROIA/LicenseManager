@@ -196,6 +196,7 @@ namespace LicenseTool
 		project["deliveryText"] = deliveryText;
 		project["codegen"] = codegen;
 		project["lastBackup"] = lastBackup;
+		project["changedAt"] = changedAt;
 
 		QJsonObject off, srv;
 		off["privatePem"] = offlineKey.privatePem;
@@ -321,6 +322,8 @@ namespace LicenseTool
 			return done(false);
 		if (!r.str(project, "id", d.id) || !r.str(project, "name", d.name, true) || !r.str(project, "created", d.created) ||
 			!r.str(project, "deliveryText", d.deliveryText) || !r.str(project, "lastBackup", d.lastBackup))
+			return done(false);
+		if (project.contains("changedAt") && !r.str(project, "changedAt", d.changedAt))   // optional: files of earlier versions have none
 			return done(false);
 		if (!r.object(project, "modes", modes) || !r.boolean(modes, "offline", d.offlineMode) || !r.boolean(modes, "online", d.onlineMode))
 			return done(false);

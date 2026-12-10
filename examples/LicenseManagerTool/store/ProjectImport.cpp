@@ -54,6 +54,7 @@ namespace LicenseTool
 			d.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
 			d.name = name;
 			d.created = nowIso();
+			d.changedAt = d.created;
 			d.offlineMode = offline;
 			d.onlineMode = online;
 			d.hardwareComponents = static_cast<int>(LicenseManager::HardwareId::Default);

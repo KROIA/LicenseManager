@@ -1,8 +1,10 @@
 #include "LicensesPage.h"
 
 #include "AppSettingsImpl.h"
+#include "FileCheckReport.h"
 #include "LicenseDialogs.h"
 #include "OnlineAdmin.h"
+#include "OverviewOps.h"
 #include "PageUtil.h"
 #include "ProjectOps.h"
 #include "Session.h"
@@ -62,6 +64,8 @@ LicensesPage::LicensesPage(Session* session, QWidget* parent)
 	m_refresh = new QPushButton("Refresh from server");
 	m_refresh->setToolTip("Reads the licenses, machines and releases from the server");
 	m_check = new QPushButton("Check a license file...");
+	m_dev = new QPushButton("Developer license for this PC...");
+	m_dev->setToolTip("An offline license bound to this machine, for the customer \"Developer\"");
 	m_kind = new QComboBox;
 	m_kind->addItem("All kinds", QString());
 	m_kind->addItem("Offline", "offline");
@@ -110,6 +114,7 @@ LicensesPage::LicensesPage(Session* session, QWidget* parent)
 	bar2->addWidget(m_state);
 	bar2->addWidget(m_link);
 	bar2->addStretch(1);
+	bar2->addWidget(m_dev);
 	bar2->addWidget(m_check);
 	QWidget* left = new QWidget;
 	QVBoxLayout* ll = new QVBoxLayout(left);
@@ -136,6 +141,7 @@ LicensesPage::LicensesPage(Session* session, QWidget* parent)
 
 	connect(m_new, &QPushButton::clicked, this, [this]() { newLicense(QString(), QString()); });
 	connect(m_check, &QPushButton::clicked, this, &LicensesPage::checkFile);
+	connect(m_dev, &QPushButton::clicked, this, &LicensesPage::developerLicense);
 	auto filterChanged = [this]() {
 		const QString before = m_selected;
 		fillList();
@@ -162,6 +168,7 @@ LicensesPage::LicensesPage(Session* session, QWidget* parent)
 		if (items.isEmpty())
 			return;
 		m_selected = items.first()->data(kHashRole).toString();
+		m_showMissing = false;
 		m_reveal = false;
 		showDetail();
 	});
@@ -179,6 +186,7 @@ LicensesPage::LicensesPage(Session* session, QWidget* parent)
 		m_selected.clear();
 		m_reveal = false;
 		m_autoTried = false;
+		m_showMissing = false;
 		showNotice(QString(), false);
 		refresh();
 	};
@@ -192,11 +200,16 @@ void LicensesPage::focusFilter() { m_filter->setFocus(); }
 
 void LicensesPage::selectLicense(const QString& hash)
 {
+	bool exists = false;
+	for (const Row& r : rows())
+		exists = exists || r.hash == hash;
+	// A license that is gone (deleted, or never in this project) is never replaced silently by another row.
+	m_showMissing = !exists;
 	m_filter->clear();
 	m_kind->setCurrentIndex(0);
 	m_state->setCurrentIndex(0);
 	m_link->setCurrentIndex(0);
-	m_selected = hash;
+	m_selected = exists ? hash : QString();
 	m_reveal = false;
 	refresh();
 }
@@ -208,6 +221,7 @@ void LicensesPage::refresh()
 	const bool online = onlineActive();
 	m_new->setVisible(open && (offline || m_session->document().onlineMode));   // only the modes the project uses
 	m_check->setVisible(offline);
+	m_dev->setVisible(offline);
 	for (QWidget* w : {static_cast<QWidget*>(m_refresh), static_cast<QWidget*>(m_link), static_cast<QWidget*>(m_readAt),
 					   static_cast<QWidget*>(m_logToggle)})
 		w->setVisible(online);
@@ -297,7 +311,7 @@ void LicensesPage::fillList()
 			selectRow = row;
 		++shown;
 	}
-	if (selectRow < 0 && m_table->rowCount() > 0)
+	if (selectRow < 0 && m_table->rowCount() > 0 && !m_showMissing)
 	{
 		selectRow = 0;
 		m_selected = m_table->item(0, 0)->data(kHashRole).toString();
@@ -328,7 +342,10 @@ void LicensesPage::showDetail()
 		QWidget* empty = new QWidget;
 		QVBoxLayout* ev = new QVBoxLayout(empty);
 		ev->setContentsMargins(16, 14, 16, 14);
-		ev->addWidget(label(all.isEmpty() ? "No licenses yet." : "No license selected.", "muted"));
+		if (m_showMissing)
+			ev->addWidget(label("The license no longer exists.", "warn"));
+		else
+			ev->addWidget(label(all.isEmpty() ? "No licenses yet." : "No license selected.", "muted"));
 		ev->addStretch(1);
 		PageUtil::setDetail(m_detail, empty);
 		return;
@@ -446,6 +463,77 @@ void LicensesPage::showDetail()
 	PageUtil::setDetail(m_detail, w);
 }
 
+void LicensesPage::extendLicense(const QString& hash)
+{
+	if (busyRefused())
+		return;
+	const LicenseRecord* rec = record(hash);
+	selectLicense(hash);
+	if (!rec && !serverRow(hash))
+		return;   // the license is gone: selectLicense says so
+	if (rec && rec->kind == "offline")
+		reissue(hash, suggestedEnd(rec->validUntil));
+	else
+	{
+		const ServerLicense* sv = serverRow(hash);
+		changeValidity(hash, suggestedEnd(sv ? sv->validUntil : (rec ? rec->validUntil : QString())));
+	}
+}
+
+void LicensesPage::showLink(int link)
+{
+	m_filter->clear();
+	m_kind->setCurrentIndex(0);
+	m_state->setCurrentIndex(0);
+	m_link->setCurrentIndex(qMax(0, m_link->findData(link)));
+	refresh();
+}
+
+void LicensesPage::developerLicense()
+{
+	if (!m_session->isOpen() || !m_session->document().offlineMode)
+		return;
+	ProjectDocument& doc = m_session->document();
+	if (doc.hardwareSalt.isEmpty())
+		QMessageBox::information(this, "Developer license", "This project has no hardware salt. The license is bound with an empty salt and only fits an application that uses none.");
+	bool created = false;
+	const QString customerId = ensureDeveloperCustomer(doc, &created);
+	if (customerId.isEmpty())
+	{
+		QMessageBox::warning(this, "Developer license", "The customer \"Developer\" could not be created.");
+		return;
+	}
+	if (created)
+		m_session->markChanged();   // the customer list is part of the project from now on
+	QString issuedHash;
+	{
+		NewLicenseDialog dlg(doc, customerId, QString(), this);
+		dlg.prefillDeveloper(developerRequest(doc), developerValues(doc));
+		while (dlg.exec() == QDialog::Accepted)
+		{
+			const IssueResult r = issueOfflineLicense(doc, dlg.issue());
+			if (r.ok)
+			{
+				issuedHash = r.hash;
+				break;
+			}
+			QMessageBox::warning(this, "License not created", r.error);
+		}
+	}
+	if (issuedHash.isEmpty())
+	{
+		if (created)
+		{
+			deleteCustomer(doc, customerId);   // nothing refers to it yet
+			m_session->markChanged();
+		}
+		return;
+	}
+	selectLicense(issuedHash);
+	m_session->markChanged();
+	saveFile(issuedHash);   // the user chooses where the file goes
+}
+
 void LicensesPage::newLicense(const QString& customerId, const QString& templateName)
 {
 	if (!m_session->isOpen() || !(m_session->document().offlineMode || m_session->document().onlineMode))
@@ -529,6 +617,7 @@ void LicensesPage::assign(const QString& hash)
 	QString chosen, error;
 	if (!pickCustomer(rec ? rec->customerId : QString(), chosen))
 		return;
+	rec = record(hash);   // looked up again: the dialog was open for a while
 	const ServerLicense* sv = rec ? nullptr : serverRow(hash);
 	const bool done = rec ? assignLicense(m_session->document(), hash, chosen, &error)
 						  : (sv && assignServerOnly(m_session->document(), *sv, chosen, &error));   // server only: creates the local record
@@ -564,7 +653,7 @@ void LicensesPage::deleteRecord(const QString& hash)
 	m_session->markChanged();
 }
 
-void LicensesPage::reissue(const QString& hash)
+void LicensesPage::reissue(const QString& hash, const QString& suggested)
 {
 	const LicenseRecord* rec = nullptr;
 	for (const LicenseRecord& l : m_session->document().licenses)
@@ -572,7 +661,7 @@ void LicensesPage::reissue(const QString& hash)
 			rec = &l;
 	if (!rec)
 		return;
-	ReissueDialog dlg(m_session->document(), *rec, this);
+	ReissueDialog dlg(m_session->document(), *rec, suggested, this);
 	while (dlg.exec() == QDialog::Accepted)
 	{
 		const IssueResult r = reissueOfflineLicense(m_session->document(), hash, dlg.changes());
@@ -618,27 +707,5 @@ void LicensesPage::checkFile()
 	if (path.isEmpty())
 		return;
 	rememberFolder(path);
-	QFile f(path);
-	if (!f.open(QIODevice::ReadOnly) || f.size() > 1024 * 1024)
-	{
-		QMessageBox::warning(this, "Check a license file", "The file cannot be read or is too large for a license.");
-		return;
-	}
-	const FileCheck c = checkLicenseFile(m_session->document(), QString::fromUtf8(f.readAll()));
-	QString text = c.text;
-	if (c.loaded)
-	{
-		const bool ok = c.result == License::VerificationResult::valid;
-		text = QString(ok ? "Valid: " : "Not valid: ") + c.text;
-		if (!c.matchedHash.isEmpty())
-		{
-			for (const LicenseRecord& l : m_session->document().licenses)
-				if (l.hash == c.matchedHash)
-					text += "\n\nThis file belongs to a license of this project: " + customerLabel(m_session->document(), l.customerId) +
-							(l.templateName.isEmpty() ? QString() : ", template " + l.templateName) + ".";
-		}
-		else
-			text += "\n\nNo license of this project has this license id.";
-	}
-	QMessageBox::information(this, "Check a license file", text);
+	PageUtil::messagePlain(this, QMessageBox::Information, "Check a license file", checkLicenseFileAt(m_session->document(), path).text);
 }

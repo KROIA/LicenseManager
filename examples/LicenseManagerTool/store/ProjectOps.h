@@ -17,6 +17,7 @@ namespace LicenseTool
 {
 	const int kMaxProperties = 64;
 	const int kMaxTextValue = 256;
+	const qint64 kMaxLicenseFile = 64 * 1024;   // a license or a cached lease is a few KB (spec 12): the one limit of every file check
 
 	QString currentIsoUtc();   // "YYYY-MM-DDTHH:MM:SS"
 
@@ -149,6 +150,8 @@ namespace LicenseTool
 		QString text;           // License::toString(result), or why it could not be loaded
 		QString licenseId;      // product key with dashes
 		QString matchedHash;    // record of this project with the same license id, if any
+		QString keyName;        // "offline key" or "server key": the key of this project the signature verified against ("" = none)
+		QString boundTo;        // first 12 characters of the hardware id the file is bound to ("" = not bound)
 	};
 	// Verifies a .lic text against the project's offline public key. hardwareId = the machine to
 	// check for; "" checks the file itself (its own binding is accepted). licenseId and matchedHash

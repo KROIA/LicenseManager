@@ -4,7 +4,10 @@
 #include "Dialogs.h"
 #include "LicenseDialogs.h"
 #include "CustomersPage.h"
+#include "DiagnosticsPage.h"
 #include "LicensesPage.h"
+#include "OverviewOps.h"
+#include "OverviewPage.h"
 #include "OnlineAdmin.h"
 #include "OnlineDialogs.h"
 #include "ServerAdmin.h"
@@ -46,6 +49,8 @@ namespace
 	{
 		ProjectDocument d = ProjectStore::newDocument("Sample App", true, true);   // keys are generated here; only public data is shown
 		d.serverUrl = "https://licenses.example.invalid";
+		d.lastBackup = QDateTime::currentDateTimeUtc().addDays(-43).toString("yyyy-MM-ddTHH:mm:ss");   // overdue: the project changed after it
+		d.changedAt = QDateTime::currentDateTimeUtc().toString("yyyy-MM-ddTHH:mm:ss");
 		auto prop = [&d](const char* key, const char* type, const char* def, const char* label, const char* desc, bool retired = false) {
 			Property p;
 			p.key = key;
@@ -228,6 +233,7 @@ int runScreenshots(const QString& folderArg)
 	window.resize(kWindowSize);
 	const ProjectDocument sample = sampleDocument();
 	window.online()->setCanned(cannedSnapshot(sample), "Cloudflare: dev@example.invalid");   // no server call is made in this mode
+	window.online()->setCannedConnection({true, true, "The server answered 404 unknown_license, as a working license server does. Round trip 143 ms.", "2026-12-10T09:50:00"});
 	window.online()->setCannedStatus(QJsonObject{{"ok", true}, {"loggedIn", true}, {"account", "dev@example.invalid"}, {"instanceConfig", true},
 												 {"databaseId", "00000000-0000-4000-8000-000000000000"}, {"lastDeployment", "2026-12-08T14:02:11Z"}});
 	window.session().create(projectPath, sample, password);
@@ -266,12 +272,20 @@ int runScreenshots(const QString& folderArg)
 		for (int p = 0; p < ToolWindow::PageCount; ++p)
 		{
 			window.showPage(p);
-			window.resize(kWindowSize);
+			window.resize(p == ToolWindow::Overview ? QSize(kWindowSize.width(), 1150) : kWindowSize);   // the overview scrolls: show all of it
+			if (p == ToolWindow::Diagnostics)
+				window.diagnosticsPage()->lookup(sha("SAMPLEFULL00000000000000").left(10));
 			if (p == ToolWindow::Server)
 				window.serverPage()->showSample({"Deploying sample-app...", "Uploading the Worker script", "Applying the database schema", "Setting the secrets (values are never printed)",
 												 "Deployed Version ID: 00000000-0000-4000-8000-000000000001"},
 												"Connection test: the server answered 404 unknown_license, as a working license server does. Round trip 143 ms.", false);
 			ok &= save(window, folder, "main-" + pageNames.at(p) + suffix, out);
+			if (p == ToolWindow::Overview)
+			{
+				window.overviewPage()->setExpiryWindow(90);
+				ok &= save(window, folder, "main-overview-expiry90" + suffix, out);
+				window.overviewPage()->setExpiryWindow(30);
+			}
 			if (p == ToolWindow::Properties)
 			{
 				window.propertiesPage()->showTemplates(true);
@@ -283,6 +297,10 @@ int runScreenshots(const QString& folderArg)
 			NewLicenseDialog nl(window.session().document(), window.session().document().customers.value(1).id, "Pro, 1 year");
 			nl.resize(nl.sizeHint().expandedTo(QSize(640, 0)));
 			ok &= save(nl, folder, "new-license" + suffix, out);
+			NewLicenseDialog dev(window.session().document(), window.session().document().customers.value(0).id, QString());
+			dev.prefillDeveloper(syntheticRequest(), developerValues(window.session().document()));
+			dev.resize(dev.sizeHint().expandedTo(QSize(640, 0)));
+			ok &= save(dev, folder, "developer-license" + suffix, out);
 			NewLicenseDialog nlOnline(window.session().document(), window.session().document().customers.value(0).id, "Team, 5 seats");
 			nlOnline.resize(nlOnline.sizeHint().expandedTo(QSize(640, 0)));
 			ok &= save(nlOnline, folder, "new-license-online" + suffix, out);

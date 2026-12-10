@@ -35,6 +35,5 @@ private:
 	QLabel *m_login, *m_instance, *m_config, *m_database, *m_deployment, *m_url, *m_deployed, *m_settings, *m_folder, *m_result, *m_modeNote;
 	QPushButton *m_cancelBtn, *m_refreshBtn, *m_loginBtn, *m_setupBtn, *m_settingsBtn, *m_deleteBtn, *m_testBtn, *m_dashBtn;
 	QPlainTextEdit* m_log;
-	bool m_testRunning = false;
-	int m_epoch = 0;   // bumped when the project changes: a connection test of the old project is dropped
+	int m_epoch = 0;
 };

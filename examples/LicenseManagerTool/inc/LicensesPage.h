@@ -30,6 +30,12 @@ public:
 	// Opens the "New license" dialog (customer and template may be empty).
 	void newLicense(const QString& customerId, const QString& templateName);
 	void focusFilter();
+	// "Extend" of the expiry list: online = the validity dialog of the server, offline = re-issue with a new end.
+	void extendLicense(const QString& hash);
+	// Shows the licenses of one link state (LicenseTool::LinkState as int), all kinds.
+	void showLink(int link);
+	// "Developer license for this PC": an offline license bound to this machine (customer "Developer").
+	void developerLicense();
 	// Remembered folder for the file dialogs (may stay unset).
 	void setPreferences(Preferences* prefs) { m_prefs = prefs; }
 	// The link to the server scripts; without it the page shows no online function.
@@ -56,7 +62,7 @@ private:
 	void showDetail();
 	void checkFile();
 	void saveFile(const QString& hash);
-	void reissue(const QString& hash);
+	void reissue(const QString& hash, const QString& suggested = QString());
 	void assign(const QString& hash);
 	bool pickCustomer(const QString& current, QString& out);
 	void deleteRecord(const QString& hash);
@@ -72,6 +78,8 @@ private:
 	void showOnlineDetail(const Row& row);
 	void newOnlineLicense(const LicenseTool::OnlineIssue& issue);
 	void updateBusy();
+	bool busyRefused();
+	bool unchangedAfterDialog(const LicenseTool::ServerLicense& before);
 	void updateReadAt();
 	void showNotice(const QString& text, bool error);
 	bool failed(const LicenseTool::ScriptResult& result);
@@ -81,7 +89,7 @@ private:
 	bool typedConfirm(const QString& title, const QString& text, const QString& word);
 	void blockLicense(const QString& hash, bool block);
 	void changeSeats(const QString& hash);
-	void changeValidity(const QString& hash);
+	void changeValidity(const QString& hash, const QString& suggestedUntil = QString());
 	void changePropertiesDialog(const QString& hash);
 	void applyPropertyToAll();
 	void freeSeat(const QString& hash, const QString& hardwareId);
@@ -93,7 +101,7 @@ private:
 	OnlineAdmin* m_online = nullptr;
 	QLineEdit* m_filter;
 	QComboBox *m_kind, *m_state, *m_link;
-	QPushButton *m_new, *m_check, *m_refresh, *m_logToggle;
+	QPushButton *m_new, *m_dev, *m_check, *m_refresh, *m_logToggle;
 	QTableWidget* m_table;
 	QLabel *m_count, *m_readAt, *m_notice;
 	QPlainTextEdit* m_log;
@@ -102,4 +110,5 @@ private:
 	QString m_selected;
 	bool m_reveal = false;
 	bool m_autoTried = false;
+	bool m_showMissing = false;   // selectLicense was asked for a license that does not exist
 };

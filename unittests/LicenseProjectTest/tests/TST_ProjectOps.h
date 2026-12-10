@@ -949,6 +949,22 @@ private:
 		LicenseTool::FileCheck junk = LicenseTool::checkLicenseFile(d, "hello");
 		TEST_ASSERT(!junk.loaded && !junk.text.isEmpty());
 		TEST_ASSERT(!LicenseTool::checkLicenseFile(d, QString(2 * 1024 * 1024, 'x')).loaded);
+		// a cached lease is signed by the server key of the project
+		Doc withServer = d;
+		withServer.serverKey.privatePem = QString::fromStdString(L::generatePrivateKey());
+		withServer.serverKey.publicPem = QString::fromStdString(L::getPublicKeyFromPrivateKey(withServer.serverKey.privatePem.toStdString()));
+		L lease;
+		lease.setLicenseId(L::generateLicenseId());
+		lease.setHardwareId(hwId());
+		lease.setValidUntil("2999-12-31");
+		lease.setNonce("0123456789abcdef");
+		TEST_ASSERT(lease.signLicense(withServer.serverKey.privatePem.toStdString()));
+		LicenseTool::FileCheck lc = LicenseTool::checkLicenseFile(withServer, QString::fromStdString(lease.saveToString()));
+		TEST_ASSERT(lc.loaded && lc.keyName == "server key" && lc.boundTo == QString::fromStdString(hwId()).left(12));
+		TEST_ASSERT(lc.result == VR::valid);
+		TEST_ASSERT(LicenseTool::checkLicenseFile(withServer, QString::fromStdString(lease.saveToString()), QString(64, 'f')).result == VR::wrongMachine);
+		TEST_ASSERT(LicenseTool::checkLicenseFile(d, QString::fromStdString(lease.saveToString())).result == VR::invalidSignature);   // a project without that server key
+		TEST_ASSERT(ok.keyName == "offline key");
 		// a project without a key cannot verify anything
 		Doc keyless = d;
 		keyless.offlineKey = LicenseTool::KeyPair();

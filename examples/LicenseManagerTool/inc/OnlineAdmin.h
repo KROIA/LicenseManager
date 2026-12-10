@@ -57,6 +57,7 @@ public:
 	void acceptStatus(const LicenseTool::ScriptResult& r);
 	// The last successful status document ({} when none).
 	QJsonObject statusDoc() const { return m_statusDoc; }
+	bool statusKnown() const { return !m_statusDoc.isEmpty(); }
 	bool statusRunning() const { return m_statusRunning; }
 	// A login or a status read runs and can be stopped (set up and delete cannot).
 	bool cancelable() const { return (m_busy && !m_nonCancelable) || m_statusRunning; }
@@ -65,6 +66,18 @@ public:
 	void forgetServer();
 	// Screenshot mode: a status document for the panel.
 	void setCannedStatus(const QJsonObject& doc) { m_statusDoc = doc; }
+	// The connection test (spec 10): the one implementation of the Server page, the overview and the diagnostics. One
+	// request in a thread of its own; the result belongs to the project that was open when it started.
+	struct ConnectionRecord
+	{
+		bool done = false, ok = false;
+		QString text;   // what the test found
+		QString at;     // UTC time of the answer
+	};
+	bool startConnectionTest(QWidget* parent);
+	bool connectionTestRunning() const { return m_testRunning; }
+	ConnectionRecord lastConnectionTest() const { return m_lastTest; }
+	void setCannedConnection(const ConnectionRecord& r) { m_lastTest = r; }
 	// Runs a call; done() gets every result, also failures. False when nothing was started (busy, refused, not ready).
 	bool run(QWidget* parent, const LicenseTool::OnlineCall& call, Done done);
 
@@ -74,6 +87,7 @@ signals:
 	void snapshotChanged();
 	void logChanged();
 	void notice(const QString& text, bool error);
+	void connectionTestChanged();
 	void progress(const QString& line);   // stderr of the running login / set up / delete job
 
 private:
@@ -91,4 +105,6 @@ private:
 	bool m_hasSnapshot = false, m_busy = false, m_canned = false, m_loggedIn = false, m_statusRunning = false;
 	QString m_statusText, m_statusDetail, m_log;
 	QJsonObject m_statusDoc;
+	ConnectionRecord m_lastTest;
+	bool m_testRunning = false;
 };
