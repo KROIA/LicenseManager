@@ -46,6 +46,7 @@ public:
 		ADD_TEST(TST_ServerAdmin::extractAndTamper);
 		ADD_TEST(TST_ServerAdmin::toolsMissing);
 		ADD_TEST(TST_ServerAdmin::runInstallCommand);
+		ADD_TEST(TST_ServerAdmin::realNpmInstall);
 		ADD_TEST(TST_ServerAdmin::nodeResolutionOrder);
 		ADD_TEST(TST_ServerAdmin::commandLineLimit);
 		ADD_TEST(TST_ServerAdmin::buildersMatchTheScript);
@@ -511,6 +512,37 @@ else out({ ok: true, name, url: 'https://' + name + '.fake.workers.dev', databas
 		Result fail = runInstallSync(a);
 		TEST_ASSERT(!fail.ok() && fail.message.contains("exit code 3"));
 #endif
+	}
+
+	// The real bundled node + npm (LM_REAL_NODE_DIR = folder with node.exe and npm.cmd; LM_REAL_SERVER_DIR = server/cloudflare
+	// with package.json and package-lock.json). Needs the network. Runs the install twice: fresh and over a complete node_modules.
+	TEST_FUNCTION(realNpmInstall)
+	{
+		TEST_START;
+		const QString nodeDir = qEnvironmentVariable("LM_REAL_NODE_DIR");
+		const QString src = qEnvironmentVariable("LM_REAL_SERVER_DIR");
+		if (nodeDir.isEmpty() || src.isEmpty())
+		{
+			std::cout << "TST_ServerAdmin::realNpmInstall SKIPPED (set LM_REAL_NODE_DIR and LM_REAL_SERVER_DIR)\n";
+			return;
+		}
+		QTemporaryDir t;
+		const QString root = t.path() + "/server";
+		QDir().mkpath(root + "/scripts");
+		for (const char* f : { "package.json", "package-lock.json", "scripts/license.mjs", "scripts/setup.mjs" })
+			QFile::copy(src + "/" + f, root + "/" + f);
+		SA a;
+		a.setScriptsRoot(root);
+		a.setNodePath(nodeDir + "/node.exe");
+		QStringList lines;
+		QObject::connect(&a, &SA::progress, &a, [&](quint64, const QString& l) { lines << l; });
+		for (int round = 0; round < 2; ++round)
+		{
+			Result r = runInstallSync(a);
+			std::cout << "round " << round << " error=" << serverErrorName(r.error).toStdString() << " message=" << r.message.toStdString() << "\n";
+			TEST_ASSERT_M(r.ok(), r.message.toStdString());
+			TEST_ASSERT(SA::toolsReady(root));
+		}
 	}
 
 	TEST_FUNCTION(nodeResolutionOrder)

@@ -5,6 +5,7 @@
 | Tag | Change |
 |---:|---|
 | ![bugfix] | Cloudflare tools install: npm 11 no longer warns about the esbuild/workerd install scripts (allowed by name in package.json), and the tool only counts the tools as installed when wrangler actually runs (LM-46). |
+| ![bugfix] | A failed Cloudflare tools install always ends with an 'Installation failed: ...' line in the Server page log, and the error popup opens in front of the tool window (LM-46). |
 
 [feature]:     https://img.shields.io/badge/feature-10b981?style=flat-square
 [improvement]: https://img.shields.io/badge/improvement-0ea5e9?style=flat-square

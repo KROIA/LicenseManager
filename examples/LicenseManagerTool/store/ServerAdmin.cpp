@@ -404,13 +404,24 @@ namespace LicenseTool
 #ifdef Q_OS_WIN
 		p.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* a) { a->flags |= CREATE_NO_WINDOW; });
 #endif
+		QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+		env.remove("NODE_OPTIONS");   // same environment as the jobs
+		env.remove("NODE_PATH");
+		p.setProcessEnvironment(env);
 		p.start(node, { root + "/node_modules/wrangler/bin/wrangler.js", "--version" });
-		const bool ok = p.waitForFinished(60000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
+		p.closeWriteChannel();
+		const bool finished = p.waitForFinished(60000);
+		const bool ok = finished && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
 		if (!ok)
 		{
 			p.kill();
 			if (output)
-				*output = QString::fromUtf8(p.readAll()).trimmed().left(500);
+			{
+				// never empty: an empty reason made the failure of the install impossible to diagnose
+				const QString text = QString::fromUtf8(p.readAll()).trimmed().left(500);
+				*output = !text.isEmpty() ? text : !finished ? QString("no answer within 60 seconds (%1)").arg(p.errorString())
+														 : QString("exit code %1").arg(p.exitCode());
+			}
 		}
 		return ok;
 	}

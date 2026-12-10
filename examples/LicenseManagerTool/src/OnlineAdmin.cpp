@@ -14,7 +14,9 @@
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QTemporaryDir>
+#include <QApplication>
 #include <QGuiApplication>
+#include <QPointer>
 #include <QMessageBox>
 #include <QThread>
 #include <memory>
@@ -162,15 +164,17 @@ void OnlineAdmin::offerInstall(QWidget* parent)
 	if (QFileInfo::exists(m_admin.effectiveRoot() + "/node_modules/wrangler/bin/wrangler.js"))
 		emit progress("The installed Cloudflare tools do not match package-lock.json (tool update): reinstalling them.");
 	emit progress("Installing the Cloudflare tools (npm ci --omit=dev). This can take a few minutes.");
-	track(m_admin.runInstall(), nullptr, [this](const ScriptResult& r) {
+	QPointer<QWidget> owner(parent);
+	track(m_admin.runInstall(), nullptr, [this, owner](const ScriptResult& r) {
 		if (r.ok())
 			checkStatus(nullptr, false);
 		else
 		{
 			m_statusText = "Cloudflare: tools missing";
 			emit statusChanged();
+			emit progress("Installation failed: " + friendlyMessage(r));   // the log must never end silently
 			if (r.error != ServerError::canceled)
-				PageUtil::messagePlain(nullptr, QMessageBox::Warning, "Installation failed", friendlyMessage(r) + "\n\nThe log on the Server page shows the output of npm.");
+				PageUtil::messagePlain(owner ? owner.data() : QApplication::activeWindow(), QMessageBox::Warning, "Installation failed", friendlyMessage(r) + "\n\nThe log on the Server page shows the output of npm.");
 		}
 	});
 }
