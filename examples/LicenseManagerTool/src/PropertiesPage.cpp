@@ -15,6 +15,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegularExpressionValidator>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QTabWidget>
@@ -262,6 +263,22 @@ void PropertiesPage::showProperty()
 	form->addRow("Label", label_);
 	form->addRow("Description", desc);
 	form->addRow("Retired", retired);
+	// typing can only produce the key rule of ProjectModel (^[a-z][a-z0-9_.]{0,39}$); "lm." is still checked on save
+	key->setValidator(new QRegularExpressionValidator(QRegularExpression("[a-z][a-z0-9_.]{0,39}"), key));
+	auto tip = [form](QWidget* field, const QString& text) {
+		field->setToolTip(text);
+		if (QWidget* l = form->labelForField(field))
+			l->setToolTip(text);
+	};
+	tip(key, "Name of the value in the license file and in the generated code (accessor name). "
+			 "Lowercase letters, digits, _ and ., starts with a letter, at most 40 characters. Locked once the project has licenses.");
+	tip(type, "Kind of value: bool (on/off switch), int (whole number, e.g. a limit) or text. Locked once the project has licenses.");
+	tip(defBool, "Value a license gets for this property when nothing else is set; also the fallback in the generated code.");
+	tip(defText, "Value a license gets for this property when nothing else is set; also the fallback in the generated code.");
+	tip(label_, "Readable name shown in the license editors and as comment in the generated code. "
+				"Not stored in licenses; can be changed at any time. Empty = the key is shown.");
+	tip(desc, "Your own note about the property. Only kept in the project file.");
+	tip(retired, "Hides the property in the license editors. Existing licenses keep their value.");
 	v->addLayout(form);
 	if (locked)
 		v->addWidget(label("Key and type are locked: the project has licenses." +

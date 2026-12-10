@@ -7,6 +7,12 @@
 | ![bugfix] | Cloudflare tools install: npm 11 no longer warns about the esbuild/workerd install scripts (allowed by name in package.json), and the tool only counts the tools as installed when wrangler actually runs (LM-46). |
 | ![bugfix] | A failed Cloudflare tools install always ends with an 'Installation failed: ...' line in the Server page log, and the error popup opens in front of the tool window (LM-46). |
 
+## UI / UX
+
+| Tag | Change |
+|---:|---|
+| ![improvement] | Property editor: the Key field only accepts the allowed characters (a-z, 0-9, _ and ., starting with a letter), and every field has a tooltip that explains what it is for (LM-48). |
+
 [feature]:     https://img.shields.io/badge/feature-10b981?style=flat-square
 [improvement]: https://img.shields.io/badge/improvement-0ea5e9?style=flat-square
 [bugfix]:      https://img.shields.io/badge/bugfix-e11d48?style=flat-square
