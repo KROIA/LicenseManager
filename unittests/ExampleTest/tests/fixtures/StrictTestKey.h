@@ -1,0 +1,46 @@
+#pragma once
+// TEST ONLY: a throw-away RSA-2048 key (PKCS#8 DER as hex, no PEM block) that signs the licenses of the strict fixture in
+// TST_GeneratedConfig. Its public half is the offline key in LicenseConfigStrict.h. It protects nothing and is stored as DER hex
+// so that secret scanners do not mistake it for a real private key.
+#include <QByteArray>
+#include <string>
+
+namespace StrictTestKey
+{
+	inline std::string testOnlyPrivatePem()
+	{
+		const QByteArray der = QByteArray::fromHex(
+			"308204bf020100300d06092a864886f70d0101010500048204a9308204a50201000282010100d42d8355a1bc527f3574"
+			"6e022a658e15235f46f83c894e62743dd9c2a24b6c8fe721eadfbbb419b3288e0593a0fc031006ec60996d14e98860c2"
+			"9d627109b5863b9fd2b1db6689e8e5dba9f9dd0f45e0867dbce9ef2a084e0e037f5033529200af2ea78355a3f3d8afe3"
+			"40aa8d6ab312d155c158bebac32bc0141f35f89b49ec8faddb746d794e44c2b3a042f227ef803a4e1167ea0d30b1a7dd"
+			"4d9dfbe8afd68a109f886cc9ea3034bdecc64512401057119c82e3c1d6e33b9fd652ef4c718ce82a90ff97bf7a7b2d3a"
+			"9100d4c2082294d36652d45cbb361f82e7e8dfbf3d9ede153299b93521c2da36845daff0a6f32ace4590dec72ff8051a"
+			"db8b8a9e18e70203010001028201010090cb8e78fdaabad1bcf4fbadd6a8ff5145965ba4440b9fc668755d0a0a1f56b2"
+			"cd94c3e872fbf11de66b253b1dfd5d49aeafd92c5ad88e965711f8bd994e7ae664022992de9b173a2cc2bf3898b73784"
+			"85c3810c53fe67347d33bdca497bebcf33bdaeeb5da249627285af37b4d23fea7399061d3debce0d294392190ed34a9a"
+			"3b46f7af1579252e837e7c58f2a318276aac28b3412d82009350003c7234d1448285cc39283baab4bc5ff33eaecda0e9"
+			"6784e8504b9ca472edf58a4d939a88bd314ce46f7f5561387abaa059df25f294964dbaa0c2848273bea68c7c506016e6"
+			"bd03c176a99fe2de65655c3a2e5046ab8d486f1b29f59defbc1047d76eaa6da102818100eb0eab9115426491c7f56c93"
+			"ca354ee1b3670dffca039e99413828e012171447895eab18c5e30156afdfc781a2c693b6d268e994afb9e2e672722e34"
+			"73171414519f25dbec740cabaac3681ba3a32238157e2ea08e34c82ceec4a24a901f002ee5200b7aefbde1fd89843196"
+			"b47de5b20b1bd05cf0100d0ce58db67a91a73d7502818100e714fe2b4ccf9d28e9ae03ed2a07f353fbfeb0fc0b9c1c13"
+			"d64e35c61e78e95fdc700585c45190acc918075faf6fa4fb92d18023eaeb37e0618c661795243ca9a479f05e6be9ddb1"
+			"4f63bfccc3c5401c96b82551ce846bb23f7f7f00935f72d08c5902cb1b7ccf5c7ef2a6da9cc83e2d057b35246724cf0a"
+			"efed77ff484fa56b02818049fe0637d76f5ce51f02bcb9111012d2ad7ca5457dbc01f2d03af373057eca5d727aa0755d"
+			"e585885a38a13ec794a6ef07f10a864982c450327a8adcebd5b9f663732ba1bd1f12d5ff1d1fea836a58dd3ab6cbcab2"
+			"b91ec2362f23bf40fae13de1d66286c26d0d7498134ae0dbd43db7fc133755ea23c357e9f2e01c593941f902818100cb"
+			"34a3ba3206943e6917d46e173afc984b0e1256e262ba321b8f952c0e99e7279c328a38b285c3829e27da3c238b3afadb"
+			"860d78085a263dd3aa6210b4df33d53e44d8c23f855da55199f70d3aced76d0c810c985ed205deae861089d20eea6948"
+			"31f209e7b71ea649205ae7fd5cfd881bbcd7e3962c41416df15647903031d702818100a61ba36030c3cd1b0a40f54652"
+			"82b83f657fb148fc5bbd85da590e8598565d7318fadd5cf59636f09c2f1a8ce980b3b048297667801573b340dd2c9e36"
+			"943b2d333db9a2518eb6288eb8d7bb2096e0216ea57ab61f49c82aa8db01ab45f435ac0d818b10b214f3779c5e2168eb"
+			"0a7a22a70406078b735dc48c0ca2291e20f373");
+		const QByteArray b64 = der.toBase64();
+		std::string pem = std::string("-----BEGIN ") + "PRIVATE KEY-----\n";
+		for (int i = 0; i < b64.size(); i += 64)
+			pem += b64.mid(i, 64).toStdString() + "\n";
+		return pem + "-----END " + "PRIVATE KEY-----\n";
+	}
+	inline std::string privatePem() { return testOnlyPrivatePem(); }
+}

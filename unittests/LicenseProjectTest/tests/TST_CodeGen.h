@@ -36,7 +36,9 @@ public:
 		ADD_TEST(TST_CodeGen::clashes);
 		ADD_TEST(TST_CodeGen::problems);
 		ADD_TEST(TST_CodeGen::usageExample);
+		ADD_TEST(TST_CodeGen::profiles);
 		ADD_TEST(TST_CodeGen::referenceFile);
+		ADD_TEST(TST_CodeGen::referenceFileStrict);
 	}
 
 private:
@@ -102,6 +104,35 @@ private:
 		d.licenses.last().licenseId = licenseIdMarker();
 		d.licenses.last().hash = QString(64, 'a');
 		return d;
+	}
+
+	// Everything required; the offline public key belongs to the throw-away private key of ExampleTest/tests/fixtures/StrictTestKey.h.
+	static PD strictDocument()
+	{
+		PD d = sampleDocument();
+		d.name = "Strict App";
+		d.codegenNamespace = "AppLicenseStrict";
+		d.hardwareSalt = "strict-app";
+		d.checks.time = "required";
+		d.checks.binding = "required";
+		d.checks.tpmKey = "required";
+		d.checks.clock = true;
+		d.offlineKey.publicPem =
+"-----BEGIN PUBLIC KEY-----\n"
+				"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1C2DVaG8Un81dG4CKmWO\n"
+				"FSNfRvg8iU5idD3ZwqJLbI/nIerfu7QZsyiOBZOg/AMQBuxgmW0U6Yhgwp1icQm1\n"
+				"hjuf0rHbZono5dup+d0PReCGfbzp7yoITg4Df1AzUpIAry6ng1Wj89iv40CqjWqz\n"
+				"EtFVwVi+usMrwBQfNfibSeyPrdt0bXlORMKzoELyJ++AOk4RZ+oNMLGn3U2d++iv\n"
+				"1ooQn4hsyeowNL3sxkUSQBBXEZyC48HW4zuf1lLvTHGM6CqQ/5e/enstOpEA1MII\n"
+				"IpTTZlLUXLs2H4Ln6N+/PZ7eFTKZuTUhwto2hF2v8KbzKs5FkN7HL/gFGtuLip4Y\n"
+				"5wIDAQAB\n"
+				"-----END PUBLIC KEY-----\n";
+		return d;
+	}
+
+	static QString strictHeaderPath()
+	{
+		return QFileInfo(__FILE__).dir().filePath("../../ExampleTest/tests/fixtures/LicenseConfigStrict.h");
 	}
 
 	static QString headerPath()
@@ -357,31 +388,130 @@ private:
 		d.codegenFileName = "My.h";
 		d.codegenNamespace = "Lic";
 		const QString u = LicenseTool::generateUsageExample(d);
-		TEST_ASSERT(u.contains("#include \"My.h\"") && u.contains("Lic::offlinePublicKey()") && u.contains("Lic::makeServerConfig("));
+		TEST_ASSERT(u.contains("#include \"My.h\"") && u.contains("Lic::checkLicenseFile(") && u.contains("Lic::checkOnline(") && u.contains("Lic::deriveSecret(") && u.contains("Lic::makeLicenseRequest()"));
 		TEST_ASSERT(u.contains("Lic::editionPro(license)"));
 		TEST_ASSERT(!u.contains("oldFeature"));
+	}
+
+	static void compareWithFixture(const QString& path, const QString& generated, bool& ok)
+	{
+		ok = false;
+		if (qEnvironmentVariableIsSet("LICENSETOOL_REGENERATE_FIXTURE"))
+		{
+			QFile out(path);
+			if (out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+				out.write(generated.toUtf8());
+			return;   // ok stays false: the run fails once, run again without the variable
+		}
+		QFile in(path);
+		if (!in.open(QIODevice::ReadOnly))
+			return;
+		QString expected = QString::fromUtf8(in.readAll());
+		expected.replace("\r\n", "\n");   // git may check out CRLF
+		ok = expected == generated;
 	}
 
 	TEST_FUNCTION(referenceFile)
 	{
 		TEST_START;
-		const QString generated = LicenseTool::generateLicenseConfig(sampleDocument());
-		if (qEnvironmentVariableIsSet("LICENSETOOL_REGENERATE_FIXTURE"))
-		{
-			QFile out(headerPath());
-			TEST_ASSERT(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
-			out.write(generated.toUtf8());
-			out.close();
-			TEST_MESSAGE("fixture rewritten; run again without LICENSETOOL_REGENERATE_FIXTURE");
-			TEST_ASSERT(false);
-		}
-		QFile in(headerPath());
-		TEST_MESSAGE("cannot read " + headerPath().toStdString());
-		TEST_ASSERT(in.open(QIODevice::ReadOnly));
-		QString expected = QString::fromUtf8(in.readAll());
-		expected.replace("\r\n", "\n");   // git may check out CRLF
-		TEST_MESSAGE("fixture differs from the generator output; regenerate: see the comment at the top of TST_CodeGen.h");
-		TEST_ASSERT(expected == generated);
+		bool ok = false;
+		compareWithFixture(headerPath(), LicenseTool::generateLicenseConfig(sampleDocument()), ok);
+		TEST_MESSAGE("fixture missing or differs from the generator output; regenerate: see the comment at the top of TST_CodeGen.h (" + headerPath().toStdString() + ")");
+		TEST_ASSERT(ok);
+	}
+
+	TEST_FUNCTION(referenceFileStrict)
+	{
+		TEST_START;
+		bool ok = false;
+		compareWithFixture(strictHeaderPath(), LicenseTool::generateLicenseConfig(strictDocument()), ok);
+		TEST_MESSAGE("strict fixture missing or differs from the generator output; regenerate: see the comment at the top of TST_CodeGen.h (" + strictHeaderPath().toStdString() + ")");
+		TEST_ASSERT(ok);
+	}
+
+	TEST_FUNCTION(profiles)
+	{
+		TEST_START;
+		using LicenseTool::generateLicenseConfig;
+		// Default profile: today's behaviour plus the always-present helpers.
+		PD d = sampleDocument();
+		QString t = generateLicenseConfig(d);
+		for (const char* has : {"makeMachineId()", "makeMachineKey()", "makeLicenseRequest()", "makeClockState(", "checkLicenseFile(", "checkOnline(", "deriveSecret(",
+								"onlineComponents", "makeServerConfig("})
+			TEST_ASSERT_M(t.contains(has), has);
+		TEST_ASSERT(t.contains("makeLicenseRequest(hardwareComponents") && !t.contains("makeLicenseRequestTpm"));
+		TEST_ASSERT(!t.contains("registryPath") && !t.contains("useTpmClock") && !t.contains("isNodeLocked") && !t.contains("getValidUntil") && !t.contains("getTpmPolicy"));
+		TEST_ASSERT(t.contains("license.check(offlinePublicKey(), makeMachineId(), makeClockState(clockStatePath))"));
+
+		// binding off: no machine functions, empty hardware id
+		d.checks.binding = "off";
+		t = generateLicenseConfig(d);
+		TEST_ASSERT(!t.contains("makeMachineId") && !t.contains("makeMachineKey") && !t.contains("makeLicenseRequest") && !t.contains("deriveSecret"));
+		TEST_ASSERT(t.contains("license.check(offlinePublicKey(), std::string(), makeClockState(clockStatePath))"));
+		TEST_ASSERT(!LicenseTool::generateUsageExample(d).contains("makeLicenseRequest"));
+
+		// clock off: no clock state, the 3 argument check, the online config has an empty ClockState
+		d = sampleDocument();
+		d.checks.clock = false;
+		t = generateLicenseConfig(d);
+		TEST_ASSERT(!t.contains("makeClockState") && t.contains("license.check(offlinePublicKey(), makeMachineId())"));
+		TEST_ASSERT(t.contains("checkLicenseFile(const std::string& path, LicenseManager::License& license)"));
+
+		// clock options
+		d = sampleDocument();
+		d.checks.clockRegistry = true;
+		d.checks.tpmClock = true;
+		d.hardwareSalt = "My App/1";
+		t = generateLicenseConfig(d);
+		TEST_ASSERT(t.contains("state.registryPath = \"Software\\\\LicenseManager\\\\My_App_1\";") && t.contains("state.useTpmClock = true;"));
+
+		// TPM key: request with TPM key; required minimums
+		d = sampleDocument();
+		d.checks.tpmKey = "preferred";
+		t = generateLicenseConfig(d);
+		TEST_ASSERT(t.contains("makeLicenseRequestTpm(hardwareComponents") && !t.contains("getTpmPolicy"));
+		d.checks.tpmKey = "required";
+		d.checks.time = "required";
+		d.checks.binding = "required";
+		t = generateLicenseConfig(d);
+		TEST_ASSERT(t.contains("isNodeLocked") && t.contains("getValidUntil") && t.contains("TpmPolicy::required"));
+		TEST_ASSERT(t.contains("wrongMachine") && t.contains("malformed") && t.contains("tpmRequired"));
+
+		// own mask for the online identity; modes
+		d = sampleDocument();
+		d.checks.onlineComponents = 5;
+		t = generateLicenseConfig(d);
+		TEST_ASSERT(t.contains("onlineComponents = 0x00000005u;") && t.contains("generate(onlineComponents, hardwareSalt())"));
+		d = sampleDocument();
+		TEST_ASSERT(generateLicenseConfig(d).contains("onlineComponents = 0x00000007u;"));
+		d.onlineMode = false;
+		t = generateLicenseConfig(d);
+		TEST_ASSERT(!t.contains("onlineComponents") && !t.contains("checkOnline") && !t.contains("makeServerConfig") && t.contains("checkLicenseFile("));
+		d = sampleDocument();
+		d.offlineMode = false;
+		t = generateLicenseConfig(d);
+		TEST_ASSERT(!t.contains("checkLicenseFile") && t.contains("checkOnline(") && t.contains("deriveSecret(") && !t.contains("offlinePublicKey"));
+
+		// problems
+		d = sampleDocument();
+		d.hardwareComponents = 0;
+		d.checks.onlineComponents = 0;
+		QStringList p = LicenseTool::codegenProblems(d);
+		TEST_ASSERT(p.size() == 2);
+		d.checks.binding = "off";
+		TEST_ASSERT(LicenseTool::codegenProblems(d).size() == 1);   // online still has no mask
+		d.checks.onlineComponents = 3;
+		TEST_ASSERT(LicenseTool::codegenProblems(d).isEmpty());
+		d.checks.tpmKey = "preferred";
+		TEST_ASSERT(LicenseTool::codegenProblems(d).size() == 1);   // TPM key without binding
+		d = sampleDocument();
+		d.checks.clock = false;
+		d.checks.tpmClock = true;
+		TEST_ASSERT(LicenseTool::codegenProblems(d).size() == 1);
+
+		// property names must not take a generated name
+		for (const char* key : {"check.online", "derive.secret", "make.machine.id", "make.machine.key", "make.clock.state", "check.license.file", "online.components"})
+			TEST_ASSERT_M(!LicenseTool::propertyNameClash(sampleDocument(), key).isEmpty(), key);
 	}
 };
 

@@ -232,7 +232,9 @@ namespace LicenseTool
 	{
 		const std::uint32_t components = doc.hardwareComponents != 0 ? static_cast<std::uint32_t>(doc.hardwareComponents)
 																	: static_cast<std::uint32_t>(LicenseManager::HardwareId::Default);
-		return QString::fromStdString(LicenseManager::HardwareId::makeLicenseRequest(components, doc.hardwareSalt.toStdString()));
+		const std::string salt = doc.hardwareSalt.toStdString();
+		return QString::fromStdString(doc.checks.tpmKey != "off" ? LicenseManager::HardwareId::makeLicenseRequestTpm(components, salt)
+																  : LicenseManager::HardwareId::makeLicenseRequest(components, salt));
 	}
 
 	QMap<QString, QString> developerValues(const ProjectDocument& doc)

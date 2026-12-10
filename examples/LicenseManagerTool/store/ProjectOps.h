@@ -110,6 +110,7 @@ namespace LicenseTool
 		QString error;
 		QString hash;        // key of the record in the document
 		QString fileText;    // the .lic file
+		QString note;        // something the user should know (e.g. issued without the TPM key although the profile prefers it)
 	};
 	// Builds, signs and stores a new offline license record. With a machine key in the request the
 	// application key is wrapped for it. Refused when the offline mode is off, when bind and

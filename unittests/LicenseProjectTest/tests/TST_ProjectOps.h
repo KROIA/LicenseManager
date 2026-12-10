@@ -5,6 +5,7 @@
 #include "ProjectOps.h"
 #include "ProjectStore.h"
 #include "fixtures/SampleProject.h"
+#include "TpmRequestCode.h"
 #include <QCryptographicHash>
 #include <QFile>
 #include <QTemporaryDir>
@@ -43,6 +44,7 @@ public:
 		ADD_TEST(TST_ProjectOps::argumentsMayAliasTheDocument);
 		ADD_TEST(TST_ProjectOps::bindRules);
 		ADD_TEST(TST_ProjectOps::checkProfileRules);
+		ADD_TEST(TST_ProjectOps::tpmIssuing);
 		ADD_TEST(TST_ProjectOps::endOfDay);
 		ADD_TEST(TST_ProjectOps::endInThePastIsRefused);
 		ADD_TEST(TST_ProjectOps::failedIssueUndoesTheAppKey);
@@ -1109,6 +1111,77 @@ private:
 		d.checks.binding = "optional";
 		d.checks.time = "required";
 		TEST_ASSERT(!LicenseTool::reissueOfflineLicense(d, first.hash).ok);
+	}
+
+	TEST_FUNCTION(tpmIssuing)
+	{
+		TEST_START;
+		const QString tpmRequest = QString::fromStdString(TpmRequestCode::make(HW::Default, salt()));
+		const QString plainRequest = QString::fromStdString(HW::makeLicenseRequest(HW::Default, salt()));
+		auto issueWith = [&](Doc& d, const QString& request) {
+			LicenseTool::OfflineIssue i;
+			i.bind = true;
+			i.requestText = request;
+			return LicenseTool::issueOfflineLicense(d, i);
+		};
+
+		// off: a TPM key in the request is ignored
+		Doc d = baseDoc();
+		d.hardwareComponents = HW::Default;
+		LicenseTool::IssueResult r = issueWith(d, tpmRequest);
+		L lic;
+		TEST_ASSERT(r.ok && lic.loadFromString(r.fileText.toStdString()));
+		TEST_ASSERT(lic.getTpmPolicy() == L::TpmPolicy::none && !lic.getWrappedKey().empty());
+
+		// preferred: TPM fields and the machine-wrapped key
+		d = baseDoc();
+		d.hardwareComponents = HW::Default;
+		d.checks.tpmKey = "preferred";
+		r = issueWith(d, tpmRequest);
+		TEST_ASSERT(r.ok && r.note.isEmpty() && lic.loadFromString(r.fileText.toStdString()));
+		TEST_ASSERT(lic.getTpmPolicy() == L::TpmPolicy::preferred && lic.getTpmKeyName() == "LMTest-request" && !lic.getWrappedKey().empty());
+		// preferred without a TPM key: issued without it and says so
+		r = issueWith(d, plainRequest);
+		TEST_ASSERT(r.ok && !r.note.isEmpty() && lic.loadFromString(r.fileText.toStdString()));
+		TEST_ASSERT(lic.getTpmPolicy() == L::TpmPolicy::none);
+
+		// required: policy set, no machine-wrapped key; an LMREQ1 is refused; a bare hardware id too
+		d = baseDoc();
+		d.hardwareComponents = HW::Default;
+		d.checks.tpmKey = "required";
+		const int before = d.licenses.size();
+		r = issueWith(d, tpmRequest);
+		TEST_ASSERT(r.ok && lic.loadFromString(r.fileText.toStdString()));
+		TEST_ASSERT(lic.getTpmPolicy() == L::TpmPolicy::required && lic.getWrappedKey().empty() && !lic.getTpmPublicKeyFingerprint().empty());
+		TEST_ASSERT(lic.isVerified(pubOf(d)));
+		r = issueWith(d, plainRequest);
+		TEST_ASSERT(!r.ok && r.error.contains("no TPM key"));
+		r = issueWith(d, QString::fromStdString(hwId()));
+		TEST_ASSERT(!r.ok && d.licenses.size() == before + 1);
+
+		// unbound licenses never get a TPM key (binding optional)
+		LicenseTool::OfflineIssue unbound;
+		d.checks.tpmKey = "preferred";
+		r = LicenseTool::issueOfflineLicense(d, unbound);
+		TEST_ASSERT(r.ok && lic.loadFromString(r.fileText.toStdString()) && lic.getTpmPolicy() == L::TpmPolicy::none);
+
+		// re-issue keeps the TPM fields; a profile that now requires the TPM refuses a license without it
+		Doc e = baseDoc();
+		e.hardwareComponents = HW::Default;
+		e.checks.tpmKey = "required";
+		LicenseTool::IssueResult first = issueWith(e, tpmRequest);
+		TEST_ASSERT(first.ok);
+		QThread::msleep(1100);
+		LicenseTool::IssueResult again = LicenseTool::reissueOfflineLicense(e, first.hash);
+		TEST_ASSERT(again.ok && lic.loadFromString(again.fileText.toStdString()));
+		TEST_ASSERT(lic.getTpmPolicy() == L::TpmPolicy::required && lic.getWrappedKey().empty());
+		Doc f = baseDoc();
+		f.hardwareComponents = HW::Default;
+		LicenseTool::IssueResult noTpm = issueWith(f, plainRequest);
+		TEST_ASSERT(noTpm.ok);
+		f.checks.tpmKey = "required";
+		again = LicenseTool::reissueOfflineLicense(f, noTpm.hash);
+		TEST_ASSERT(!again.ok && again.error.contains("request code"));
 	}
 };
 

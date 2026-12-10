@@ -3,6 +3,7 @@
 #include "UnitTest.h"
 #include "LicenseManager.h"
 #include "RequestInfo.h"
+#include "TpmRequestCode.h"
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QCryptographicHash>
@@ -52,6 +53,12 @@ private:
 		typo[10] = typo[10] == 'A' ? 'B' : 'A';
 		RequestInfo ty = LicenseTool::analyzeRequest(typo);
 		TEST_ASSERT(ty.kind == RequestInfo::typo && ty.text().contains("typo") && !ty.canIssue(true));
+		// TPM key: shown, and the key material never appears in the text.
+		TEST_ASSERT(r.text().contains("TPM key: no") && !r.hasTpmKey);
+		const std::string tpmCode = TpmRequestCode::make(LicenseManager::HardwareId::Default, "ri-test");
+		RequestInfo t = LicenseTool::analyzeRequest(QString::fromStdString(tpmCode));
+		TEST_ASSERT(t.kind == RequestInfo::boundWrapped && t.hasTpmKey && t.canIssue(true) && t.text().contains("TPM key: yes"));
+		TEST_ASSERT(!t.text().contains(QString::fromStdString(TpmRequestCode::b64url(TpmRequestCode::testKeyDer()).substr(0, 40))));
 		// The machine key parsed from a request made on this machine never appears either.
 		const std::string real = LicenseManager::HardwareId::makeLicenseRequest();
 		if (!real.empty())

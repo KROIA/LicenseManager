@@ -515,6 +515,8 @@ void LicensesPage::developerLicense()
 			if (r.ok)
 			{
 				issuedHash = r.hash;
+				if (!r.note.isEmpty())
+					QMessageBox::information(this, "License created", r.note);
 				break;
 			}
 			QMessageBox::warning(this, "License not created", r.error);
@@ -563,6 +565,8 @@ void LicensesPage::newLicense(const QString& customerId, const QString& template
 		{
 			selectLicense(r.hash);
 			m_session->markChanged();
+			if (!r.note.isEmpty())
+				QMessageBox::information(this, "License created", r.note);
 			return;
 		}
 		QMessageBox::warning(this, "License not created", r.error);

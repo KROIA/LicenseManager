@@ -41,7 +41,8 @@ namespace LicenseTool
 		// Functions of the generated header; a property must not take one of these names.
 		const char* const kReserved[] = {"hardwareComponents", "hardwareSalt", "offlinePublicKey", "serverPublicKey",
 										 "serverUrl", "makeLicenseRequest", "normalizeLicenseId", "isProductKey",
-										 "makeServerConfig", "detail"};
+										 "makeServerConfig", "detail", "onlineComponents", "makeMachineId", "makeMachineKey",
+										 "makeClockState", "checkLicenseFile", "checkOnline", "deriveSecret"};
 
 		// Content of a C++ string literal (between the quotes) for UTF-8 bytes. Everything but plain
 		// printable ASCII becomes an escape; '?' too, so no trigraph can form.
@@ -148,6 +149,23 @@ namespace LicenseTool
 		}
 
 		bool validPropertyType(const QString& t) { return t == "bool" || t == "int" || t == "text"; }
+
+		// What the online mode uses to identify the machine: its own mask, 0 = the same as the offline one.
+		quint32 effectiveOnlineComponents(const ProjectDocument& doc)
+		{
+			return static_cast<quint32>(doc.checks.onlineComponents != 0 ? doc.checks.onlineComponents : doc.hardwareComponents);
+		}
+
+		QString hex32(quint32 v) { return QString("0x%1u").arg(v, 8, 16, QChar('0')); }
+
+		// Registry key name part of the clock state: the salt reduced to letters, digits, '_' and '-'.
+		QString saltSlug(const QString& salt)
+		{
+			QString out;
+			for (QChar c : salt)
+				out += (c.unicode() < 0x80 && (c.isLetterOrNumber() || c == '_' || c == '-')) ? c : QChar('_');
+			return out.isEmpty() ? QString("app") : out.left(64);
+		}
 
 		QString nsOf(const ProjectDocument& doc)
 		{
@@ -271,6 +289,15 @@ namespace LicenseTool
 			if (doc.serverUrl.trimmed().isEmpty())
 				out << "Online mode is on but the server URL is empty (the server is not set up yet).";
 		}
+		const CheckProfile& c = doc.checks;
+		if (c.binding != "off" && doc.hardwareComponents == 0)
+			out << "Machine binding is on but no hardware components are selected.";
+		if (doc.onlineMode && effectiveOnlineComponents(doc) == 0)
+			out << "Online mode is on but no hardware components are selected for the machine identity.";
+		if (c.tpmKey != "off" && c.binding == "off")
+			out << "The TPM key needs machine binding, which is off.";
+		if (c.tpmClock && !c.clock)
+			out << "The TPM clock needs the clock check, which is off.";
 		const QStringList clash = clashingPropertyKeys(doc);
 		if (!clash.isEmpty())
 			out << "These properties give the same generated function name (or one used by the generated code): " + clash.join(", ") + ". Rename one of them.";
@@ -290,11 +317,18 @@ namespace LicenseTool
 			<< "#include <cstdint>\n#include <string>\n"
 			<< "namespace " + nsOf(doc) << "{";
 
+		const CheckProfile& c = doc.checks;
+		const bool bind = c.binding != "off";
+		const bool tpm = c.tpmKey != "off";
+		const bool both = doc.offlineMode && doc.onlineMode;
+		const QString VR = "LicenseManager::License::VerificationResult";
 		QString body;
 		body += QString("\t// Components and salt of the hardware id. Keep them as they are: changing them changes the hardware id of every customer machine.\n"
-						"\tconstexpr std::uint32_t hardwareComponents = 0x%1u;\n"
+						"\tconstexpr std::uint32_t hardwareComponents = %1;\n"
 						"\tinline std::string hardwareSalt()\n\t{\n\t\treturn %2;\n\t}\n\n")
-					.arg(QString("%1").arg(static_cast<quint32>(doc.hardwareComponents), 8, 16, QChar('0')), stringExpr(doc.hardwareSalt));
+					.arg(hex32(static_cast<quint32>(doc.hardwareComponents)), stringExpr(doc.hardwareSalt));
+		if (doc.onlineMode)
+			body += QString("\t// Components of the machine identity sent to the license server.\n\tconstexpr std::uint32_t onlineComponents = %1;\n\n").arg(hex32(effectiveOnlineComponents(doc)));
 		if (doc.offlineMode)
 			body += encryptedFunction("Public key (PEM) that verifies the offline license files.", "offlinePublicKey", doc.offlineKey.publicPem) + "\n";
 		if (doc.onlineMode)
@@ -302,25 +336,91 @@ namespace LicenseTool
 			body += encryptedFunction("URL of the license server.", "serverUrl", doc.serverUrl) + "\n";
 			body += encryptedFunction("Public key (PEM) that verifies the leases of the license server.", "serverPublicKey", doc.serverKey.publicPem) + "\n";
 		}
-		body += "\t// Request code of this machine; the customer sends it to get a license bound to the machine. \"\" if no hardware component is available.\n"
-				"\tinline std::string makeLicenseRequest()\n\t{\n\t\treturn LicenseManager::HardwareId::makeLicenseRequest(hardwareComponents, hardwareSalt());\n\t}\n\n"
-				"\t// Typed product key (with or without dashes, any case) -> license id. Other text is returned unchanged.\n"
+		if (bind)
+			body += "\t// Hardware id and machine key of this PC (from hardwareComponents and hardwareSalt).\n"
+					"\tinline std::string makeMachineId()\n\t{\n\t\treturn LicenseManager::HardwareId::generate(hardwareComponents, hardwareSalt());\n\t}\n"
+					"\tinline std::string makeMachineKey()\n\t{\n\t\treturn LicenseManager::HardwareId::generateMachineKey(hardwareComponents, hardwareSalt());\n\t}\n\n"
+					+ QString("\t// Request code of this machine; the customer sends it to get a license bound to the machine%1. \"\" if no hardware component is available.\n"
+							  "\tinline std::string makeLicenseRequest()\n\t{\n\t\treturn LicenseManager::HardwareId::%2(hardwareComponents, hardwareSalt());\n\t}\n\n")
+						  .arg(tpm ? " (with a TPM key; without a TPM the code has no TPM key)" : QString(), tpm ? "makeLicenseRequestTpm" : "makeLicenseRequest");
+		body += "\t// Typed product key (with or without dashes, any case) -> license id. Other text is returned unchanged.\n"
 				"\tinline std::string normalizeLicenseId(const std::string& text)\n\t{\n\t\treturn LicenseManager::License::normalizeLicenseId(text);\n\t}\n\n"
 				"\t// True when the text is a product key.\n"
 				"\tinline bool isProductKey(const std::string& text)\n\t{\n\t\treturn LicenseManager::License::isProductKey(text);\n\t}\n";
+		if (c.clock)
+		{
+			body += "\n\t// Clock rollback protection: where the state is stored (clockStatePath) and how it is authenticated.\n"
+					"\tstatic inline LicenseManager::AntiTamper::ClockState makeClockState(const std::string& clockStatePath)\n\t{\n"
+					"\t\tLicenseManager::AntiTamper::ClockState state;\n"
+					"\t\tstate.filePath = clockStatePath;\n"
+					"\t\tstate.key = LicenseManager::HardwareId::generateMachineKey(hardwareComponents, hardwareSalt());\n"
+					"\t\tif (state.key.empty())\n\t\t\tstate.key = hardwareSalt();\n";
+			if (c.clockRegistry)
+				body += QString("\t\tstate.registryPath = \"%1\";\n").arg(escapeBytes(QByteArray("Software\\LicenseManager\\") + saltSlug(doc.hardwareSalt).toUtf8()));
+			if (c.tpmClock)
+				body += "\t\tstate.useTpmClock = true;\n";
+			body += "\t\treturn state;\n\t}\n";
+		}
+		if (doc.offlineMode)
+		{
+			QStringList required;
+			if (c.binding == "required")
+				required << "bound to a machine";
+			if (c.time == "required")
+				required << "an end date";
+			if (c.tpmKey == "required")
+				required << "a TPM key";
+			body += QString("\n\t// Loads and checks the offline license file%1.%2\n"
+							"\tstatic inline %3 checkLicenseFile(const std::string& path, LicenseManager::License& license%4)\n\t{\n"
+							"\t\tif (!license.loadFromFile(path))\n\t\t\treturn %3::malformed;\n"
+							"\t\tconst %3 result = license.check(offlinePublicKey(), %5%6);\n"
+							"\t\tif (result != %3::valid)\n\t\t\treturn result;\n")
+						.arg(c.clock ? " with the clock check" : QString(),
+							 required.isEmpty() ? QString() : " The license must also be: " + required.join(", ") + ".",
+							 VR, c.clock ? ", const std::string& clockStatePath" : QString(),
+							 bind ? "makeMachineId()" : "std::string()", c.clock ? ", makeClockState(clockStatePath)" : QString());
+			if (c.binding == "required")
+				body += QString("\t\tif (!license.isNodeLocked())\n\t\t\treturn %1::wrongMachine;\n").arg(VR);
+			if (c.time == "required")
+				body += QString("\t\tif (license.getValidUntil().empty())\n\t\t\treturn %1::malformed;\n").arg(VR);
+			if (c.tpmKey == "required")
+				body += QString("\t\tif (license.getTpmPolicy() != LicenseManager::License::TpmPolicy::required)\n\t\t\treturn %1::tpmRequired;\n").arg(VR);
+			body += "\t\treturn result;\n\t}\n";
+		}
 		if (doc.onlineMode)
-			body += "\n\t// Settings for LicenseServer::checkLease. licenseId: the normalized product key. The paths are where the lease and the clock state are stored.\n"
-					"\tstatic inline LicenseManager::LicenseServer::Config makeServerConfig(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath)\n\t{\n"
+		{
+			body += "\n\t// Settings for LicenseServer::checkLease. licenseId: the normalized product key. The paths are where the lease and the clock state are stored"
+					+ QString(c.clock ? ".\n" : " (the clock state is not used: the clock check is off).\n") +
+					"\tstatic inline LicenseManager::LicenseServer::Config makeServerConfig(const std::string& licenseId, const std::string& leaseFilePath, const std::string&" + QString(c.clock ? " clockStatePath" : " /*clockStatePath*/") + ")\n\t{\n"
 					"\t\tLicenseManager::LicenseServer::Config config;\n"
 					"\t\tconfig.serverUrl = serverUrl();\n"
 					"\t\tconfig.licenseId = licenseId;\n"
 					"\t\tconfig.publicKey = serverPublicKey();\n"
-					"\t\tconfig.hardwareId = LicenseManager::HardwareId::generate(hardwareComponents, hardwareSalt());\n"
-					"\t\tconfig.machineKey = LicenseManager::HardwareId::generateMachineKey(hardwareComponents, hardwareSalt());\n"
+					"\t\tconfig.hardwareId = LicenseManager::HardwareId::generate(onlineComponents, hardwareSalt());\n"
+					"\t\tconfig.machineKey = LicenseManager::HardwareId::generateMachineKey(onlineComponents, hardwareSalt());\n"
 					"\t\tconfig.leaseFilePath = leaseFilePath;\n"
-					"\t\tconfig.clockState.filePath = clockStatePath;\n"
-					"\t\tconfig.clockState.key = config.machineKey;\n"
-					"\t\treturn config;\n\t}\n";
+					+ QString(c.clock ? "\t\tconfig.clockState = makeClockState(clockStatePath);\n" : "") +
+					"\t\treturn config;\n\t}\n"
+					"\n\t// Checks the online license (product key typed by the user): loads the cached lease, renews it at the server when needed.\n"
+					"\tstatic inline " + VR + " checkOnline(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath,\n"
+					"\t\tLicenseManager::License& lease, LicenseManager::LicenseServer::Result* serverResult = nullptr)\n\t{\n"
+					"\t\treturn LicenseManager::LicenseServer::checkLease(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath), lease, serverResult);\n\t}\n";
+		}
+		if (bind)
+		{
+			body += "\n\t// Secret derived from the verified license and this machine's application key; \"\" when the check fails. Use it as a key for something the\n"
+					"\t// application needs, so that patching a check out does not give the right value.\n"
+					"\tinline std::string deriveSecret(const LicenseManager::License& license, const std::string& context)\n\t{\n";
+			if (both)
+				body += "\t\tstd::string secret = license.deriveSecret(offlinePublicKey(), makeMachineKey(), context);\n"
+						"\t\tif (secret.empty())\n\t\t\tsecret = license.deriveSecret(serverPublicKey(), LicenseManager::HardwareId::generateMachineKey(onlineComponents, hardwareSalt()), context);\n"
+						"\t\treturn secret;\n";
+			else if (doc.offlineMode)
+				body += "\t\treturn license.deriveSecret(offlinePublicKey(), makeMachineKey(), context);\n";
+			else
+				body += "\t\treturn license.deriveSecret(serverPublicKey(), LicenseManager::HardwareId::generateMachineKey(onlineComponents, hardwareSalt()), context);\n";
+			body += "\t}\n";
+		}
 
 		if (!names.isEmpty())
 			body += "\n\t// --- License properties ---\n";
@@ -379,29 +479,30 @@ namespace LicenseTool
 				break;
 			}
 		const QString verify = "LicenseManager::License::VerificationResult::valid";
+		const bool clock = doc.checks.clock;
 		if (doc.offlineMode)
 		{
 			l << "// Offline license file"
 			  << "LicenseManager::License license;"
-			  << "license.loadFromFile(\"license.lic\");"
-			  << QString("auto result = license.check(%1::offlinePublicKey(),").arg(ns)
-			  << QString("	LicenseManager::HardwareId::generate(%1::hardwareComponents, %1::hardwareSalt()));").arg(ns)
+			  << QString("auto result = %1::checkLicenseFile(\"license.lic\", license%2);").arg(ns, clock ? ", clockStatePath" : "")
 			  << "if (result == " + verify + ")"
 			  << "{";
 			if (!firstFn.isEmpty())
 				l << QString("	auto value = %1::%2(license);").arg(ns, firstFn);
 			else
 				l << "	// read properties with the functions of " + ns + "::";
-			l << "}\n"
-			  << "// Request code for a license bound to this machine"
-			  << QString("std::string request = %1::makeLicenseRequest();\n").arg(ns);
+			if (doc.checks.binding != "off")
+				l << QString("	std::string secret = %1::deriveSecret(license, \"my-feature\");   // a key only a valid license can produce").arg(ns);
+			l << "}\n";
+			if (doc.checks.binding != "off")
+				l << "// Request code for a license bound to this machine"
+				  << QString("std::string request = %1::makeLicenseRequest();\n").arg(ns);
 		}
 		if (doc.onlineMode)
 		{
 			l << "// Online license (product key typed by the user)"
-			  << QString("auto config = %1::makeServerConfig(%1::normalizeLicenseId(typedKey), leaseFilePath, clockStatePath);").arg(ns)
 			  << "LicenseManager::License lease;"
-			  << "if (LicenseManager::LicenseServer::checkLease(config, lease) == " + verify + ")"
+			  << QString("if (%1::checkOnline(typedKey, leaseFilePath, clockStatePath, lease) == %2)").arg(ns, verify)
 			  << "{";
 			if (!firstFn.isEmpty())
 				l << QString("	auto value = %1::%2(lease);").arg(ns, firstFn);

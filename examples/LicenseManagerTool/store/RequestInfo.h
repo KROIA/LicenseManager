@@ -18,6 +18,7 @@ namespace LicenseTool
 			typo
 		};
 		Kind kind = notBound;
+		bool hasTpmKey = false;     // LMREQ2: the request carries a TPM key
 		QString hardwareIdPrefix;   // first 12 characters, for display; never the machine key
 		// Mirrors ProjectOps: with bind a request is required; without bind there must be none.
 		bool canIssue(bool bind) const

@@ -3,7 +3,13 @@
 #include "UnitTest.h"
 #include "LicenseManager.h"
 #include "fixtures/LicenseConfigSample.h"
+#include "fixtures/LicenseConfigStrict.h"
+#include "fixtures/StrictTestKey.h"
+#include <QFile>
 #include <cstdint>
+#include <openssl/evp.h>
+#include <openssl/rsa.h>
+#include <openssl/x509.h>
 
 /*
     The header written by the License Manager Tool (code generation, spec 11) compiles and works.
@@ -21,6 +27,7 @@ public:
 		ADD_TEST(TST_GeneratedConfig::setValues);
 		ADD_TEST(TST_GeneratedConfig::unparsable);
 		ADD_TEST(TST_GeneratedConfig::constantsAndWrappers);
+		ADD_TEST(TST_GeneratedConfig::strictMinimums);
 	}
 
 private:
@@ -94,6 +101,109 @@ private:
 		TEST_ASSERT(c.serverUrl == AppLicense::serverUrl() && c.licenseId == "ID" && c.publicKey == AppLicense::serverPublicKey());
 		TEST_ASSERT(c.leaseFilePath == "lease.lic" && c.clockState.filePath == "clock.bin" && c.clockState.key == c.machineKey);
 		TEST_ASSERT(c.hardwareId == LicenseManager::HardwareId::generate(7u, "sample-app"));
+	}
+
+	// A license signed with the strict fixture's test key; the generated checkLicenseFile enforces the required minimums.
+	TEST_FUNCTION(strictMinimums)
+	{
+		TEST_START;
+		namespace S = AppLicenseStrict;
+		using VR = L::VerificationResult;
+		const std::string priv = StrictTestKey::privatePem();
+		TEST_ASSERT(S::hardwareComponents == 7u && S::onlineComponents == 7u);
+		TEST_ASSERT(S::makeLicenseRequest().empty() || S::makeLicenseRequest().rfind("LMREQ", 0) == 0);
+		const std::string licFile = "TST_GeneratedConfig_strict.lic", clockFile = "TST_GeneratedConfig_strict.clock";
+		struct Cleanup
+		{
+			std::string a, b, key;
+			~Cleanup()
+			{
+				QFile::remove(QString::fromStdString(a));
+				QFile::remove(QString::fromStdString(b));
+				if (!key.empty())
+					LicenseManager::Tpm::deleteKey(key);
+			}
+		} cleanup{licFile, clockFile, std::string()};
+		QFile::remove(QString::fromStdString(clockFile));
+		const std::string hw = S::makeMachineId();
+		if (hw.empty())
+		{
+			TEST_MESSAGE("skipped: no hardware component available");
+			return;
+		}
+		TEST_ASSERT(S::makeClockState("x").filePath == "x" && !S::makeClockState("x").key.empty() && S::makeClockState("x").registryPath.empty());
+
+		auto check = [&](L& lic) {
+			lic.signLicense(priv);
+			lic.saveToFile(licFile);
+			L loaded;
+			return S::checkLicenseFile(licFile, loaded, clockFile);
+		};
+		// not bound -> wrongMachine
+		L unbound;
+		unbound.setValidUntil("2999-12-31");
+		TEST_ASSERT(check(unbound) == VR::wrongMachine);
+		// bound, no end -> malformed
+		L noEnd;
+		noEnd.setHardwareId(hw);
+		TEST_ASSERT(check(noEnd) == VR::malformed);
+		// bound, dated, no TPM key -> tpmRequired
+		L noTpm;
+		noTpm.setHardwareId(hw);
+		noTpm.setValidUntil("2999-12-31");
+		TEST_ASSERT(check(noTpm) == VR::tpmRequired);
+		// TPM policy preferred is not enough
+		const std::string appKey = L::generateAppKey();
+		L preferred;
+		preferred.setHardwareId(hw);
+		preferred.setValidUntil("2999-12-31");
+		TEST_ASSERT(preferred.wrapAppKeyTpm(appKey, "LMTest-strictcfg", testDer(), L::TpmPolicy::preferred));
+		TEST_ASSERT(check(preferred) == VR::tpmRequired);
+		// required, but this PC does not hold the key -> tpmRequired
+		L foreign;
+		foreign.setHardwareId(hw);
+		foreign.setValidUntil("2999-12-31");
+		TEST_ASSERT(foreign.wrapAppKeyTpm(appKey, "LMTest-strictcfg-missing", testDer(), L::TpmPolicy::required));
+		TEST_ASSERT(check(foreign) == VR::tpmRequired);
+		// wrong signature key is invalid whatever the rest says
+		L other;
+		other.setHardwareId(hw);
+		other.setValidUntil("2999-12-31");
+		TEST_ASSERT(other.signLicense(L::generatePrivateKey()) && other.saveToFile(licFile));
+		L loaded;
+		TEST_ASSERT(S::checkLicenseFile(licFile, loaded, clockFile) == VR::invalidSignature);
+		TEST_ASSERT(S::checkLicenseFile("does-not-exist.lic", loaded, clockFile) == VR::malformed);
+
+		// conforming: needs a real TPM key
+		if (!LicenseManager::Tpm::isAvailable())
+		{
+			TEST_MESSAGE("TPM-valid path skipped: no TPM 2.0 available");
+			return;
+		}
+		cleanup.key = "LMTest-strictcfg";
+		const std::string der = LicenseManager::Tpm::ensureKey(cleanup.key);
+		TEST_ASSERT(!der.empty());
+		L good;
+		good.setHardwareId(hw);
+		good.setValidUntil("2999-12-31");
+		TEST_ASSERT(good.wrapAppKeyTpm(appKey, cleanup.key, der, L::TpmPolicy::required));
+		TEST_ASSERT(check(good) == VR::valid);
+		L secret;
+		TEST_ASSERT(secret.loadFromFile(licFile) && !S::deriveSecret(secret, "ctx").empty());
+	}
+
+	static std::string testDer()
+	{
+		static const std::string der = [] {
+			EVP_PKEY* k = EVP_RSA_gen(2048);
+			unsigned char* b = nullptr;
+			const int n = i2d_PUBKEY(k, &b);
+			std::string r = n > 0 ? std::string(reinterpret_cast<char*>(b), static_cast<size_t>(n)) : std::string();
+			OPENSSL_free(b);
+			EVP_PKEY_free(k);
+			return r;
+		}();
+		return der;
 	}
 };
 

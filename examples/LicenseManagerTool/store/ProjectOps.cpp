@@ -554,20 +554,28 @@ namespace LicenseTool
 				licenseName = !c->name.isEmpty() ? c->name : c->company;
 		}
 
-		std::string hardwareId, machineKey;
+		std::string hardwareId, machineKey, tpmName, tpmDer;
 		WipeOnExit wipeMachineKey{ machineKey };
 		HardwareId::RequestError requestErr;
 		std::uint32_t requestMask = 0;
-		if (issue.bind && !HardwareId::parseLicenseRequest(issue.requestText.toStdString(), hardwareId, machineKey, &requestErr, &requestMask))
+		if (issue.bind && !HardwareId::parseLicenseRequest(issue.requestText.toStdString(), hardwareId, machineKey, tpmName, tpmDer, &requestErr, &requestMask))
 			return issueFail(requestErr == HardwareId::RequestError::Checksum
 				? "The request code contains a typo (checksum does not match). Ask the customer to copy it again."
 				: "This is not a license request code or a hardware id");
 		if (issue.bind && requestMask != 0 && requestMask != static_cast<std::uint32_t>(doc.hardwareComponents))
 			return issueFail("This request was made with other hardware components (app built with an old license header?)");
 
+		// TPM key (LM-29): only for a bound license and only when the profile uses it.
+		const bool useTpm = issue.bind && doc.checks.tpmKey != "off" && !tpmDer.empty();
+		QString note;
+		if (issue.bind && doc.checks.tpmKey == "required" && tpmDer.empty())
+			return issueFail("The customer's PC sent no TPM key (the app must be built with TPM binding, and the PC needs a TPM 2.0)");
+		if (issue.bind && doc.checks.tpmKey == "preferred" && tpmDer.empty())
+			note = "Issued without a TPM key: the request had none (the app must be built with TPM binding, and the PC needs a TPM 2.0).";
+
 		// Work on a copy of the app key state: the document changes only when everything worked.
 		const bool hadAppKey = !doc.appKeyHex.isEmpty();
-		if (!machineKey.empty() && !ensureAppKey(doc))
+		if ((!machineKey.empty() || useTpm) && !ensureAppKey(doc))
 			return issueFail("No application key could be created");
 
 		auto undo = [&]() { if (!hadAppKey) wipeString(doc.appKeyHex); };
@@ -588,10 +596,13 @@ namespace LicenseTool
 		lic.setHardwareId(hardwareId);
 		lic.setValidFrom(issue.validFrom.toStdString());
 		lic.setValidUntil(validUntil.toStdString());
-		if (!machineKey.empty())
+		if (!machineKey.empty() || useTpm)
 		{
 			std::string app = doc.appKeyHex.toStdString();
-			bool wrapped = lic.wrapAppKey(app, machineKey);
+			// machine key first: wrapAppKeyTpm clears it again for the policy "required"
+			bool wrapped = machineKey.empty() || lic.wrapAppKey(app, machineKey);
+			if (wrapped && useTpm)
+				wrapped = lic.wrapAppKeyTpm(app, tpmName, tpmDer, doc.checks.tpmKey == "required" ? License::TpmPolicy::required : License::TpmPolicy::preferred);
 			wipeStd(app);
 			wipeStd(machineKey);
 			if (!wrapped)
@@ -633,6 +644,7 @@ namespace LicenseTool
 		r.ok = true;
 		r.hash = rec.hash;
 		r.fileText = rec.file;
+		r.note = note;
 		return r;
 	}
 
@@ -671,6 +683,9 @@ namespace LicenseTool
 		if (!lic.loadFromString(rec.file.toStdString()) || lic.getSchema() != 3 ||
 			lic.getLicenseId() != rec.licenseId.toStdString())
 			return issueFail("The stored license file cannot be read");
+		// The TPM fields stay as they are; a profile that now requires the TPM cannot be met by a license without it.
+		if (doc.checks.tpmKey == "required" && lic.getTpmPolicy() != License::TpmPolicy::required)
+			return issueFail("The check profile requires a TPM key and this license has none. This needs a new license with a request code.");
 		const std::string wrappedBefore = lic.getWrappedKey();
 		std::string nonceSource = License::generateAppKey();
 		if (nonceSource.size() < 32)

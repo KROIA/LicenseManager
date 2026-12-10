@@ -16,6 +16,9 @@ namespace AppLicense
 		return "sample-app";
 	}
 
+	// Components of the machine identity sent to the license server.
+	constexpr std::uint32_t onlineComponents = 0x00000007u;
+
 	// Public key (PEM) that verifies the offline license files.
 	static inline std::string offlinePublicKey()
 	{
@@ -56,6 +59,16 @@ namespace AppLicense
 		return LicenseManager::EncryptedConstant::decrypt_string(encrypted);
 	}
 
+	// Hardware id and machine key of this PC (from hardwareComponents and hardwareSalt).
+	inline std::string makeMachineId()
+	{
+		return LicenseManager::HardwareId::generate(hardwareComponents, hardwareSalt());
+	}
+	inline std::string makeMachineKey()
+	{
+		return LicenseManager::HardwareId::generateMachineKey(hardwareComponents, hardwareSalt());
+	}
+
 	// Request code of this machine; the customer sends it to get a license bound to the machine. "" if no hardware component is available.
 	inline std::string makeLicenseRequest()
 	{
@@ -74,6 +87,28 @@ namespace AppLicense
 		return LicenseManager::License::isProductKey(text);
 	}
 
+	// Clock rollback protection: where the state is stored (clockStatePath) and how it is authenticated.
+	static inline LicenseManager::AntiTamper::ClockState makeClockState(const std::string& clockStatePath)
+	{
+		LicenseManager::AntiTamper::ClockState state;
+		state.filePath = clockStatePath;
+		state.key = LicenseManager::HardwareId::generateMachineKey(hardwareComponents, hardwareSalt());
+		if (state.key.empty())
+			state.key = hardwareSalt();
+		return state;
+	}
+
+	// Loads and checks the offline license file with the clock check.
+	static inline LicenseManager::License::VerificationResult checkLicenseFile(const std::string& path, LicenseManager::License& license, const std::string& clockStatePath)
+	{
+		if (!license.loadFromFile(path))
+			return LicenseManager::License::VerificationResult::malformed;
+		const LicenseManager::License::VerificationResult result = license.check(offlinePublicKey(), makeMachineId(), makeClockState(clockStatePath));
+		if (result != LicenseManager::License::VerificationResult::valid)
+			return result;
+		return result;
+	}
+
 	// Settings for LicenseServer::checkLease. licenseId: the normalized product key. The paths are where the lease and the clock state are stored.
 	static inline LicenseManager::LicenseServer::Config makeServerConfig(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath)
 	{
@@ -81,12 +116,28 @@ namespace AppLicense
 		config.serverUrl = serverUrl();
 		config.licenseId = licenseId;
 		config.publicKey = serverPublicKey();
-		config.hardwareId = LicenseManager::HardwareId::generate(hardwareComponents, hardwareSalt());
-		config.machineKey = LicenseManager::HardwareId::generateMachineKey(hardwareComponents, hardwareSalt());
+		config.hardwareId = LicenseManager::HardwareId::generate(onlineComponents, hardwareSalt());
+		config.machineKey = LicenseManager::HardwareId::generateMachineKey(onlineComponents, hardwareSalt());
 		config.leaseFilePath = leaseFilePath;
-		config.clockState.filePath = clockStatePath;
-		config.clockState.key = config.machineKey;
+		config.clockState = makeClockState(clockStatePath);
 		return config;
+	}
+
+	// Checks the online license (product key typed by the user): loads the cached lease, renews it at the server when needed.
+	static inline LicenseManager::License::VerificationResult checkOnline(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath,
+		LicenseManager::License& lease, LicenseManager::LicenseServer::Result* serverResult = nullptr)
+	{
+		return LicenseManager::LicenseServer::checkLease(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath), lease, serverResult);
+	}
+
+	// Secret derived from the verified license and this machine's application key; "" when the check fails. Use it as a key for something the
+	// application needs, so that patching a check out does not give the right value.
+	inline std::string deriveSecret(const LicenseManager::License& license, const std::string& context)
+	{
+		std::string secret = license.deriveSecret(offlinePublicKey(), makeMachineKey(), context);
+		if (secret.empty())
+			secret = license.deriveSecret(serverPublicKey(), LicenseManager::HardwareId::generateMachineKey(onlineComponents, hardwareSalt()), context);
+		return secret;
 	}
 
 	// --- License properties ---
