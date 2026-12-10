@@ -193,23 +193,14 @@ NewLicenseDialog::NewLicenseDialog(const ProjectDocument& doc, const QString& cu
 		m_bind->setVisible(false);
 		m_unbound->setEnabled(false);
 	}
-	else if (checks.binding == "required")
+	else if (checks.binding == "required" || checks.tpmKey == "required")   // a TPM key only exists for a bound license
 	{
 		m_bind->setChecked(true);
 		m_unbound->setEnabled(false);
 		m_unbound->setVisible(false);
 	}
-	if (checks.time == "off")
-	{
-		m_from->setEnabled(false);
-		m_until->setEnabled(false);
-		m_from->setVisible(false);
-		m_until->setVisible(false);
-		form->labelForField(m_from)->setVisible(false);
-		form->labelForField(m_until)->setVisible(false);
-	}
-	else if (checks.time == "required")
-		m_until->setPlaceholderText("YYYY-MM-DD (required)");
+	m_fromLabel = qobject_cast<QLabel*>(form->labelForField(m_from));
+	m_untilLabel = qobject_cast<QLabel*>(form->labelForField(m_until));
 
 	connect(m_kind, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &NewLicenseDialog::applyKind);
 	connect(m_template, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &NewLicenseDialog::applyTemplate);
@@ -241,6 +232,17 @@ void NewLicenseDialog::prefillDeveloper(const QString& requestText, const QMap<Q
 	}
 }
 
+void NewLicenseDialog::applyProfile()
+{
+	// time off: offline licenses have no dates. Online licenses always do (a lease is time-limited), so they keep the fields.
+	const bool noDates = m_doc.checks.time == "off" && !isOnline();
+	for (QWidget* w : {static_cast<QWidget*>(m_from), static_cast<QWidget*>(m_until), static_cast<QWidget*>(m_fromLabel), static_cast<QWidget*>(m_untilLabel)})
+		w->setVisible(!noDates);
+	m_from->setEnabled(!noDates);
+	m_until->setEnabled(!noDates);
+	m_until->setPlaceholderText(m_doc.checks.time == "required" && !isOnline() ? "YYYY-MM-DD (required)" : "YYYY-MM-DD, empty = no end");
+}
+
 void NewLicenseDialog::applyKind()
 {
 	const bool online = isOnline();
@@ -261,6 +263,7 @@ void NewLicenseDialog::applyKind()
 			m_template->addItem(t.name, t.name);
 	m_template->setCurrentIndex(qMax(0, m_template->findData(wanted)));
 	m_template->blockSignals(false);
+	applyProfile();
 	applyTemplate();
 	refreshRequest();
 }
@@ -272,7 +275,7 @@ void NewLicenseDialog::applyTemplate()
 	if (!name.isEmpty() && draftFromTemplate(m_doc, name, draft))
 	{
 		m_values->setup(m_doc, draft.values);
-		const bool noDates = m_doc.checks.time == "off";
+		const bool noDates = m_doc.checks.time == "off" && !isOnline();
 		m_from->setText(noDates ? QString() : draft.validFrom);
 		m_until->setText(noDates ? QString() : draft.validUntil);
 		m_seats->setValue(qMax(1, draft.seats));

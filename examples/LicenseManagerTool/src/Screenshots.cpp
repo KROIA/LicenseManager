@@ -21,6 +21,7 @@
 #include <QCryptographicHash>
 #include <QDate>
 #include <QDateTime>
+#include <QCheckBox>
 #include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -279,6 +280,27 @@ int runScreenshots(const QString& folderArg)
 				window.serverPage()->showSample({"Deploying sample-app...", "Uploading the Worker script", "Applying the database schema", "Setting the secrets (values are never printed)",
 												 "Deployed Version ID: 00000000-0000-4000-8000-000000000001"},
 												"Connection test: the server answered 404 unknown_license, as a working license server does. Round trip 143 ms.", false);
+			if (p == ToolWindow::Checks)
+			{
+				// The sample has an issued bound license, so the hardware settings are locked: their widgets must be disabled.
+				const bool locked = hardwareSettingsLocked(window.session().document());
+				int seen = 0;
+				for (QCheckBox* b : window.findChildren<QCheckBox*>())
+					if (b->accessibleName().startsWith("Hardware component"))
+					{
+						++seen;
+						if (locked && b->isEnabled())
+						{
+							err << "Checks page: " << b->accessibleName() << " is enabled although the hardware settings are locked\n";
+							ok = false;
+						}
+					}
+				if (seen != 9)
+				{
+					err << "Checks page: expected 9 hardware component boxes, found " << seen << "\n";
+					ok = false;
+				}
+			}
 			ok &= save(window, folder, "main-" + pageNames.at(p) + suffix, out);
 			if (p == ToolWindow::Overview)
 			{

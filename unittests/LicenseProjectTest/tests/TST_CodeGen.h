@@ -463,7 +463,29 @@ private:
 		d.checks.tpmClock = true;
 		d.hardwareSalt = "My App/1";
 		t = generateLicenseConfig(d);
-		TEST_ASSERT(t.contains("state.registryPath = \"Software\\\\LicenseManager\\\\My_App_1\";") && t.contains("state.useTpmClock = true;"));
+		TEST_ASSERT(t.contains("state.registryPath = \"Software\\\\LicenseManager\\\\My_App_1-") && t.contains("state.useTpmClock = true;"));
+		// salts that reduce to the same slug (or are empty) get different registry keys
+		auto registryLine = [](PD x, const char* salt) {
+			x.checks.clockRegistry = true;
+			x.hardwareSalt = salt;
+			const QString g = LicenseTool::generateLicenseConfig(x);
+			const int i = g.indexOf("state.registryPath");
+			return g.mid(i, g.indexOf('\n', i) - i);
+		};
+		TEST_ASSERT(registryLine(sampleDocument(), "My App") != registryLine(sampleDocument(), "My_App"));
+		TEST_ASSERT(registryLine(sampleDocument(), "") != registryLine(sampleDocument(), "app"));
+		TEST_ASSERT(registryLine(sampleDocument(), "x") == registryLine(sampleDocument(), "x"));
+
+		// the clock group applies with dates or leases: time off and offline only ignores the clock settings
+		d = sampleDocument();
+		d.checks.time = "off";
+		d.checks.clockRegistry = true;
+		d.onlineMode = false;
+		t = generateLicenseConfig(d);
+		TEST_ASSERT(!t.contains("makeClockState") && !t.contains("registryPath") && !t.contains("clockStatePath"));
+		TEST_ASSERT(!LicenseTool::generateUsageExample(d).contains("clockStatePath"));
+		d.onlineMode = true;
+		TEST_ASSERT(generateLicenseConfig(d).contains("makeClockState"));
 
 		// TPM key: request with TPM key; required minimums
 		d = sampleDocument();
@@ -481,6 +503,7 @@ private:
 		d = sampleDocument();
 		d.checks.onlineComponents = 5;
 		t = generateLicenseConfig(d);
+		TEST_ASSERT(t.contains("static inline std::string deriveSecret(") && t.contains("NOT part of it"));
 		TEST_ASSERT(t.contains("onlineComponents = 0x00000005u;") && t.contains("generate(onlineComponents, hardwareSalt())"));
 		d = sampleDocument();
 		TEST_ASSERT(generateLicenseConfig(d).contains("onlineComponents = 0x00000007u;"));

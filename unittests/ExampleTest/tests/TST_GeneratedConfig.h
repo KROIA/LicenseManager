@@ -5,6 +5,8 @@
 #include "fixtures/LicenseConfigSample.h"
 #include "fixtures/LicenseConfigStrict.h"
 #include "fixtures/StrictTestKey.h"
+#include <QByteArray>
+#include <QCryptographicHash>
 #include <QFile>
 #include <cstdint>
 #include <openssl/evp.h>
@@ -109,22 +111,29 @@ private:
 		TEST_START;
 		namespace S = AppLicenseStrict;
 		using VR = L::VerificationResult;
-		const std::string priv = StrictTestKey::privatePem();
+		const std::string priv = StrictTestKey::testOnlyPrivatePem();
 		TEST_ASSERT(S::hardwareComponents == 7u && S::onlineComponents == 7u);
-		TEST_ASSERT(S::makeLicenseRequest().empty() || S::makeLicenseRequest().rfind("LMREQ", 0) == 0);
 		const std::string licFile = "TST_GeneratedConfig_strict.lic", clockFile = "TST_GeneratedConfig_strict.clock";
 		struct Cleanup
 		{
-			std::string a, b, key;
+			std::string a, b, key, requestKey;
 			~Cleanup()
 			{
+				if (!requestKey.empty())
+					LicenseManager::Tpm::deleteKey(requestKey);
 				QFile::remove(QString::fromStdString(a));
 				QFile::remove(QString::fromStdString(b));
 				if (!key.empty())
 					LicenseManager::Tpm::deleteKey(key);
 			}
-		} cleanup{licFile, clockFile, std::string()};
+		} cleanup{licFile, clockFile, std::string(), std::string()};
 		QFile::remove(QString::fromStdString(clockFile));
+		// makeLicenseRequest creates the TPM key of the salt ("LM-" + first 32 hex of SHA-256("LMTPMKEY1\x1e" + salt)); this test removes it again
+		{
+			const std::string in = "LMTPMKEY1\x1e" + S::hardwareSalt();
+			cleanup.requestKey = "LM-" + QCryptographicHash::hash(QByteArray(in.data(), static_cast<int>(in.size())), QCryptographicHash::Sha256).toHex().left(32).toStdString();
+		}
+		TEST_ASSERT(S::makeLicenseRequest().empty() || S::makeLicenseRequest().rfind("LMREQ", 0) == 0);
 		const std::string hw = S::makeMachineId();
 		if (hw.empty())
 		{

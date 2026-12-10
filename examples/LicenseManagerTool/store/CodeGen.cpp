@@ -1,5 +1,6 @@
 #include "CodeGen.h"
 
+#include <QCryptographicHash>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStringList>
@@ -158,13 +159,20 @@ namespace LicenseTool
 
 		QString hex32(quint32 v) { return QString("0x%1u").arg(v, 8, 16, QChar('0')); }
 
+		// The clock group applies when licenses can have dates (time not off) or leases exist (online mode).
+		bool clockApplies(const ProjectDocument& doc) { return doc.checks.clock && (doc.checks.time != "off" || doc.onlineMode); }
+
 		// Registry key name part of the clock state: the salt reduced to letters, digits, '_' and '-'.
-		QString saltSlug(const QString& salt)
+		QString registryKeyName(const ProjectDocument& doc)
 		{
-			QString out;
-			for (QChar c : salt)
-				out += (c.unicode() < 0x80 && (c.isLetterOrNumber() || c == '_' || c == '-')) ? c : QChar('_');
-			return out.isEmpty() ? QString("app") : out.left(64);
+			QString slug;
+			for (QChar c : doc.hardwareSalt)
+				slug += (c.unicode() < 0x80 && (c.isLetterOrNumber() || c == '_' || c == '-')) ? c : QChar('_');
+			if (slug.isEmpty())
+				slug = "app";
+			// the hash keeps apps apart whose salts reduce to the same slug (or are empty)
+			const QByteArray h = QCryptographicHash::hash((doc.hardwareSalt + "|" + QString::number(doc.hardwareComponents)).toUtf8(), QCryptographicHash::Sha256).toHex().left(12);
+			return slug.left(40) + "-" + QString::fromLatin1(h);
 		}
 
 		QString nsOf(const ProjectDocument& doc)
@@ -321,6 +329,7 @@ namespace LicenseTool
 		const bool bind = c.binding != "off";
 		const bool tpm = c.tpmKey != "off";
 		const bool both = doc.offlineMode && doc.onlineMode;
+		const bool clock = clockApplies(doc);
 		const QString VR = "LicenseManager::License::VerificationResult";
 		QString body;
 		body += QString("\t// Components and salt of the hardware id. Keep them as they are: changing them changes the hardware id of every customer machine.\n"
@@ -347,7 +356,7 @@ namespace LicenseTool
 				"\tinline std::string normalizeLicenseId(const std::string& text)\n\t{\n\t\treturn LicenseManager::License::normalizeLicenseId(text);\n\t}\n\n"
 				"\t// True when the text is a product key.\n"
 				"\tinline bool isProductKey(const std::string& text)\n\t{\n\t\treturn LicenseManager::License::isProductKey(text);\n\t}\n";
-		if (c.clock)
+		if (clock)
 		{
 			body += "\n\t// Clock rollback protection: where the state is stored (clockStatePath) and how it is authenticated.\n"
 					"\tstatic inline LicenseManager::AntiTamper::ClockState makeClockState(const std::string& clockStatePath)\n\t{\n"
@@ -356,7 +365,7 @@ namespace LicenseTool
 					"\t\tstate.key = LicenseManager::HardwareId::generateMachineKey(hardwareComponents, hardwareSalt());\n"
 					"\t\tif (state.key.empty())\n\t\t\tstate.key = hardwareSalt();\n";
 			if (c.clockRegistry)
-				body += QString("\t\tstate.registryPath = \"%1\";\n").arg(escapeBytes(QByteArray("Software\\LicenseManager\\") + saltSlug(doc.hardwareSalt).toUtf8()));
+				body += QString("\t\tstate.registryPath = \"%1\";\n").arg(escapeBytes(QByteArray("Software\\LicenseManager\\") + registryKeyName(doc).toUtf8()));
 			if (c.tpmClock)
 				body += "\t\tstate.useTpmClock = true;\n";
 			body += "\t\treturn state;\n\t}\n";
@@ -375,10 +384,10 @@ namespace LicenseTool
 							"\t\tif (!license.loadFromFile(path))\n\t\t\treturn %3::malformed;\n"
 							"\t\tconst %3 result = license.check(offlinePublicKey(), %5%6);\n"
 							"\t\tif (result != %3::valid)\n\t\t\treturn result;\n")
-						.arg(c.clock ? " with the clock check" : QString(),
+						.arg(clock ? " with the clock check" : QString(),
 							 required.isEmpty() ? QString() : " The license must also be: " + required.join(", ") + ".",
-							 VR, c.clock ? ", const std::string& clockStatePath" : QString(),
-							 bind ? "makeMachineId()" : "std::string()", c.clock ? ", makeClockState(clockStatePath)" : QString());
+							 VR, clock ? ", const std::string& clockStatePath" : QString(),
+							 bind ? "makeMachineId()" : "std::string()", clock ? ", makeClockState(clockStatePath)" : QString());
 			if (c.binding == "required")
 				body += QString("\t\tif (!license.isNodeLocked())\n\t\t\treturn %1::wrongMachine;\n").arg(VR);
 			if (c.time == "required")
@@ -390,8 +399,8 @@ namespace LicenseTool
 		if (doc.onlineMode)
 		{
 			body += "\n\t// Settings for LicenseServer::checkLease. licenseId: the normalized product key. The paths are where the lease and the clock state are stored"
-					+ QString(c.clock ? ".\n" : " (the clock state is not used: the clock check is off).\n") +
-					"\tstatic inline LicenseManager::LicenseServer::Config makeServerConfig(const std::string& licenseId, const std::string& leaseFilePath, const std::string&" + QString(c.clock ? " clockStatePath" : " /*clockStatePath*/") + ")\n\t{\n"
+					+ QString(clock ? ".\n" : " (the clock state is not used: the clock check is off).\n") +
+					"\tstatic inline LicenseManager::LicenseServer::Config makeServerConfig(const std::string& licenseId, const std::string& leaseFilePath, const std::string&" + QString(clock ? " clockStatePath" : " /*clockStatePath*/") + ")\n\t{\n"
 					"\t\tLicenseManager::LicenseServer::Config config;\n"
 					"\t\tconfig.serverUrl = serverUrl();\n"
 					"\t\tconfig.licenseId = licenseId;\n"
@@ -399,7 +408,7 @@ namespace LicenseTool
 					"\t\tconfig.hardwareId = LicenseManager::HardwareId::generate(onlineComponents, hardwareSalt());\n"
 					"\t\tconfig.machineKey = LicenseManager::HardwareId::generateMachineKey(onlineComponents, hardwareSalt());\n"
 					"\t\tconfig.leaseFilePath = leaseFilePath;\n"
-					+ QString(c.clock ? "\t\tconfig.clockState = makeClockState(clockStatePath);\n" : "") +
+					+ QString(clock ? "\t\tconfig.clockState = makeClockState(clockStatePath);\n" : "") +
 					"\t\treturn config;\n\t}\n"
 					"\n\t// Checks the online license (product key typed by the user): loads the cached lease, renews it at the server when needed.\n"
 					"\tstatic inline " + VR + " checkOnline(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath,\n"
@@ -408,9 +417,10 @@ namespace LicenseTool
 		}
 		if (bind)
 		{
-			body += "\n\t// Secret derived from the verified license and this machine's application key; \"\" when the check fails. Use it as a key for something the\n"
-					"\t// application needs, so that patching a check out does not give the right value.\n"
-					"\tinline std::string deriveSecret(const LicenseManager::License& license, const std::string& context)\n\t{\n";
+			body += "\n\t// Secret derived from the license and this machine's application key, as a key for something the application needs (patching a check out then\n"
+					"\t// does not give the right value). \"\" unless the signature verifies and this machine can unwrap the application key; unbound licenses always give \"\".\n"
+					"\t// Expiry, revocation and the clock are NOT part of it: call " + QString(both ? "checkLicenseFile / checkOnline" : doc.offlineMode ? "checkLicenseFile" : "checkOnline") + " first and use the secret only when that returns valid.\n"
+					"\tstatic inline std::string deriveSecret(const LicenseManager::License& license, const std::string& context)\n\t{\n";
 			if (both)
 				body += "\t\tstd::string secret = license.deriveSecret(offlinePublicKey(), makeMachineKey(), context);\n"
 						"\t\tif (secret.empty())\n\t\t\tsecret = license.deriveSecret(serverPublicKey(), LicenseManager::HardwareId::generateMachineKey(onlineComponents, hardwareSalt()), context);\n"
@@ -479,7 +489,7 @@ namespace LicenseTool
 				break;
 			}
 		const QString verify = "LicenseManager::License::VerificationResult::valid";
-		const bool clock = doc.checks.clock;
+		const bool clock = clockApplies(doc);
 		if (doc.offlineMode)
 		{
 			l << "// Offline license file"
@@ -492,7 +502,7 @@ namespace LicenseTool
 			else
 				l << "	// read properties with the functions of " + ns + "::";
 			if (doc.checks.binding != "off")
-				l << QString("	std::string secret = %1::deriveSecret(license, \"my-feature\");   // a key only a valid license can produce").arg(ns);
+				l << QString("	std::string secret = %1::deriveSecret(license, \"my-feature\");   // only after the check above returned valid; \"\" for an unbound license").arg(ns);
 			l << "}\n";
 			if (doc.checks.binding != "off")
 				l << "// Request code for a license bound to this machine"

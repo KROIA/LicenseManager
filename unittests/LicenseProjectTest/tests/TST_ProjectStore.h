@@ -631,6 +631,10 @@ private:
 		TEST_ASSERT(!Doc::fromJson(withChecks("binding", QString("maybe")), back, &error));
 		TEST_ASSERT(!Doc::fromJson(withChecks("tpmKey", QString("on")), back, &error));
 		TEST_ASSERT(!Doc::fromJson(withChecks("onlineComponents", 0x200), back, &error));
+		// a TPM key without binding is refused
+		d.checks.binding = "off";
+		TEST_ASSERT(!Doc::fromJson(d.toJson(), back, &error) && error.contains("binding"));
+		d.checks.binding = "required";
 		QJsonObject hw = d.toJson();
 		QJsonObject pr = hw["project"].toObject();
 		QJsonObject h = pr["hardware"].toObject();

@@ -136,9 +136,10 @@ namespace AppLicenseStrict
 		return LicenseManager::LicenseServer::checkLease(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath), lease, serverResult);
 	}
 
-	// Secret derived from the verified license and this machine's application key; "" when the check fails. Use it as a key for something the
-	// application needs, so that patching a check out does not give the right value.
-	inline std::string deriveSecret(const LicenseManager::License& license, const std::string& context)
+	// Secret derived from the license and this machine's application key, as a key for something the application needs (patching a check out then
+	// does not give the right value). "" unless the signature verifies and this machine can unwrap the application key; unbound licenses always give "".
+	// Expiry, revocation and the clock are NOT part of it: call checkLicenseFile / checkOnline first and use the secret only when that returns valid.
+	static inline std::string deriveSecret(const LicenseManager::License& license, const std::string& context)
 	{
 		std::string secret = license.deriveSecret(offlinePublicKey(), makeMachineKey(), context);
 		if (secret.empty())

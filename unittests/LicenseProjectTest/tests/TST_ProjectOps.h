@@ -8,6 +8,8 @@
 #include "TpmRequestCode.h"
 #include <QCryptographicHash>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QThread>
 
@@ -1089,7 +1091,18 @@ private:
 		// a bound license needs components in the project
 		d = baseDoc();
 		d.hardwareComponents = 0;
-		TEST_ASSERT(!LicenseTool::issueOfflineLicense(d, bound()).ok);
+		LicenseTool::IssueResult noComponents = LicenseTool::issueOfflineLicense(d, bound());
+		TEST_ASSERT(!noComponents.ok && noComponents.error.contains("no hardware components"));
+
+		// tpmKey required: an unbound license cannot satisfy it, so it is refused (issue and re-issue)
+		d = baseDoc();
+		d.hardwareComponents = HW::Default;
+		LicenseTool::IssueResult unboundFirst = LicenseTool::issueOfflineLicense(d, LicenseTool::OfflineIssue());
+		TEST_ASSERT(unboundFirst.ok);
+		d.checks.tpmKey = "required";
+		LicenseTool::IssueResult noTpmUnbound = LicenseTool::issueOfflineLicense(d, LicenseTool::OfflineIssue());
+		TEST_ASSERT(!noTpmUnbound.ok && noTpmUnbound.error.contains("TPM key"));
+		TEST_ASSERT(!LicenseTool::reissueOfflineLicense(d, unboundFirst.hash).ok);
 
 		// request made with other components
 		d = baseDoc();
@@ -1172,10 +1185,20 @@ private:
 		e.checks.tpmKey = "required";
 		LicenseTool::IssueResult first = issueWith(e, tpmRequest);
 		TEST_ASSERT(first.ok);
+		L oldFile;
+		TEST_ASSERT(oldFile.loadFromString(first.fileText.toStdString()));
 		QThread::msleep(1100);
 		LicenseTool::IssueResult again = LicenseTool::reissueOfflineLicense(e, first.hash);
 		TEST_ASSERT(again.ok && lic.loadFromString(again.fileText.toStdString()));
 		TEST_ASSERT(lic.getTpmPolicy() == L::TpmPolicy::required && lic.getWrappedKey().empty());
+		TEST_ASSERT(lic.isVerified(pubOf(e)) && lic.getHardwareId() == oldFile.getHardwareId());
+		auto payload = [](const QString& fileText) {
+			const QJsonObject f = QJsonDocument::fromJson(fileText.toUtf8()).object();
+			return QJsonDocument::fromJson(QByteArray::fromBase64(f["payload"].toString().toUtf8())).object();
+		};
+		const QJsonObject before1 = payload(first.fileText), after1 = payload(again.fileText);
+		TEST_ASSERT(!before1["tpmCommit"].toString().isEmpty() && !before1["tpmWrapped"].toString().isEmpty());
+		TEST_ASSERT(before1["tpmCommit"] == after1["tpmCommit"] && before1["tpmWrapped"] == after1["tpmWrapped"] && before1["tpmKey"] == after1["tpmKey"]);
 		Doc f = baseDoc();
 		f.hardwareComponents = HW::Default;
 		LicenseTool::IssueResult noTpm = issueWith(f, plainRequest);

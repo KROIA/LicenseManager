@@ -516,6 +516,8 @@ namespace LicenseTool
 			return "The check profile does not use machine binding (binding is off).";
 		if (c.binding == "required" && !bound)
 			return "The check profile requires binding to a machine.";
+		if (c.tpmKey == "required" && !bound)
+			return "The check profile requires a TPM key, which only a bound license has.";
 		if (bound && doc.hardwareComponents == 0)
 			return "The project has no hardware components selected, so a license cannot be bound.";
 		return QString();
@@ -707,7 +709,8 @@ namespace LicenseTool
 		if (!why.isEmpty())
 		{
 			const bool bound = !rec.hardwareId.isEmpty();
-			const bool bindingProblem = (doc.checks.binding == "off" && bound) || (doc.checks.binding == "required" && !bound);
+			const bool bindingProblem = (doc.checks.binding == "off" && bound) || (doc.checks.binding == "required" && !bound) ||
+									  (doc.checks.tpmKey == "required" && !bound);
 			return issueFail(bindingProblem ? why + " This needs a new license with a request code." : why);
 		}
 

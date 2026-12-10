@@ -62,12 +62,13 @@ public:
 
 private:
 	void applyKind();
+	void applyProfile();   // dates of the check profile (offline licenses only)
 	void applyTemplate();
 	void refreshRequest();
 
 	const LicenseTool::ProjectDocument& m_doc;
 	QComboBox *m_kind, *m_customer, *m_template;
-	QLabel *m_title, *m_nameLabel, *m_seatsLabel;
+	QLabel *m_title, *m_nameLabel, *m_seatsLabel, *m_fromLabel, *m_untilLabel;
 	QSpinBox* m_seats;
 	QWidget* m_offlineOnly;
 	QLineEdit *m_name, *m_from, *m_until;

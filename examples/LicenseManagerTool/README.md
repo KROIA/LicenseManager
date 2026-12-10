@@ -21,7 +21,7 @@ Build with `build.bat` and run `build/<Config>/LicenseManagerTool.exe`.
     if (AppLicense::checkLicenseFile("license.lic", license, clockStatePath) == LicenseManager::License::VerificationResult::valid)
     {
         bool pro = AppLicense::editionPro(license);
-        std::string key = AppLicense::deriveSecret(license, "my-feature");   // binding on
+        std::string key = AppLicense::deriveSecret(license, "my-feature");   // binding on; "" for an unbound license; only after the check returned valid
     }
     std::string request = AppLicense::makeLicenseRequest();   // binding on: the customer sends this
     // online mode: AppLicense::checkOnline(typedKey, leasePath, clockStatePath, lease)
