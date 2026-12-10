@@ -1,8 +1,12 @@
 #include "ToolWindow.h"
 
+#include "CustomersPage.h"
 #include "Dialogs.h"
+#include "LicensesPage.h"
 #include "Pages.h"
+#include "PropertiesPage.h"
 #include "ProjectImport.h"
+#include "ProjectOps.h"
 #include "WelcomePage.h"
 #include "Theme.h"
 #include "ToolRules.h"
@@ -10,6 +14,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QKeyEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -48,6 +53,15 @@ ToolWindow::ToolWindow(Preferences& prefs, QWidget* parent)
 	statusBar()->addWidget(m_status, 1);
 	buildMenus();
 
+	auto clearSearch = [this]() {
+		m_search->blockSignals(true);
+		m_search->clear();
+		m_search->blockSignals(false);
+		m_results->clear();
+		m_results->hide();
+	};
+	connect(&m_session, &Session::opened, this, clearSearch);
+	connect(&m_session, &Session::closed, this, clearSearch);
 	connect(&m_session, &Session::opened, this, &ToolWindow::refreshState);
 	connect(&m_session, &Session::closed, this, &ToolWindow::refreshState);
 	connect(&m_session, &Session::changed, this, &ToolWindow::refreshState);
@@ -67,6 +81,12 @@ ToolWindow::ToolWindow(Preferences& prefs, QWidget* parent)
 	refreshState();
 }
 
+ToolWindow::~ToolWindow()
+{
+	qApp->removeEventFilter(this);
+	disconnect(qApp, nullptr, this, nullptr);
+}
+
 void ToolWindow::buildProjectView(QWidget* view)
 {
 	// Top bar
@@ -79,10 +99,12 @@ void ToolWindow::buildProjectView(QWidget* view)
 	m_dirtyMarker = new QLabel("\u25CF Unsaved changes");   // text plus symbol, not colour alone
 	m_dirtyMarker->setObjectName("chipWarn");
 	QLineEdit* search = new QLineEdit;
-	search->setPlaceholderText("Search (available in a later stage)");
-	search->setEnabled(false);
-	search->setMaximumWidth(420);
+	m_search = search;
+	search->setPlaceholderText("Search customer, product key, hash or hardware id (Ctrl+F)");
+	search->setMaximumWidth(480);
+	search->setClearButtonEnabled(true);
 	search->setAccessibleName("Search");
+	search->installEventFilter(this);
 	QLabel* login = new QLabel("Cloudflare: not checked");
 	login->setObjectName("chip");
 	m_themeButton = new QPushButton;
@@ -114,8 +136,22 @@ void ToolWindow::buildProjectView(QWidget* view)
 	for (int i = 0; i < PageCount; ++i)
 	{
 		m_nav->addItem(kPageNames[i]);
-		m_pages->addWidget(i == Overview ? static_cast<QWidget*>(new OverviewPage(&m_session)) : new PlaceholderPage(kPageNames[i], stage[i]));
+		QWidget* page = nullptr;
+		switch (i)
+		{
+		case Overview: page = new OverviewPage(&m_session); break;
+		case Customers: page = m_customers = new CustomersPage(&m_session); break;
+		case Licenses: page = m_licenses = new LicensesPage(&m_session); break;
+		case Properties: page = m_properties = new PropertiesPage(&m_session); break;
+		default: page = new PlaceholderPage(kPageNames[i], stage[i]); break;
+		}
+		m_pages->addWidget(page);
 	}
+	m_licenses->setPreferences(&m_prefs);
+	connect(m_customers, &CustomersPage::openLicenseRequested, this, [this](const QString& hash) { showPage(Licenses); m_licenses->selectLicense(hash); });
+	connect(m_customers, &CustomersPage::newLicenseRequested, this, [this](const QString& id) { showPage(Licenses); m_licenses->newLicense(id, QString()); });
+	connect(m_licenses, &LicensesPage::openCustomerRequested, this, [this](const QString& id) { showPage(Customers); m_customers->selectCustomer(id); });
+	connect(m_properties, &PropertiesPage::newLicenseRequested, this, [this](const QString& tpl) { showPage(Licenses); m_licenses->newLicense(QString(), tpl); });
 	m_nav->setCurrentRow(Overview);
 	connect(m_nav, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
 
@@ -130,6 +166,22 @@ void ToolWindow::buildProjectView(QWidget* view)
 	v->addWidget(bar);
 	v->addLayout(body, 1);
 
+	m_results = new QListWidget(view);
+	m_results->setAccessibleName("Search results");
+	m_results->hide();
+	connect(search, &QLineEdit::textChanged, this, &ToolWindow::runSearch);
+	connect(search, &QLineEdit::returnPressed, this, [this]() { if (m_results->isVisible() && m_results->count() > 0 && (m_results->item(0)->flags() & Qt::ItemIsEnabled)) jumpToResult(m_results->item(0)->data(Qt::UserRole).toString()); });
+	connect(m_results, &QListWidget::itemActivated, this, [this](QListWidgetItem* it) { jumpToResult(it->data(Qt::UserRole).toString()); });
+	qApp->installEventFilter(this);
+	// Focus moving elsewhere (Tab, another window) also closes the results.
+	connect(qApp, &QApplication::focusChanged, this, [this](QWidget*, QWidget* now) {
+		if (m_results->isVisible() && now != m_search && now != m_results && !(now && m_results->isAncestorOf(now)))
+			m_results->hide();
+	});
+	QAction* find = new QAction(this);
+	find->setShortcut(QKeySequence::Find);
+	connect(find, &QAction::triggered, this, [this]() { m_search->setFocus(); m_search->selectAll(); });
+	addAction(find);
 	connect(lock, &QPushButton::clicked, this, &ToolWindow::lockProject);
 	connect(m_themeButton, &QPushButton::clicked, this, [this]() { m_actDark->toggle(); });
 }
@@ -179,6 +231,7 @@ void ToolWindow::setDark(bool dark)
 
 void ToolWindow::showPage(int page)
 {
+	m_results->hide();
 	m_nav->setCurrentRow(page);
 }
 
@@ -213,6 +266,98 @@ void ToolWindow::refreshState()
 	}
 }
 
+bool ToolWindow::eventFilter(QObject* watched, QEvent* event)
+{
+	// A click outside the search field and its results closes the results.
+	if (event->type() == QEvent::MouseButtonPress && m_results && m_results->isVisible())
+	{
+		QWidget* w = qobject_cast<QWidget*>(watched);
+		if (w && w != m_results && !m_results->isAncestorOf(w) && w != m_search && !m_search->isAncestorOf(w))
+			m_results->hide();
+	}
+	if (watched == m_search && event->type() == QEvent::KeyPress)
+	{
+		const int key = static_cast<QKeyEvent*>(event)->key();
+		if (key == Qt::Key_Down && m_results->isVisible() && m_results->count() > 0)
+		{
+			m_results->setFocus();
+			m_results->setCurrentRow(0);
+			return true;
+		}
+		if (key == Qt::Key_Escape)
+		{
+			m_search->clear();
+			return true;
+		}
+	}
+	return QMainWindow::eventFilter(watched, event);
+}
+
+void ToolWindow::runSearch()
+{
+	m_results->clear();
+	const QString q = m_search->text();
+	if (!m_session.isOpen() || q.trimmed().isEmpty())
+	{
+		m_results->hide();
+		return;
+	}
+	const ProjectDocument& doc = m_session.document();
+	const LicenseTool::SearchResult r = LicenseTool::searchProject(doc, q);
+	auto customerName = [&doc](const QString& id) {
+		for (const LicenseTool::Customer& c : doc.customers)
+			if (c.id == id)
+				return c.name.isEmpty() ? c.company : c.name;
+		return QString("(unassigned)");
+	};
+	for (const QString& id : r.customerIds)
+	{
+		QListWidgetItem* it = new QListWidgetItem("Customer: " + customerName(id));
+		it->setData(Qt::UserRole, "c:" + id);
+		m_results->addItem(it);
+	}
+	int licenses = 0;
+	for (const QString& hash : r.licenseHashes)
+		for (const LicenseTool::LicenseRecord& l : doc.licenses)
+			if (l.hash == hash && licenses++ < 40)
+			{
+				QListWidgetItem* it = new QListWidgetItem("License: " + customerName(l.customerId) + ", " + l.kind +
+														  (l.templateName.isEmpty() ? QString() : ", " + l.templateName) + ", " + LicenseTool::stateText(LicenseTool::licenseState(l)));
+				it->setData(Qt::UserRole, "l:" + hash);
+				m_results->addItem(it);
+			}
+	if (m_results->count() == 0)
+	{
+		QListWidgetItem* it = new QListWidgetItem("No match.");
+		it->setFlags(Qt::NoItemFlags);
+		m_results->addItem(it);
+	}
+	const QPoint at = m_search->mapTo(m_projectView, QPoint(0, m_search->height() + 2));
+	m_results->setGeometry(at.x(), at.y(), qMax(m_search->width(), 420), qMin(280, 12 + 28 * m_results->count()));
+	m_results->raise();
+	m_results->show();
+}
+
+void ToolWindow::jumpToResult(const QString& code)
+{
+	if (code.startsWith("c:") && !m_customers->confirmDiscard())   // the jump would replace the customer form
+		return;
+	m_search->blockSignals(true);
+	m_search->clear();
+	m_search->blockSignals(false);
+	m_results->hide();
+	if (code.startsWith("c:"))
+	{
+		showPage(Customers);
+		m_customers->selectCustomer(code.mid(2));
+	}
+	else if (code.startsWith("l:"))
+	{
+		showPage(Licenses);
+		m_licenses->selectLicense(code.mid(2));
+	}
+}
+
 void ToolWindow::rememberOpened()
 {
 	m_prefs.recent = LicenseTool::recentAdd(m_prefs.recent, m_session.path());
@@ -227,7 +372,18 @@ void ToolWindow::showError(const QString& title, const QString& text)
 
 bool ToolWindow::confirmLeave()
 {
-	if (!m_session.isOpen() || !m_session.isDirty())
+	if (!m_session.isOpen())
+		return true;
+	// Edits typed into a form but not applied are not part of the project: saving does not keep them.
+	if (m_customers->hasUnsavedForm() || m_properties->hasUnsavedForm())
+	{
+		if (QMessageBox::question(this, "Unsaved form", "A form has edits that were not saved. Discard them?",
+								  QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Discard)
+			return false;
+		m_customers->discardForm();
+		m_properties->discardForm();
+	}
+	if (!m_session.isDirty())
 		return true;
 	QMessageBox box(QMessageBox::Question, "Unsaved changes", "The project has unsaved changes.",
 					QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);

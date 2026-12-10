@@ -1,0 +1,81 @@
+#pragma once
+// Dialogs of the offline license workflow (spec 7.1, 7.4): value editors, new license, re-issue.
+// They collect input; the page calls the ProjectOps functions.
+
+#include "ProjectOps.h"
+
+#include <QDialog>
+#include <QMap>
+
+class QCheckBox;
+class QDialogButtonBox;
+class QFormLayout;
+class QLabel;
+class QLineEdit;
+class QComboBox;
+class QPlainTextEdit;
+class QRadioButton;
+
+// One editor per non-retired property, typed (bool checkbox, int and text line edit).
+class ValuesEditor : public QWidget
+{
+	Q_OBJECT
+public:
+	explicit ValuesEditor(QWidget* parent = nullptr);
+	void setup(const LicenseTool::ProjectDocument& doc, const QMap<QString, QString>& values);
+	// A value is kept when it differs from the property's default or was in the initial values
+	// (so a changed default later does not change old licenses silently). Values of retired
+	// properties in the initial map are carried through unchanged.
+	QMap<QString, QString> values() const;
+
+signals:
+	void edited();   // the user changed a value
+
+private:
+	struct Row
+	{
+		LicenseTool::Property prop;
+		QCheckBox* box = nullptr;
+		QLineEdit* edit = nullptr;
+		bool initial = false;
+	};
+	QFormLayout* m_form;
+	QList<Row> m_rows;
+	QMap<QString, QString> m_carry;
+};
+
+class NewLicenseDialog : public QDialog
+{
+	Q_OBJECT
+public:
+	NewLicenseDialog(const LicenseTool::ProjectDocument& doc, const QString& customerId, const QString& templateName,
+					 QWidget* parent = nullptr);
+	~NewLicenseDialog() override;
+	LicenseTool::OfflineIssue issue() const;
+
+private:
+	void applyTemplate();
+	void refreshRequest();
+
+	const LicenseTool::ProjectDocument& m_doc;
+	QComboBox *m_customer, *m_template;
+	QLineEdit *m_name, *m_from, *m_until;
+	ValuesEditor* m_values;
+	QRadioButton *m_bind, *m_unbound;
+	QPlainTextEdit* m_request;
+	QLabel *m_requestInfo, *m_unboundWarning;
+	QDialogButtonBox* m_buttons;
+};
+
+class ReissueDialog : public QDialog
+{
+	Q_OBJECT
+public:
+	ReissueDialog(const LicenseTool::ProjectDocument& doc, const LicenseTool::LicenseRecord& record, QWidget* parent = nullptr);
+	LicenseTool::ReissueChanges changes() const;
+
+private:
+	const LicenseTool::LicenseRecord m_record;
+	ValuesEditor* m_values;
+	QLineEdit *m_from, *m_until;
+};

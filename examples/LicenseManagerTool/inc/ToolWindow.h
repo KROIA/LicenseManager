@@ -9,10 +9,14 @@
 
 class QAction;
 class QLabel;
+class QLineEdit;
 class QListWidget;
 class QPushButton;
 class QStackedWidget;
 class WelcomePage;
+class CustomersPage;
+class LicensesPage;
+class PropertiesPage;
 
 class ToolWindow : public QMainWindow
 {
@@ -21,13 +25,18 @@ public:
 	enum Page { Overview, Customers, Licenses, Properties, Server, Code, Diagnostics, PageCount };
 
 	ToolWindow(Preferences& prefs, QWidget* parent = nullptr);
+	~ToolWindow() override;
 	Session& session() { return m_session; }
 	void setDark(bool dark);
 	// Shows a page of the open project (also used by --screenshots).
 	void showPage(int page);
+	CustomersPage* customersPage() { return m_customers; }
+	LicensesPage* licensesPage() { return m_licenses; }
+	PropertiesPage* propertiesPage() { return m_properties; }
 
 protected:
 	void closeEvent(QCloseEvent* event) override;
+	bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
 	void buildMenus();
@@ -35,6 +44,8 @@ private:
 	void refreshState();
 	void refreshRecent();
 	void rememberOpened();
+	void runSearch();
+	void jumpToResult(const QString& code);
 
 	// Each returns without a message box when the user cancels.
 	void newProject();
@@ -59,6 +70,11 @@ private:
 	QWidget* m_projectView;
 	QListWidget* m_nav;
 	QStackedWidget* m_pages;
+	CustomersPage* m_customers = nullptr;
+	LicensesPage* m_licenses = nullptr;
+	PropertiesPage* m_properties = nullptr;
+	QLineEdit* m_search = nullptr;
+	QListWidget* m_results = nullptr;
 	QLabel *m_projectName, *m_dirtyMarker, *m_status;
 	QPushButton* m_themeButton;
 	QAction *m_actNew, *m_actOpen, *m_actSave, *m_actLock, *m_actClose, *m_actPassword, *m_actBackup, *m_actDark;

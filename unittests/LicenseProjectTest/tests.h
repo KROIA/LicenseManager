@@ -4,3 +4,5 @@
 #include "tests/TST_ProjectStore.h"
 #include "tests/TST_ProjectImport.h"
 #include "tests/TST_ToolRules.h"
+#include "tests/TST_ProjectOps.h"
+#include "tests/TST_RequestInfo.h"

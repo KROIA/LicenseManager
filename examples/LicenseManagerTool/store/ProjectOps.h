@@ -1,0 +1,160 @@
+#pragma once
+// Rules of the license project that need no widgets (spec sections 6, 7, 8): property
+// definitions, templates, customers, offline licenses, states, delivery text, file check.
+// Plain functions on the project document; Qt Core and the library only. They change the
+// document in memory and never save it; the caller saves through ProjectStore.
+// No function logs, and none puts the private key or the application key into history,
+// delivery text or any file.
+
+#include "ProjectModel.h"
+
+#include "LicenseManager.h"
+
+#include <QString>
+#include <QStringList>
+
+namespace LicenseTool
+{
+	const int kMaxProperties = 64;
+	const int kMaxTextValue = 256;
+
+	QString currentIsoUtc();   // "YYYY-MM-DDTHH:MM:SS"
+
+	// ---- History (7.7). Actions the tool writes: created, file issued, re-issued, blocked,
+	// unblocked, seats changed, validity changed, properties changed, machine freed, deleted on server.
+	void appendHistory(LicenseRecord& record, const QString& action, const QString& detail = QString());
+
+	// ---- Properties (6)
+	bool isReservedPropertyKey(const QString& key);   // prefix "lm."
+	// bool "0"/"1"; int decimal signed 64 bit (optional '-', digits only); text at most 256 characters.
+	bool validatePropertyValue(const Property& property, const QString& value, QString* error = nullptr);
+	// Every key must be a defined property and every value valid for its type.
+	bool validateValues(const ProjectDocument& doc, const QMap<QString, QString>& values, QString* error = nullptr);
+	bool propertyUsedByLicense(const ProjectDocument& doc, const QString& key);
+	// Warnings to show before a definition is saved (before == nullptr for a new one).
+	QStringList propertyWarnings(const Property* before, const Property& after);
+	// New property (any time, 6.3). addedAt is set here.
+	bool addProperty(ProjectDocument& doc, Property property, QString* error = nullptr);
+	// Once a license exists, key and type cannot change. Without licenses a new key is also
+	// renamed in the templates.
+	bool changeProperty(ProjectDocument& doc, QString key, const Property& changed, QString* error = nullptr);
+	bool setPropertyRetired(ProjectDocument& doc, QString key, bool retired, QString* error = nullptr);
+	// Refused while a license uses the property (retire it instead). Also removes it from templates.
+	bool deleteProperty(ProjectDocument& doc, QString key, QString* error = nullptr);
+
+	// ---- Templates (7.5)
+	bool addTemplate(ProjectDocument& doc, const Template& tpl, QString* error = nullptr);
+	bool changeTemplate(ProjectDocument& doc, QString name, const Template& tpl, QString* error = nullptr);
+	bool deleteTemplate(ProjectDocument& doc, QString name, QString* error = nullptr);
+
+	struct LicenseDraft
+	{
+		QString kind;
+		QString templateName;
+		QMap<QString, QString> values;
+		int seats = 1;
+		QString validFrom;
+		QString validUntil;   // end of the day today + validDays, "YYYY-MM-DDT23:59:59"; "" for no end
+	};
+	// Names, keys, ids and hashes are taken by value on purpose: callers often pass a reference into
+	// the document's own lists, which these functions modify.
+	// Copies the template; later changes of the template do not touch the license.
+	bool draftFromTemplate(const ProjectDocument& doc, const QString& templateName, LicenseDraft& out,
+						   QString* error = nullptr, const QString& nowIso = QString());
+
+	// ---- Customers (8)
+	// Returns the new id, "" on error. A customer needs a name or a company.
+	QString addCustomer(ProjectDocument& doc, Customer customer, QString* error = nullptr);
+	bool changeCustomer(ProjectDocument& doc, QString id, const Customer& customer, QString* error = nullptr);
+	// Refused while a license is assigned.
+	bool deleteCustomer(ProjectDocument& doc, QString id, QString* error = nullptr);
+
+	struct SearchResult
+	{
+		QStringList customerIds;
+		QStringList licenseHashes;   // matching licenses and all licenses of matching customers
+	};
+	// Customer fields (substring, any case); license id (key with or without dashes, any case, at
+	// least 4 characters); hash prefix and hardware id prefix (8 or more hex characters); a request
+	// code (its hardware id). Empty text finds nothing.
+	SearchResult searchProject(const ProjectDocument& doc, const QString& text);
+
+	// ---- Offline licenses (7.1, 7.4)
+	// The project's application key, created once if the document has none. false: no random numbers.
+	bool ensureAppKey(ProjectDocument& doc);
+
+	struct OfflineIssue
+	{
+		QString customerId;    // "" = unassigned
+		QString name;          // license name; "" = the customer's name, else company
+		bool bind = false;     // bind to a PC: requires requestText; without bind requestText must be empty
+		QString requestText;   // pasted request code or bare hardware id
+		QString validFrom;     // "" = no bound, else a date or date and time (UTC)
+		// "" = no end. A date-only end means "valid through that day (UTC)": the tool writes
+		// <date>T23:59:59. Must lie in the future.
+		QString validUntil;
+		QString templateName;  // for the record only
+		QMap<QString, QString> values;
+	};
+	struct IssueResult
+	{
+		bool ok = false;
+		QString error;
+		QString hash;        // key of the record in the document
+		QString fileText;    // the .lic file
+	};
+	// Builds, signs and stores a new offline license record. With a machine key in the request the
+	// application key is wrapped for it. Refused when the offline mode is off, when bind and
+	// requestText disagree (including a whitespace-only text), or when the end is not in the future.
+	// The document is unchanged on failure.
+	IssueResult issueOfflineLicense(ProjectDocument& doc, const OfflineIssue& issue);
+
+	struct ReissueChanges
+	{
+		bool setValues = false;
+		QMap<QString, QString> values;
+		bool setValidity = false;
+		QString validFrom, validUntil;
+	};
+	// New file from the stored record: same license id and hardware binding and wrapped key, new
+	// issuedAt and nonce. Legacy records (no license id) cannot be re-issued; neither can a license
+	// whose end has passed (change the validity in the same call).
+	IssueResult reissueOfflineLicense(ProjectDocument& doc, QString hash, const ReissueChanges& changes = ReissueChanges());
+
+	// Assign to a customer ("" = unassigned); history entry "assigned".
+	bool assignLicense(ProjectDocument& doc, QString hash, QString customerId, QString* error = nullptr);
+	// Removes the local record. Refused for records that exist on the server (deleted there, stage 5).
+	// The typed confirmation is the caller's job. The history goes with the record.
+	bool deleteLicenseRecord(ProjectDocument& doc, QString hash, QString* error = nullptr);
+
+	// ---- State (7.3), delivery (7.6), file check
+	enum class LicenseState { blocked, expired, notYetValid, expiring, seatsFull, active };
+	struct StateInfo
+	{
+		LicenseState state = LicenseState::active;
+		int daysLeft = 0;   // for expiring
+	};
+	// First matching rule in the order of the enum. machinesInUse < 0: unknown (no seats check).
+	StateInfo licenseState(const LicenseRecord& record, const QString& nowIso = QString(), int machinesInUse = -1);
+	QString stateText(const StateInfo& info);
+
+	// The project's delivery text with {customer} {company} {licenseId} {validUntil} {seats}.
+	// {licenseId} is the product key with dashes. Placeholders are replaced once, in one pass.
+	QString deliveryText(const ProjectDocument& doc, const LicenseRecord& record);
+
+	struct FileCheck
+	{
+		bool loaded = false;    // the text is a license file
+		LicenseManager::License::VerificationResult result = LicenseManager::License::VerificationResult::malformed;
+		QString text;           // License::toString(result), or why it could not be loaded
+		QString licenseId;      // product key with dashes
+		QString matchedHash;    // record of this project with the same license id, if any
+	};
+	// Verifies a .lic text against the project's offline public key. hardwareId = the machine to
+	// check for; "" checks the file itself (its own binding is accepted). licenseId and matchedHash
+	// are filled only when the signature verifies; a file without a license id (old generator) is
+	// matched to its legacy record by the SHA-256 of the exact file text. The caller checks the file
+	// size before reading it (a text over 1 MiB is not loaded here either).
+	FileCheck checkLicenseFile(const ProjectDocument& doc, const QString& fileText,
+							   const QString& hardwareId = QString(), const QString& nowIso = QString());
+}

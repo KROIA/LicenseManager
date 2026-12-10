@@ -2,13 +2,21 @@
 
 #include "AppSettingsImpl.h"
 #include "Dialogs.h"
+#include "LicenseDialogs.h"
+#include "CustomersPage.h"
+#include "LicensesPage.h"
+#include "ProjectOps.h"
 #include "ProjectStore.h"
+#include "PropertiesPage.h"
 #include "ToolWindow.h"
 
 #include <QApplication>
 #include <QCryptographicHash>
+#include <QDate>
 #include <QDateTime>
 #include <QDir>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPixmap>
 #include <QTemporaryDir>
 #include <QTextStream>
@@ -19,32 +27,107 @@ namespace
 {
 	const QSize kWindowSize(1280, 800);
 
+	// Made-up request code (fixed ids): no real hardware id or machine key goes into the sample data.
+	QString syntheticRequest()
+	{
+		QJsonObject o;
+		o["h"] = QString("0123456789abcdef").repeated(4);
+		o["k"] = QString("fedcba9876543210").repeated(4);
+		return "LMREQ1:" + QString::fromLatin1(QJsonDocument(o).toJson(QJsonDocument::Compact)
+												   .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+	}
+
 	// Made-up data: nothing here is real.
 	ProjectDocument sampleDocument()
 	{
 		ProjectDocument d = ProjectStore::newDocument("Sample App", true, true);
+		auto prop = [&d](const char* key, const char* type, const char* def, const char* label, const char* desc, bool retired = false) {
+			Property p;
+			p.key = key;
+			p.type = type;
+			p.defaultValue = def;
+			p.label = label;
+			p.description = desc;
+			addProperty(d, p);
+			if (retired)
+				setPropertyRetired(d, key, true);
+		};
+		prop("edition.pro", "bool", "0", "Pro edition", "Unlocks export and scripting");
+		prop("export.pdf", "bool", "0", "PDF export", "Enables the PDF exporter");
+		prop("max.projects", "int", "3", "Maximum projects", "Projects open at the same time");
+		prop("support.level", "text", "community", "Support level", "Shown in the About box");
+		prop("beta.scripting", "bool", "1", "Scripting beta", "Early access to the scripting console");
+		prop("export.dxf", "bool", "0", "DXF export (old)", "Replaced by export.pdf", true);
+
+		Template pro;
+		pro.name = "Pro, 1 year";
+		pro.kind = "offline";
+		pro.validDays = 365;
+		pro.values = {{"edition.pro", "1"}, {"export.pdf", "1"}, {"max.projects", "20"}, {"support.level", "priority"}};
+		addTemplate(d, pro);
+		Template basic;
+		basic.name = "Basic, no end";
+		basic.kind = "offline";
+		basic.values = {{"max.projects", "5"}};
+		addTemplate(d, basic);
+		Template team;
+		team.name = "Team, 5 seats";
+		team.kind = "online";
+		team.seats = 5;
+		team.validDays = 365;
+		team.values = {{"edition.pro", "1"}};
+		addTemplate(d, team);
+
 		const char* names[] = {"Ada Example", "Bob Sample", "Cy Placeholder"};
+		QStringList ids;
 		for (int i = 0; i < 3; ++i)
 		{
 			Customer c;
-			c.id = QString("cus_%1").arg(i + 1, 4, 10, QChar('0'));
 			c.name = names[i];
 			c.company = QString("Example Company %1").arg(i + 1);
 			c.email = QString("customer%1@example.invalid").arg(i + 1);
-			c.created = "2026-01-15T10:00:00";
-			d.customers.append(c);
+			c.orderRef = QString("ORD-%1").arg(1000 + i);
+			ids << addCustomer(d, c);
 		}
-		for (int i = 0; i < 5; ++i)
-		{
-			LicenseRecord l;
-			l.licenseId = QString("sample-license-%1").arg(i);
-			l.hash = QString::fromLatin1(QCryptographicHash::hash(l.licenseId.toUtf8(), QCryptographicHash::Sha256).toHex());
-			l.kind = i % 2 ? "online" : "offline";
-			l.customerId = d.customers.at(i % 3).id;
-			l.templateName = "Standard";
-			l.createdAt = "2026-02-01T09:00:00";
-			d.licenses.append(l);
-		}
+		auto issue = [&](const QString& customer, const QString& tpl, const QString& from, const QString& until, bool bound) {
+			OfflineIssue o;
+			o.customerId = customer;
+			o.templateName = tpl;
+			o.validFrom = from;
+			o.validUntil = until;
+			if (tpl == "Pro, 1 year")
+				o.values = pro.values;
+			else if (tpl == "Basic, no end")
+				o.values = basic.values;
+			o.bind = bound;
+			if (bound)
+				o.requestText = syntheticRequest();
+			return issueOfflineLicense(d, o);
+		};
+		const QString today = QDate::currentDate().toString(Qt::ISODate);
+		issue(ids.at(0), "Pro, 1 year", today, QDate::currentDate().addYears(1).toString(Qt::ISODate), true);   // active, bound, wrapped key
+		issue(ids.at(1), "Pro, 1 year", "", QDate::currentDate().addDays(12).toString(Qt::ISODate), false);     // expiring
+		issue(ids.at(1), "Basic, no end", "", "", false);                                                      // active, no end
+		issue(ids.at(2), "Basic, no end", QDate::currentDate().addDays(20).toString(Qt::ISODate), "", false);   // not yet valid
+		issue(ids.at(2), "Pro, 1 year", "2025-01-01", "2999-12-31", false);                                    // expired:
+		d.licenses.last().validUntil = "2025-12-31T23:59:59";   // issuing into the past is refused, so patch the record
+		issue(QString(), "Basic, no end", "", "", false);                                                      // unassigned
+		// An online record and a blocked one, set directly (the online workflow is a later stage).
+		LicenseRecord online;
+		online.licenseId = "SAMPLEONLINE0000000000000";
+		online.hash = QString::fromLatin1(QCryptographicHash::hash(online.licenseId.toUtf8(), QCryptographicHash::Sha256).toHex());
+		online.kind = "online";
+		online.customerId = ids.at(0);
+		online.templateName = "Team, 5 seats";
+		online.seats = 5;
+		online.validUntil = QDate::currentDate().addYears(1).toString(Qt::ISODate);
+		online.createdAt = "2026-02-01T09:00:00";
+		online.onServer = true;
+		d.licenses.append(online);
+		online.licenseId = "SAMPLEBLOCKED0000000000000";
+		online.hash = QString::fromLatin1(QCryptographicHash::hash(online.licenseId.toUtf8(), QCryptographicHash::Sha256).toHex());
+		online.blocked = true;
+		d.licenses.append(online);
 		return d;
 	}
 
@@ -124,6 +207,17 @@ int runScreenshots(const QString& folderArg)
 			window.showPage(p);
 			window.resize(kWindowSize);
 			ok &= save(window, folder, "main-" + pageNames.at(p) + suffix, out);
+			if (p == ToolWindow::Properties)
+			{
+				window.propertiesPage()->showTemplates(true);
+				ok &= save(window, folder, "main-templates" + suffix, out);
+				window.propertiesPage()->showTemplates(false);
+			}
+		}
+		{
+			NewLicenseDialog nl(window.session().document(), window.session().document().customers.value(1).id, "Pro, 1 year");
+			nl.resize(nl.sizeHint().expandedTo(QSize(640, 0)));
+			ok &= save(nl, folder, "new-license" + suffix, out);
 		}
 		window.session().lock();
 	}

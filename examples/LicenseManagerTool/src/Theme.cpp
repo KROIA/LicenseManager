@@ -62,6 +62,24 @@ QLabel#crit { color: @crit@; font-weight: 600; }
 QLabel#chip, QLabel#chipWarn { padding: 0 7px; border: 1px solid @muted@; border-radius: 3px; font-size: 11.5px; font-weight: 600; color: @muted@; background: @surface@; }
 QLabel#chipWarn { color: @warn@; border-color: @warn@; }
 
+QTableWidget { border: 1px solid @line@; background: @surface@; gridline-color: @line@; }
+QTableWidget:focus { border: 2px solid @accent@; }
+QTableWidget::item { padding: 3px 6px; border-bottom: 1px solid @line@; }
+QTableWidget::item:selected { background: @accent@; color: @onaccent@; }
+QHeaderView::section { background: @bg@; color: @ink@; border: 0; border-bottom: 1px solid @line@; border-right: 1px solid @line@; padding: 4px 8px; font-weight: 700; }
+QTabWidget::pane { border: 1px solid @line@; background: @surface@; }
+QTabBar::tab { padding: 6px 14px; border: 1px solid @line@; border-bottom: 0; background: @bg@; }
+QTabBar::tab:selected { background: @surface@; border-top: 3px solid @accent@; }
+QTabBar::tab:focus { border: 2px solid @accent@; }
+QComboBox, QSpinBox { padding: 2px 6px; border: 1px solid @line@; border-radius: 3px; background: @surface@; }
+QComboBox:focus, QSpinBox:focus { border: 2px solid @accent@; }
+QPlainTextEdit { padding: 3px; }
+QRadioButton { border: 1px solid transparent; padding: 1px 3px; }
+QRadioButton::indicator { width: 12px; height: 12px; border: 2px solid @ink@; border-radius: 8px; background: @surface@; }
+QRadioButton::indicator:checked { background: @accent@; border: 2px solid @ink@; }
+QRadioButton:focus { border: 1px dashed @accent@; }
+QScrollArea { background: @surface@; }
+QScrollArea > QWidget > QWidget { background: @surface@; }
 QFrame#topbar { background: @surface@; border-bottom: 1px solid @line@; }
 QLabel#project { font-size: 14px; font-weight: 600; }
 QListWidget#nav { background: @navbg@; border: 0; border-right: 1px solid @line@; padding-top: 8px; }
