@@ -320,8 +320,7 @@ void ChecksPage::apply()
 	}
 	if (!onlineComponentsLocked(d))
 		c.onlineComponents = m_sameOnline->isChecked() ? 0 : static_cast<int>(readMask(m_onlineComp));
-	if (c.onlineComponents == components && c.onlineComponents != 0)
-		c.onlineComponents = 0;   // identical to the offline binding: store as "same"
+	// An explicit mask equal to the offline one is kept: only the "same" box stores 0.
 	const bool changed = c.time != d.checks.time || c.binding != d.checks.binding || c.tpmKey != d.checks.tpmKey || c.clock != d.checks.clock ||
 						 c.clockRegistry != d.checks.clockRegistry || c.tpmClock != d.checks.tpmClock || c.onlineComponents != d.checks.onlineComponents ||
 						 components != d.hardwareComponents || salt != d.hardwareSalt;

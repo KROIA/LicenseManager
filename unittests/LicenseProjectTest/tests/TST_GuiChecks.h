@@ -136,18 +136,12 @@ private:
 		QCheckBox* same = get<QCheckBox>(page, "checksSameOnline");
 		TEST_ASSERT(same->isChecked() && same->isEnabled());
 		TEST_ASSERT(!get<QCheckBox>(page, "checksOnlineComp0")->isEnabled());   // follows the offline mask
-		// KNOWN TOOL BUG (reported with LM-35): unticking "Same as offline binding" has no effect. apply() reads the
-		// still disabled online boxes (= the offline mask), stores "same" again and refresh() ticks the box back, so
-		// the online mask can never be edited in the window. This pins today's behaviour; when it is fixed, change
-		// the next line to expect true and drop the document edit below.
-		TEST_ASSERT(!G::setChecked(same, false) && same->isChecked());
-		p.doc().checks.onlineComponents = HW::VolumeSerial | HW::MachineGuid | HW::ComputerName;   // what the page cannot do yet
+		p.doc().hardwareComponents = HW::VolumeSerial | HW::MachineGuid | HW::ComputerName;
 		p.session.markChanged();
-		TEST_ASSERT(!same->isChecked() && get<QCheckBox>(page, "checksOnlineComp0")->isEnabled());
-		TEST_ASSERT(G::setChecked(get<QCheckBox>(page, "checksOnlineComp2"), false));
-		TEST_ASSERT(p.doc().checks.onlineComponents == 0);   // equal to the offline mask: stored as "same"
-		p.doc().checks.onlineComponents = HW::VolumeSerial | HW::MachineGuid | HW::ComputerName;
-		p.session.markChanged();
+		// unticking seeds an explicit online mask from the offline one and enables the boxes
+		TEST_ASSERT(G::setChecked(same, false) && !same->isChecked());
+		TEST_ASSERT(p.doc().checks.onlineComponents == (HW::VolumeSerial | HW::MachineGuid | HW::ComputerName));
+		TEST_ASSERT(get<QCheckBox>(page, "checksOnlineComp0")->isEnabled());
 		TEST_ASSERT(G::setChecked(get<QCheckBox>(page, "checksOnlineComp4"), true));
 		TEST_ASSERT(G::setChecked(get<QCheckBox>(page, "checksOnlineComp2"), false));
 		TEST_ASSERT(p.doc().checks.onlineComponents == (HW::VolumeSerial | HW::MachineGuid | HW::CpuInfo));
