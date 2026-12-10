@@ -28,6 +28,14 @@ Payload keys (all signed, so editing any of them invalidates the license):
 * **issuedAt:** UTC `YYYY-MM-DDTHH:MM:SS`. Set by the first `signLicense()` and kept when re-signing.
 * **nonce:** Only used by online-issued licenses, empty otherwise.
 * **wrappedKey:** Application key encrypted for one machine (empty if unused). See [Hardening, layer 10](Hardening.md#10-derived-secret-non-boolean-verification--the-key-technique).
+* **tpmPolicy, tpmKey, tpmPub, tpmWrapped, tpmCommit:** Optional TPM key binding (opt-in, see [Hardening, TPM key binding](Hardening.md#tpm-key-binding-opt-in)). Written only when the license is bound to a TPM key, otherwise all five are absent and the payload is byte-identical to one without TPM support. They are all-or-nothing:
+  * `tpmPolicy`: `"preferred"` (TPM key replaces the hardware id compare when it works, the hardware id stays the fallback) or `"required"` (only the TPM key counts; the license has no `wrappedKey`).
+  * `tpmKey`: name of the customer's TPM key (`[A-Za-z0-9_-]{1,64}`).
+  * `tpmPub`: SHA-256 (64 lowercase hex) of the DER SubjectPublicKeyInfo of that key.
+  * `tpmWrapped`: base64 of the application key encrypted with RSA-OAEP-SHA256 (MGF1-SHA256, empty label) for that key, exactly 256 bytes.
+  * `tpmCommit`: SHA-256 hex of `"LMTPM1\x1e" + appKey` (raw key bytes). The library accepts a TPM decryption only if its result matches this value.
+
+  A file with an unknown `tpmPolicy`, a missing or malformed one of the other four, or a `required` license that also has `wrappedKey` is `malformed` (fail closed). Library versions without TPM support ignore these fields and check the hardware id, so they never accept more than before.
 
 Because the signature covers the stored payload bytes, verification does not
 re-serialize anything, and another tool can issue licenses without reproducing
@@ -189,8 +197,19 @@ std::string use = License::normalizeLicenseId(typed);        // drops '-' and wh
 std::string req = HardwareId::makeLicenseRequest(components, salt);   // "LMREQ1:<base64url>" for the vendor
 std::string hw, mk;
 bool parsed = HardwareId::parseLicenseRequest(req, hw, mk);           // vendor side; bare hardware id: mk empty
+
+// Opt-in TPM key binding (LMREQ2, see Hardening.md): the request also carries a TPM key.
+std::string req2 = HardwareId::makeLicenseRequestTpm(components, salt);   // "LMREQ2:..." (LMREQ1 without a TPM)
+std::string keyName, keyDer;
+HardwareId::parseLicenseRequest(req2, hw, mk, keyName, keyDer);           // vendor side (also parses LMREQ1)
+license.wrapAppKeyTpm(appKey, keyName, keyDer, License::TpmPolicy::preferred);   // or required
 ```
 
 Text passed to the product key functions must be UTF-8 (e.g. `QString::toStdString()`); other encodings count as not a key. `generateLicenseId()` and `generateAppKey()` return an empty string if the random generator fails.
 
 The product key functions give the same results as `server/cloudflare/scripts/license.mjs` (shared examples in the unit tests).
+
+## Request code formats
+
+* `LMREQ1:` + base64url (no padding) of `{"h":"<hardwareId>","k":"<machineKey>"}` (both 64 lowercase hex); at most 512 characters.
+* `LMREQ2:` + base64url (no padding) of `{"h":..,"k":..,"n":"<TPM key name>","t":"<base64url DER SubjectPublicKeyInfo>"}`; at most 1024 characters. `n` matches `[A-Za-z0-9_-]{1,64}`, `t` is exactly one RSA-2048 key (e = 65537, odd modulus) with no trailing bytes. Anything else is rejected. The key name is `"LM-" + first 32 hex of SHA-256("LMTPMKEY1\x1e" + salt)`, so every application (salt) has its own key.

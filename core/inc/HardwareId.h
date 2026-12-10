@@ -101,9 +101,22 @@ namespace LicenseManager
         static std::string makeLicenseRequest(std::uint32_t components = Default,
                                               const std::string& salt = std::string());
 
-        // Parses untrusted text: a request code (<= 512 chars, both fields 64 lowercase hex) or a bare
-        // hardware id (64 lowercase hex; machineKey is then empty). Surrounding whitespace is ignored.
-        // false -> both outputs are cleared.
+        // Like makeLicenseRequest, plus a TPM key (LM-29): "LMREQ2:<base64url, no padding, of
+        // {"h":..,"k":..,"n":"<TPM key name>","t":"<base64url DER SubjectPublicKeyInfo>"}>". The key
+        // (user scope, non-exportable RSA-2048, name derived from the salt) is created on first use,
+        // which can take seconds. Falls back to the LMREQ1 code if there is no TPM / the key
+        // cannot be created. "" if none of the components is available.
+        static std::string makeLicenseRequestTpm(std::uint32_t components = Default,
+                                                 const std::string& salt = std::string());
+
+        // Parses untrusted text: a request code (LMREQ1 <= 512 chars, LMREQ2 <= 1024 chars, h and k 64
+        // lowercase hex) or a bare hardware id (64 lowercase hex; machineKey is then empty). Surrounding
+        // whitespace is ignored. false -> all outputs are cleared. LMREQ2 additionally needs a valid key name
+        // and a Tpm::isValidPublicKey() key; tpmKeyName / tpmPublicKeyDer are empty for the other forms.
+        static bool parseLicenseRequest(const std::string& text, std::string& hardwareId,
+                                        std::string& machineKey, std::string& tpmKeyName,
+                                        std::string& tpmPublicKeyDer);
+        // Same, without the TPM outputs (accepts LMREQ1 and LMREQ2).
         static bool parseLicenseRequest(const std::string& text, std::string& hardwareId,
                                         std::string& machineKey);
 

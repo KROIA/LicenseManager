@@ -22,8 +22,13 @@ namespace LicenseManager
 			expired,            // current time is after validUntil
 			clockTampering,     // system clock appears to have been rolled back
 			malformed,          // required fields missing / unparseable
-			revoked             // license server: license revoked or unknown (see LicenseServer)
+			revoked,            // license server: license revoked or unknown (see LicenseServer)
+			tpmRequired         // license needs its TPM key (tpmPolicy required), not usable here
 		};
+
+		// Opt-in TPM key binding (LM-29). preferred: the TPM key replaces the hardware id compare
+		// when it works, the hardware id stays the fallback. required: only the TPM key counts.
+		enum class TpmPolicy { none, preferred, required };
 
 		License();
 		License(const License& other);
@@ -229,7 +234,28 @@ namespace LicenseManager
 		static std::string generateAppKey();
 		// Encrypts the application key (hex) for a machine (64 hex chars) with
 		// AES-256-GCM and stores it as the wrapped key. false on malformed input.
+		// Refused (false) while the TPM policy is required: such licenses never carry a machine-wrapped key.
 		bool wrapAppKey(const std::string& appKeyHex, const std::string& machineKeyHex);
+
+		// Vendor side, OpenSSL only (no TPM needed). Wraps the application key with OAEP-SHA256 for the TPM
+		// key of a customer (name + DER public key from HardwareId::parseLicenseRequest) and sets
+		// the TPM fields (they become part of the signed payload). policy must be preferred or required;
+		// required also clears the machine-wrapped key. false on invalid input (nothing changes).
+		bool wrapAppKeyTpm(const std::string& appKeyHex, const std::string& tpmKeyName,
+						   const std::string& tpmPublicKeyDer, TpmPolicy policy);
+		TpmPolicy getTpmPolicy() const
+		{
+			return m_tpmPolicy;
+		}
+		const std::string& getTpmKeyName() const
+		{
+			return m_tpmKey;
+		}
+		// SHA-256 hex of the DER public key the license is bound to ("" without TPM binding).
+		const std::string& getTpmPublicKeyFingerprint() const
+		{
+			return m_tpmPub;
+		}
 		// Application key as lowercase hex, "" if missing / wrong key / malformed.
 		std::string unwrapAppKey(const std::string& machineKeyHex) const;
 
@@ -265,7 +291,14 @@ namespace LicenseManager
 		std::string m_issuedAt;
 		std::string m_nonce;
 		std::string m_wrappedKey;
+		TpmPolicy m_tpmPolicy = TpmPolicy::none;
+		std::string m_tpmKey;        // TPM key name
+		std::string m_tpmPub;        // sha256 hex of the DER public key
+		std::string m_tpmWrapped;    // base64 OAEP-SHA256(appKey)
+		std::string m_tpmCommit;     // sha256 hex of "LMTPM1\x1e" + appKey
+		bool m_tpmMalformed = false; // loaded TPM fields unusable: check() fails closed
 		std::string m_signedPayload; // exact bytes signed / loaded (schema 3)
+		bool tpmDecrypt(std::string& appKey) const;
 		std::string buildPayload3() const;
 		VerificationResult checkImpl(const std::string& publicKey, const std::string& currentHardwareId,
 									 const AntiTamper::ClockState& clockState, const std::string& nowIso) const;
@@ -298,6 +331,11 @@ namespace LicenseManager
 				std::string issuedAt;
 				std::string nonce;
 				std::string wrappedKey;
+				std::string tpmPolicy;
+				std::string tpmKey;
+				std::string tpmPub;
+				std::string tpmWrapped;
+				std::string tpmCommit;
 			};
 			struct Messages
 			{

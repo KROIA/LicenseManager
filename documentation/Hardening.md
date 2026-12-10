@@ -371,6 +371,42 @@ own machine. The wrapped key needs an exact hardware match (no K-of-N tolerance)
 a hardware change needs a new license.
 
 ---
+### TPM key binding (opt-in)
+
+Layer 10's machine key is derived from public-ish identifiers, so an attacker who spoofs them can unwrap the key. With a TPM 2.0 the application key can instead be wrapped for a key that never leaves the TPM (LM-29). It is opt-in per license; nothing changes for licenses without it, and their payload stays byte-identical.
+
+**How to opt in.**
+
+```c++
+// Customer application: creates the key on first use (can take seconds), falls back to LMREQ1 without a TPM
+std::string req = HW::makeLicenseRequestTpm(components, salt);
+
+// Vendor
+std::string hw, mk, keyName, keyDer;
+HW::parseLicenseRequest(req, hw, mk, keyName, keyDer);        // keyName empty: request has no TPM key
+license.setHardwareId(hw);
+license.wrapAppKey(appKey, mk);                                // optional with preferred
+license.wrapAppKeyTpm(appKey, keyName, keyDer, License::TpmPolicy::preferred);   // or required
+license.signLicense(privateKey);
+```
+
+No application change is needed: `check()` and `deriveSecret()` read the key name from the signed license and try the TPM themselves.
+
+* The key lives in the user scope of the Microsoft Platform Crypto Provider, RSA-2048, not exportable, decryption RSA-OAEP-SHA256.
+* A TPM result only counts if `sha256("LMTPM1\x1e" + plaintext)` equals the signed `tpmCommit`, so a hooked CNG that returns fake success does not help.
+* `preferred`: when the TPM decrypts, the hardware id compare is skipped (the customer may change hardware); otherwise the normal hardware id compare applies. `deriveSecret` uses the TPM first, then the machine-wrapped key.
+* `required`: the license must be used on the TPM that holds the key. Without it `check()` returns `tpmRequired`, `deriveSecret()` returns `""`. A `required` license never carries the machine-wrapped `wrappedKey` (that would let a spoofed hardware id bypass the TPM).
+* Damaged TPM fields give `malformed`.
+
+**Risks and costs.**
+
+* The license is lost (needs a re-issue with a new request) after a TPM clear, a BIOS/firmware update that resets the TPM, an OS reinstall, or a new Windows user profile: the key is per user.
+* A cloned or snapshotted VM with a virtual TPM clones the key; a copied profile on the same machine does not.
+* User scope: another Windows user on the same PC does not have the key (use `preferred` there).
+* Key creation can take seconds; call `makeLicenseRequestTpm` off the UI thread.
+* Does not stop patching the application or dumping the unwrapped key from memory; it only raises the cost of the offline copy/spoof attack.
+
+---
 
 ## 11. Guard token
 **How it works.** `AntiTamper::guardToken(seed, context)` folds the live tamper

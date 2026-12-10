@@ -1,4 +1,5 @@
 #include "HardwareId.h"
+#include "Tpm.h"
 
 #include <openssl/evp.h>
 
@@ -418,15 +419,58 @@ namespace LicenseManager
         return "LMREQ1:" + std::string(b.constData(), (size_t)b.size());
     }
 
+    std::string HardwareId::makeLicenseRequestTpm(std::uint32_t components, const std::string& salt)
+    {
+        std::string h = generate(components, salt), k = generateMachineKey(components, salt);
+        if (h.empty() || k.empty())
+            return std::string();
+        const std::string name = "LM-" + sha256Hex("LMTPMKEY1\x1e" + salt).substr(0, 32);
+        const std::string der = Tpm::ensureKey(name);
+        if (der.empty())
+            return makeLicenseRequest(components, salt);
+        QByteArray t = QByteArray::fromRawData(der.data(), (int)der.size())
+                           .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        std::string json = "{\"h\":\"" + h + "\",\"k\":\"" + k + "\",\"n\":\"" + name + "\",\"t\":\"" +
+                           std::string(t.constData(), (size_t)t.size()) + "\"}";
+        QByteArray b = QByteArray::fromRawData(json.data(), (int)json.size())
+                           .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        return "LMREQ2:" + std::string(b.constData(), (size_t)b.size());
+    }
+
     bool HardwareId::parseLicenseRequest(const std::string& text, std::string& hardwareId, std::string& machineKey)
+    {
+        std::string n, t;
+        return parseLicenseRequest(text, hardwareId, machineKey, n, t);
+    }
+
+    // Strict base64url (no padding needed, padding accepted): decoded bytes in out, false if malformed.
+    static bool decodeBase64Url(std::string body, QByteArray& out)
+    {
+        while (!body.empty() && body.back() == '=')
+            body.pop_back();
+        if (body.empty() || body.size() % 4 == 1)
+            return false;
+        for (char c : body)
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+                return false;
+        out = QByteArray::fromBase64(QByteArray::fromRawData(body.data(), (int)body.size()),
+                                     QByteArray::Base64UrlEncoding);
+        return true;
+    }
+
+    bool HardwareId::parseLicenseRequest(const std::string& text, std::string& hardwareId,
+                                         std::string& machineKey, std::string& tpmKeyName,
+                                         std::string& tpmPublicKeyDer)
     {
         hardwareId.clear();
         machineKey.clear();
+        tpmKeyName.clear();
+        tpmPublicKeyDer.clear();
         auto isWs = [](char c) { return c == ' ' || (c >= 9 && c <= 13); };
         size_t b = 0, e = text.size();
         while (b < e && isWs(text[b])) ++b;
         while (e > b && isWs(text[e - 1])) --e;
-        if (e - b > 512)
+        if (e - b > 1024)
             return false;
         const std::string t = text.substr(b, e - b);
         if (isHex64(t))
@@ -434,19 +478,13 @@ namespace LicenseManager
             hardwareId = t;
             return true;
         }
-        static const std::string prefix = "LMREQ1:";
-        if (t.compare(0, prefix.size(), prefix) != 0)
+        static const std::string prefix1 = "LMREQ1:", prefix2 = "LMREQ2:";
+        const bool v2 = t.compare(0, prefix2.size(), prefix2) == 0;
+        if (!v2 && (t.compare(0, prefix1.size(), prefix1) != 0 || t.size() > 512))
             return false;
-        std::string body = t.substr(prefix.size());
-        while (!body.empty() && body.back() == '=') // padding accepted, not required
-            body.pop_back();
-        if (body.empty() || body.size() % 4 == 1)
+        QByteArray raw;
+        if (!decodeBase64Url(t.substr(prefix1.size()), raw))
             return false;
-        for (char c : body)
-            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
-                return false;
-        QByteArray raw = QByteArray::fromBase64(QByteArray::fromRawData(body.data(), (int)body.size()),
-                                                QByteArray::Base64UrlEncoding);
         QJsonParseError err;
         QJsonDocument doc = QJsonDocument::fromJson(raw, &err);
         if (err.error != QJsonParseError::NoError || !doc.isObject())
@@ -457,8 +495,25 @@ namespace LicenseManager
         std::string hs = h.toString().toStdString(), ks = k.toString().toStdString();
         if (!isHex64(hs) || !isHex64(ks))
             return false;
+        std::string name, der;
+        if (v2)
+        {
+            QJsonValue n = doc.object().value("n"), tv = doc.object().value("t");
+            QByteArray derRaw;
+            if (!n.isString() || !tv.isString())
+                return false;
+            name = n.toString().toStdString();
+            const std::string tb = tv.toString().toStdString();
+            if (!Tpm::isValidKeyName(name) || tb.find('=') != std::string::npos || !decodeBase64Url(tb, derRaw))
+                return false;
+            der.assign(derRaw.constData(), (size_t)derRaw.size());
+            if (!Tpm::isValidPublicKey(der))
+                return false;
+        }
         hardwareId = hs;
         machineKey = ks;
+        tpmKeyName = name;
+        tpmPublicKeyDer = der;
         return true;
     }
 

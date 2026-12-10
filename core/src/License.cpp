@@ -1,4 +1,5 @@
 #include "License.h"
+#include "Tpm.h"
 #include <QJsonObject>
 #include <QJsonDocument>
 #include <QFile>
@@ -10,6 +11,8 @@
 #include <openssl/err.h>
 #include <openssl/bio.h>
 #include <openssl/rand.h>
+#include <openssl/crypto.h>
+#include <openssl/rsa.h>
 
 #include <chrono>
 #include <ctime>
@@ -47,6 +50,7 @@ namespace LicenseManager
 	static QString qs(const std::string& s);
 	static std::string ss(const QString& s);
 	static bool hex_to_bytes(const std::string& hex, std::string& out);
+	static bool isHex64(const std::string& s);
 	static std::string bytes_to_hex(const std::string& bytes);
 
 	
@@ -72,6 +76,11 @@ namespace LicenseManager
 				static constexpr auto issuedAt = EncryptedConstant::encrypt_string("issuedAt");
 				static constexpr auto nonce = EncryptedConstant::encrypt_string("nonce");
 				static constexpr auto wrappedKey = EncryptedConstant::encrypt_string("wrappedKey");
+				static constexpr auto tpmPolicy = EncryptedConstant::encrypt_string("tpmPolicy");
+				static constexpr auto tpmKey = EncryptedConstant::encrypt_string("tpmKey");
+				static constexpr auto tpmPub = EncryptedConstant::encrypt_string("tpmPub");
+				static constexpr auto tpmWrapped = EncryptedConstant::encrypt_string("tpmWrapped");
+				static constexpr auto tpmCommit = EncryptedConstant::encrypt_string("tpmCommit");
 			};
 			struct Messages
 			{
@@ -110,6 +119,11 @@ namespace LicenseManager
 		jsonKeys.issuedAt = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::issuedAt);
 		jsonKeys.nonce = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::nonce);
 		jsonKeys.wrappedKey = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::wrappedKey);
+		jsonKeys.tpmPolicy = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::tpmPolicy);
+		jsonKeys.tpmKey = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::tpmKey);
+		jsonKeys.tpmPub = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::tpmPub);
+		jsonKeys.tpmWrapped = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::tpmWrapped);
+		jsonKeys.tpmCommit = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::tpmCommit);
 
 		messages.errReadingFromFile = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errReadingFromFile);
 		messages.errOpenSSL = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errOpenSSL);
@@ -182,6 +196,12 @@ namespace LicenseManager
 		m_issuedAt = other.m_issuedAt;
 		m_nonce = other.m_nonce;
 		m_wrappedKey = other.m_wrappedKey;
+		m_tpmPolicy = other.m_tpmPolicy;
+		m_tpmKey = other.m_tpmKey;
+		m_tpmPub = other.m_tpmPub;
+		m_tpmWrapped = other.m_tpmWrapped;
+		m_tpmCommit = other.m_tpmCommit;
+		m_tpmMalformed = other.m_tpmMalformed;
 		m_signedPayload = other.m_signedPayload;
 		return *this;
 	}
@@ -208,6 +228,10 @@ namespace LicenseManager
 		if(m_nonce != other.m_nonce)
 			return false;
 		if(m_wrappedKey != other.m_wrappedKey)
+			return false;
+		if(m_tpmPolicy != other.m_tpmPolicy || m_tpmKey != other.m_tpmKey || m_tpmPub != other.m_tpmPub ||
+		   m_tpmWrapped != other.m_tpmWrapped || m_tpmCommit != other.m_tpmCommit ||
+		   m_tpmMalformed != other.m_tpmMalformed)
 			return false;
 		return true;
 	}
@@ -300,6 +324,12 @@ namespace LicenseManager
 		m_issuedAt.clear();
 		m_nonce.clear();
 		m_wrappedKey.clear();
+		m_tpmPolicy = TpmPolicy::none;
+		m_tpmKey.clear();
+		m_tpmPub.clear();
+		m_tpmWrapped.clear();
+		m_tpmCommit.clear();
+		m_tpmMalformed = false;
 		m_signedPayload.clear();
 		m_schema = 0;
 		if (!doc.isObject())
@@ -338,6 +368,31 @@ namespace LicenseManager
 			m_issuedAt = ss(src[qs(keys.issuedAt)].toString());
 			m_nonce = ss(src[qs(keys.nonce)].toString());
 			m_wrappedKey = ss(src[qs(keys.wrappedKey)].toString());
+
+			// TPM fields: all or nothing, strictly validated; anything else fails closed in check().
+			const QString tk[] = { qs(keys.tpmPolicy), qs(keys.tpmKey), qs(keys.tpmPub), qs(keys.tpmWrapped), qs(keys.tpmCommit) };
+			bool any = false;
+			for (const QString& k : tk)
+				any = any || src.contains(k);
+			if (any)
+			{
+				auto str = [&](int i, std::string& out) {
+					const QJsonValue v = src.value(tk[i]);
+					out = v.isString() ? ss(v.toString()) : std::string();
+					return v.isString();
+				};
+				std::string pol;
+				bool ok = str(0, pol) && str(1, m_tpmKey) && str(2, m_tpmPub) && str(3, m_tpmWrapped) && str(4, m_tpmCommit);
+				if (pol == "preferred")
+					m_tpmPolicy = TpmPolicy::preferred;
+				else if (pol == "required")
+					m_tpmPolicy = TpmPolicy::required;
+				ok = ok && m_tpmPolicy != TpmPolicy::none && Tpm::isValidKeyName(m_tpmKey) &&
+					 isHex64(m_tpmPub) && isHex64(m_tpmCommit) &&
+					 base64_decode(m_tpmWrapped).size() == 256 && base64_encode(base64_decode(m_tpmWrapped)) == m_tpmWrapped &&
+					 !(m_tpmPolicy == TpmPolicy::required && !m_wrappedKey.empty());
+				m_tpmMalformed = !ok;
+			}
 		}
 		return true;
 	}
@@ -382,11 +437,26 @@ namespace LicenseManager
 		if (!isVerified(publicKey))
 			return VerificationResult::invalidSignature;
 
-		// 2) Node-lock: if the license is bound to a machine it must match the one
-		//    we are running on. Fail closed when no fingerprint was supplied.
-		if (isNodeLocked())
+		if (m_tpmMalformed)
+			return VerificationResult::malformed;
+
+		// 2) TPM key (opt-in), then node-lock: if the license is bound to a machine it must match the
+		//    one we are running on. Fail closed when no fingerprint was supplied.
+		//    tpmOk: the TPM decrypts the wrapped key AND the result matches the signed commitment
+		//    (a hooked CNG returning fake success cannot produce the key).
+		bool tpmOk = false;
+		if (m_tpmPolicy != TpmPolicy::none)
 		{
-			if (currentHardwareId.empty() || currentHardwareId != m_hardwareId)
+			std::string appKey;
+			tpmOk = tpmDecrypt(appKey);
+			OPENSSL_cleanse(&appKey[0], appKey.size());
+			if (!tpmOk && m_tpmPolicy == TpmPolicy::required)
+				return VerificationResult::tpmRequired;
+		}
+		if (isNodeLocked() && !(tpmOk && m_tpmPolicy == TpmPolicy::preferred))
+		{
+			if (m_tpmPolicy != TpmPolicy::required &&
+				(currentHardwareId.empty() || currentHardwareId != m_hardwareId))
 				return VerificationResult::wrongMachine;
 		}
 
@@ -450,6 +520,7 @@ namespace LicenseManager
 			case VerificationResult::clockTampering:   return "clock tampering";
 			case VerificationResult::malformed:        return "malformed";
 			case VerificationResult::revoked:          return "revoked";
+			case VerificationResult::tpmRequired:      return "TPM key required";
 		}
 		return "unknown";
 	}
@@ -467,10 +538,20 @@ namespace LicenseManager
 	std::string License::deriveSecret(const std::string& publicKey, const std::string& machineKeyHex,
 									  const std::string& context) const
 	{
-		if (!isVerified(publicKey))
+		if (!isVerified(publicKey) || m_tpmMalformed)
 			return std::string();
-		std::string appKeyHex = unwrapAppKey(machineKeyHex);
 		std::string appKey;
+		if (m_tpmPolicy != TpmPolicy::none)
+		{
+			// TPM first: the plaintext is the application key, same result as the machine path.
+			const bool ok = tpmDecrypt(appKey);
+			std::string out = ok ? sha256_hex(appKey + "\x1e" + context) : std::string();
+			OPENSSL_cleanse(&appKey[0], appKey.size());
+			if (ok || m_tpmPolicy == TpmPolicy::required)
+				return out;
+			appKey.clear();
+		}
+		std::string appKeyHex = unwrapAppKey(machineKeyHex);
 		if (appKeyHex.empty() || !hex_to_bytes(appKeyHex, appKey))
 			return std::string();
 		return sha256_hex(appKey + "\x1e" + context);
@@ -614,6 +695,8 @@ namespace LicenseManager
 	bool License::wrapAppKey(const std::string& appKeyHex, const std::string& machineKeyHex)
 	{
 		std::string appKey, key;
+		if (m_tpmPolicy == TpmPolicy::required)
+			return false;   // required licenses never carry the machine-wrapped key
 		if (!hex_to_bytes(appKeyHex, appKey) || appKey.empty() ||
 			machineKeyHex.size() != 64 || !hex_to_bytes(machineKeyHex, key))
 			return false;
@@ -648,6 +731,59 @@ namespace LicenseManager
 		m_wrappedKey = base64_encode(std::string((const char*)iv, sizeof(iv)) + ct +
 									 std::string((const char*)tag, sizeof(tag)));
 		return true;
+	}
+
+	// RSA-OAEP, SHA-256 for the label and MGF1: what CNG's BCRYPT_OAEP_PADDING_INFO(SHA256) decrypts.
+	bool License::wrapAppKeyTpm(const std::string& appKeyHex, const std::string& tpmKeyName,
+								const std::string& tpmPublicKeyDer, TpmPolicy policy)
+	{
+		std::string appKey;
+		if (policy == TpmPolicy::none || !Tpm::isValidKeyName(tpmKeyName) || !Tpm::isValidPublicKey(tpmPublicKeyDer) ||
+			!hex_to_bytes(appKeyHex, appKey) || appKey.empty() || appKey.size() > 190)
+			return false;
+		const unsigned char* p = (const unsigned char*)tpmPublicKeyDer.data();
+		EVP_PKEY* pkey = d2i_PUBKEY(nullptr, &p, (long)tpmPublicKeyDer.size());
+		EVP_PKEY_CTX* ctx = pkey ? EVP_PKEY_CTX_new(pkey, nullptr) : nullptr;
+		std::string ct(256, '\0');
+		size_t ctLen = ct.size();
+		bool ok = ctx && EVP_PKEY_encrypt_init(ctx) == 1 &&
+			EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING) == 1 &&
+			EVP_PKEY_CTX_set_rsa_oaep_md(ctx, EVP_sha256()) == 1 &&
+			EVP_PKEY_CTX_set_rsa_mgf1_md(ctx, EVP_sha256()) == 1 &&
+			EVP_PKEY_encrypt(ctx, (unsigned char*)ct.data(), &ctLen, (const unsigned char*)appKey.data(), appKey.size()) == 1 &&
+			ctLen == 256;
+		EVP_PKEY_CTX_free(ctx);
+		EVP_PKEY_free(pkey);
+		ERR_clear_error();
+		const std::string commit = sha256_hex("LMTPM1\x1e" + appKey);
+		OPENSSL_cleanse(&appKey[0], appKey.size());
+		if (!ok || commit.empty())
+			return false;
+		m_signedPayload.clear();
+		m_tpmPolicy = policy;
+		m_tpmKey = tpmKeyName;
+		m_tpmPub = sha256_hex(tpmPublicKeyDer);
+		m_tpmWrapped = base64_encode(ct);
+		m_tpmCommit = commit;
+		m_tpmMalformed = false;
+		if (policy == TpmPolicy::required)
+			m_wrappedKey.clear();
+		return true;
+	}
+
+	bool License::tpmDecrypt(std::string& appKey) const
+	{
+		appKey.clear();
+		std::string pt;
+		if (!Tpm::decrypt(m_tpmKey, base64_decode(m_tpmWrapped), pt))
+			return false;
+		const std::string commit = sha256_hex("LMTPM1\x1e" + pt);
+		const bool ok = commit.size() == m_tpmCommit.size() &&
+						CRYPTO_memcmp(commit.data(), m_tpmCommit.data(), commit.size()) == 0;
+		if (ok)
+			appKey = pt;
+		OPENSSL_cleanse(&pt[0], pt.size());
+		return ok;
 	}
 
 	std::string License::unwrapAppKey(const std::string& machineKeyHex) const
@@ -804,6 +940,14 @@ namespace LicenseManager
 		payload[qs(keys.issuedAt)]    = qs(m_issuedAt);
 		payload[qs(keys.nonce)]       = qs(m_nonce);
 		payload[qs(keys.wrappedKey)]  = qs(m_wrappedKey);
+		if (m_tpmPolicy != TpmPolicy::none)   // opt-in: payloads without TPM binding stay byte-identical
+		{
+			payload[qs(keys.tpmPolicy)]  = m_tpmPolicy == TpmPolicy::required ? "required" : "preferred";
+			payload[qs(keys.tpmKey)]     = qs(m_tpmKey);
+			payload[qs(keys.tpmPub)]     = qs(m_tpmPub);
+			payload[qs(keys.tpmWrapped)] = qs(m_tpmWrapped);
+			payload[qs(keys.tpmCommit)]  = qs(m_tpmCommit);
+		}
 		return QJsonDocument(payload).toJson(QJsonDocument::Compact).toStdString();
 	}
 
@@ -1067,6 +1211,16 @@ namespace LicenseManager
 			}
 			out.push_back((char)((h << 4) | l));
 		}
+		return true;
+	}
+
+	bool isHex64(const std::string& s)
+	{
+		if (s.size() != 64)
+			return false;
+		for (char c : s)
+			if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+				return false;
 		return true;
 	}
 

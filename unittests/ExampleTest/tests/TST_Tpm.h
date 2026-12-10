@@ -7,6 +7,16 @@
 #include <chrono>
 #include <thread>
 #include <algorithm>
+#include <map>
+#include <functional>
+#include <memory>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <openssl/evp.h>
+#include <openssl/bn.h>
+#include <openssl/rsa.h>
+#include <openssl/x509.h>
+#include <openssl/crypto.h>
 
 /*
     Tests for the opt-in TPM clock check (Tpm::readClock, AntiTamper::tpmClockFloor,
@@ -27,6 +37,12 @@ public:
         ADD_TEST(TST_Tpm::lmc2Replay);
         ADD_TEST(TST_Tpm::noDriftAndFailClosed);
         ADD_TEST(TST_Tpm::identity);
+        ADD_TEST(TST_Tpm::requestParsing);
+        ADD_TEST(TST_Tpm::payloadUnchangedWithoutTpm);
+        ADD_TEST(TST_Tpm::wrapRoundTrip);
+        ADD_TEST(TST_Tpm::malformedTpmFields);
+        ADD_TEST(TST_Tpm::missingKeyChecks);
+        ADD_TEST(TST_Tpm::liveBinding);
     }
 
 private:
@@ -48,6 +64,327 @@ private:
     {
         QFile f(kFile);
         return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    }
+
+    using L = LicenseManager::License;
+    using HW = LicenseManager::HardwareId;
+    using TP = LicenseManager::Tpm;
+    using VR = LicenseManager::License::VerificationResult;
+    using Pol = LicenseManager::License::TpmPolicy;
+
+    static std::string hex64(char c) { return std::string(64, c); }
+
+    static std::string b64url(const std::string& s)
+    {
+        QByteArray b = QByteArray::fromRawData(s.data(), (int)s.size())
+                           .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        return std::string(b.constData(), (size_t)b.size());
+    }
+
+    static std::string req2(const std::string& name, const std::string& der, const std::string& h = std::string(64, 'a'))
+    {
+        return "LMREQ2:" + b64url("{\"h\":\"" + h + "\",\"k\":\"" + hex64('b') + "\",\"n\":\"" + name +
+                                 "\",\"t\":\"" + b64url(der) + "\"}");
+    }
+
+    struct Key
+    {
+        EVP_PKEY* k = nullptr;
+        ~Key() { EVP_PKEY_free(k); }
+        std::string der() const
+        {
+            unsigned char* b = nullptr;
+            int n = i2d_PUBKEY(k, &b);
+            std::string r(n > 0 ? std::string((char*)b, (size_t)n) : std::string());
+            OPENSSL_free(b);
+            return r;
+        }
+    };
+
+    static void genRsa(Key& key, unsigned bits, unsigned long e = 65537)
+    {
+        EVP_PKEY_CTX* c = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, nullptr);
+        BIGNUM* be = BN_new();
+        BN_set_word(be, e);
+        EVP_PKEY_keygen_init(c);
+        EVP_PKEY_CTX_set_rsa_keygen_bits(c, (int)bits);
+        EVP_PKEY_CTX_set1_rsa_keygen_pubexp(c, be);
+        EVP_PKEY_keygen(c, &key.k);
+        BN_free(be);
+        EVP_PKEY_CTX_free(c);
+    }
+
+    // The signed payload of a saved license as JSON.
+    static QJsonObject payloadOf(const L& lic)
+    {
+        QJsonObject f = QJsonDocument::fromJson(QByteArray::fromStdString(lic.saveToString())).object();
+        return QJsonDocument::fromJson(QByteArray::fromBase64(f["payload"].toString().toUtf8())).object();
+    }
+
+    // A license file whose payload is exactly `payload`, signed with priv.
+    static bool loadSigned(L& lic, const QJsonObject& payload, const std::string& priv)
+    {
+        const std::string bytes = QJsonDocument(payload).toJson(QJsonDocument::Compact).toStdString();
+        QJsonObject f;
+        f["signature"] = QString::fromStdString(L::signMessage(priv, bytes));
+        f["payload"] = QString::fromLatin1(QByteArray::fromRawData(bytes.data(), (int)bytes.size()).toBase64());
+        return lic.loadFromString(QJsonDocument(f).toJson().toStdString());
+    }
+
+    // Issues a license for (name, key) and signs it.
+    static bool issue(L& lic, const std::string& priv, const std::string& appKey, const std::string& name,
+                      const std::string& der, Pol pol, const std::string& hw)
+    {
+        lic.setName("Tpm Customer");
+        lic.setLicenseId("lic-tpm");
+        lic.setNonce("n");
+        lic.setHardwareId(hw);
+        return lic.wrapAppKeyTpm(appKey, name, der, pol) && lic.signLicense(priv);
+    }
+
+    // Deletes the key on scope exit, also on failure paths.
+    struct KeyGuard
+    {
+        std::string name;
+        ~KeyGuard() { if (!name.empty()) TP::deleteKey(name); }
+    };
+
+    TEST_FUNCTION(requestParsing)
+    {
+        TEST_START;
+        Key good, k1024, k4096, e3, ec;
+        genRsa(good, 2048);
+        genRsa(k1024, 1024);
+        genRsa(k4096, 4096);
+        genRsa(e3, 2048, 3);
+        {
+            EVP_PKEY_CTX* c = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr);
+            EVP_PKEY_keygen_init(c);
+            EVP_PKEY_CTX_set_ec_paramgen_curve_nid(c, NID_X9_62_prime256v1);
+            EVP_PKEY_keygen(c, &ec.k);
+            EVP_PKEY_CTX_free(c);
+        }
+        std::string h, k, n, t;
+        const std::string der = good.der();
+        TEST_ASSERT_M(HW::parseLicenseRequest(req2("LM-abc_DEF-1", der), h, k, n, t), "valid LMREQ2");
+        TEST_ASSERT_M(h == hex64('a') && k == hex64('b') && n == "LM-abc_DEF-1" && t == der, "outputs");
+        TEST_ASSERT_M(HW::parseLicenseRequest(req2("LM-abc_DEF-1", der), h, k), "3-arg overload accepts LMREQ2");
+        TEST_ASSERT_M(HW::parseLicenseRequest("LMREQ1:" + b64url("{\"h\":\"" + hex64('a') + "\",\"k\":\"" + hex64('b') + "\"}"), h, k, n, t) &&
+                      n.empty() && t.empty(), "LMREQ1 still parses");
+        TEST_ASSERT_M(HW::parseLicenseRequest("  " + req2("N", der) + "\n", h, k), "whitespace ignored");
+
+        TEST_ASSERT_M(!HW::parseLicenseRequest(req2("N", k1024.der()), h, k, n, t) && h.empty() && n.empty() && t.empty(), "1024 bit");
+        TEST_ASSERT_M(!HW::parseLicenseRequest(req2("N", k4096.der()), h, k, n, t), "4096 bit");
+        TEST_ASSERT_M(!HW::parseLicenseRequest(req2("N", e3.der()), h, k, n, t), "e = 3");
+        TEST_ASSERT_M(!HW::parseLicenseRequest(req2("N", ec.der()), h, k, n, t), "EC key");
+        TEST_ASSERT_M(!HW::parseLicenseRequest(req2("N", der + std::string(1, '\0')), h, k, n, t), "trailing byte");
+        TEST_ASSERT_M(!HW::parseLicenseRequest(req2("N", der.substr(0, der.size() - 1)), h, k, n, t), "truncated key");
+        TEST_ASSERT_M(!HW::parseLicenseRequest(req2("bad name", der), h, k, n, t), "space in name");
+        TEST_ASSERT_M(!HW::parseLicenseRequest(req2("", der), h, k, n, t), "empty name");
+        TEST_ASSERT_M(!HW::parseLicenseRequest(req2(std::string(65, 'x'), der), h, k, n, t), "65 char name");
+        TEST_ASSERT_M(HW::parseLicenseRequest(req2(std::string(64, 'x'), der), h, k, n, t), "64 char name");
+        TEST_ASSERT_M(!HW::parseLicenseRequest(req2("N", der, std::string(64, 'A')), h, k, n, t), "upper case hex");
+        TEST_ASSERT_M(!HW::parseLicenseRequest(req2("N", der) + std::string(1025, 'A'), h, k, n, t), "> 1024 chars");
+        TEST_ASSERT_M(!HW::parseLicenseRequest("LMREQ2:" + b64url("{\"h\":\"" + hex64('a') + "\",\"k\":\"" + hex64('b') + "\"}"), h, k, n, t), "LMREQ2 without key");
+        TEST_ASSERT_M(!HW::parseLicenseRequest("LMREQ3:" + b64url("{}"), h, k, n, t), "unknown version");
+        TEST_ASSERT_M(!HW::parseLicenseRequest("LMREQ1:" + std::string(600, 'A'), h, k, n, t), "LMREQ1 stays at 512 chars");
+        TEST_ASSERT_M(TP::isValidPublicKey(der) && !TP::isValidPublicKey(std::string()), "isValidPublicKey");
+    }
+
+    TEST_FUNCTION(payloadUnchangedWithoutTpm)
+    {
+        TEST_START;
+        L lic;
+        lic.setName("N");
+        lic.setLicenseId("ID1");
+        lic.setNonce("n");
+        lic.setIssuedAt("2026-01-01 00:00:00");
+        lic.setLicenseData({ { "a", "b" } });
+        const char* expected = "{\"hardwareId\":\"\",\"issuedAt\":\"2026-01-01 00:00:00\",\"licenseData\":{\"a\":\"b\"},"
+                               "\"licenseId\":\"ID1\",\"name\":\"N\",\"nonce\":\"n\",\"schema\":3,\"validFrom\":\"\","
+                               "\"validUntil\":\"\",\"wrappedKey\":\"\"}";
+        QJsonObject f = QJsonDocument::fromJson(QByteArray::fromStdString(lic.saveToString())).object();
+        TEST_ASSERT_M(QByteArray::fromBase64(f["payload"].toString().toUtf8()) == expected, "non-TPM payload is byte-identical to the pre-TPM format");
+        TEST_ASSERT_M(lic.getTpmPolicy() == Pol::none, "default policy none");
+    }
+
+    TEST_FUNCTION(wrapRoundTrip)
+    {
+        TEST_START;
+        const std::string priv = L::generatePrivateKey(), pub = L::getPublicKeyFromPrivateKey(priv);
+        Key key;
+        genRsa(key, 2048);
+        const std::string der = key.der(), appKey = L::generateAppKey();
+        L lic;
+        TEST_ASSERT_M(issue(lic, priv, appKey, "LMTest-offline", der, Pol::preferred, "hw1"), "issue preferred");
+        QJsonObject p = payloadOf(lic);
+        TEST_ASSERT_M(p["tpmPolicy"].toString() == "preferred" && p["tpmKey"].toString() == "LMTest-offline", "fields in payload");
+        TEST_ASSERT_M(p["tpmPub"].toString().size() == 64 && p["tpmCommit"].toString().size() == 64, "pub / commit");
+
+        // decrypt with the private half: OAEP-SHA256, plaintext = the app key bytes, commit matches
+        const QByteArray ct = QByteArray::fromBase64(p["tpmWrapped"].toString().toUtf8());
+        TEST_ASSERT_M(ct.size() == 256, "256 byte ciphertext");
+        EVP_PKEY_CTX* c = EVP_PKEY_CTX_new(key.k, nullptr);
+        unsigned char out[256];
+        size_t outLen = sizeof(out);
+        TEST_ASSERT(EVP_PKEY_decrypt_init(c) == 1 && EVP_PKEY_CTX_set_rsa_padding(c, RSA_PKCS1_OAEP_PADDING) == 1 &&
+                    EVP_PKEY_CTX_set_rsa_oaep_md(c, EVP_sha256()) == 1 && EVP_PKEY_CTX_set_rsa_mgf1_md(c, EVP_sha256()) == 1);
+        TEST_ASSERT_M(EVP_PKEY_decrypt(c, out, &outLen, (const unsigned char*)ct.constData(), (size_t)ct.size()) == 1, "OAEP-SHA256 decrypts");
+        EVP_PKEY_CTX_free(c);
+        TEST_ASSERT_M(outLen == 32, "32 byte key");
+        TEST_ASSERT_M(QByteArray((const char*)out, (int)outLen).toHex().toStdString() == appKey, "plaintext = app key");
+
+        // survives save / load
+        L loaded;
+        TEST_ASSERT(loaded.loadFromString(lic.saveToString()));
+        TEST_ASSERT_M(loaded == lic && loaded.getTpmPolicy() == Pol::preferred && loaded.getTpmKeyName() == "LMTest-offline" &&
+                      loaded.getTpmPublicKeyFingerprint() == p["tpmPub"].toString().toStdString(), "round trip + copy + ==");
+        L copy(loaded);
+        TEST_ASSERT_M(copy == loaded, "copy");
+        copy.setHardwareId("other");
+        TEST_ASSERT_M(copy != loaded, "differs after edit");
+        L lic2;
+        lic2 = loaded;
+        TEST_ASSERT_M(lic2 == loaded && lic2.getTpmPolicy() == Pol::preferred, "assignment");
+        loaded.loadFromString("{}");
+        TEST_ASSERT_M(loaded.getTpmPolicy() == Pol::none && loaded.getTpmKeyName().empty(), "clear on load");
+
+        // required: no machine-wrapped key, wrapAppKey refused
+        L req;
+        TEST_ASSERT(req.wrapAppKey(appKey, hex64('c')));
+        TEST_ASSERT_M(!req.getWrappedKey().empty(), "machine key set");
+        TEST_ASSERT_M(req.wrapAppKeyTpm(appKey, "LMTest-offline", der, Pol::required) && req.getWrappedKey().empty(), "required clears wrappedKey");
+        TEST_ASSERT_M(!req.wrapAppKey(appKey, hex64('c')) && req.getWrappedKey().empty(), "wrapAppKey refused when required");
+        // invalid inputs change nothing
+        TEST_ASSERT_M(!req.wrapAppKeyTpm(appKey, "bad name", der, Pol::required), "bad name");
+        TEST_ASSERT_M(!req.wrapAppKeyTpm(appKey, "N", der + "x", Pol::required), "bad key");
+        TEST_ASSERT_M(!req.wrapAppKeyTpm(appKey, "N", der, Pol::none), "policy none");
+        TEST_ASSERT_M(!req.wrapAppKeyTpm("zz", "N", der, Pol::required), "bad app key");
+        TEST_ASSERT_M(req.getTpmPolicy() == Pol::required, "unchanged after failures");
+    }
+
+    TEST_FUNCTION(malformedTpmFields)
+    {
+        TEST_START;
+        const std::string priv = L::generatePrivateKey(), pub = L::getPublicKeyFromPrivateKey(priv);
+        Key key;
+        genRsa(key, 2048);
+        L base;
+        TEST_ASSERT(issue(base, priv, L::generateAppKey(), "LMTest-nokey-malformed", key.der(), Pol::preferred, ""));
+        const QJsonObject good = payloadOf(base);
+        L ok;
+        TEST_ASSERT_M(loadSigned(ok, good, priv) && ok.check(pub, "") == VR::valid, "unmodified payload is valid (no TPM key: preferred, no hw lock)");
+
+        auto expectMalformed = [&](const char* what, std::function<void(QJsonObject&)> edit) {
+            QJsonObject p = good;
+            edit(p);
+            L l;
+            TEST_ASSERT_M(loadSigned(l, p, priv), what);
+            TEST_ASSERT_M(l.check(pub, "") == VR::malformed, what);
+            TEST_ASSERT_M(l.deriveSecret(pub, hex64('c'), "ctx").empty(), what);
+        };
+        expectMalformed("unknown policy", [](QJsonObject& p) { p["tpmPolicy"] = "sometimes"; });
+        expectMalformed("policy none string", [](QJsonObject& p) { p["tpmPolicy"] = "none"; });
+        expectMalformed("policy not a string", [](QJsonObject& p) { p["tpmPolicy"] = 1; });
+        expectMalformed("missing tpmWrapped", [](QJsonObject& p) { p.remove("tpmWrapped"); });
+        expectMalformed("missing tpmCommit", [](QJsonObject& p) { p.remove("tpmCommit"); });
+        expectMalformed("missing tpmKey", [](QJsonObject& p) { p.remove("tpmKey"); });
+        expectMalformed("missing tpmPub", [](QJsonObject& p) { p.remove("tpmPub"); });
+        expectMalformed("missing tpmPolicy", [](QJsonObject& p) { p.remove("tpmPolicy"); });
+        expectMalformed("bad key name", [](QJsonObject& p) { p["tpmKey"] = "a b"; });
+        expectMalformed("short wrapped", [](QJsonObject& p) { p["tpmWrapped"] = "AAAA"; });
+        expectMalformed("wrapped not base64", [](QJsonObject& p) { p["tpmWrapped"] = std::string(344, '!').c_str(); });
+        expectMalformed("bad commit", [](QJsonObject& p) { p["tpmCommit"] = "ABC"; });
+        expectMalformed("bad pub", [](QJsonObject& p) { p["tpmPub"] = std::string(64, 'G').c_str(); });
+        expectMalformed("required with machine key", [&](QJsonObject& p) { p["tpmPolicy"] = "required"; p["wrappedKey"] = "AAAA"; });
+    }
+
+    TEST_FUNCTION(missingKeyChecks)
+    {
+        TEST_START;
+        const std::string priv = L::generatePrivateKey(), pub = L::getPublicKeyFromPrivateKey(priv);
+        Key key;
+        genRsa(key, 2048);
+        const std::string der = key.der(), appKey = L::generateAppKey();
+        const std::string name = "LMTest-nokey-" + L::generateAppKey().substr(0, 12);   // never created
+
+        L req, pref;
+        TEST_ASSERT(issue(req, priv, appKey, name, der, Pol::required, "hw1"));
+        TEST_ASSERT(issue(pref, priv, appKey, name, der, Pol::preferred, "hw1"));
+        TEST_ASSERT_M(req.check(pub, "hw1") == VR::tpmRequired, "required, key missing -> tpmRequired");
+        TEST_ASSERT_M(req.check(pub, "") == VR::tpmRequired, "required ignores the hardware id");
+        TEST_ASSERT_M(L::toString(VR::tpmRequired) == "TPM key required", "toString");
+        TEST_ASSERT_M(req.deriveSecret(pub, hex64('c'), "ctx").empty(), "required: no secret without the TPM");
+        TEST_ASSERT_M(pref.check(pub, "hw1") == VR::valid, "preferred falls back to the hardware id");
+        TEST_ASSERT_M(pref.check(pub, "hw2") == VR::wrongMachine, "preferred, wrong machine");
+        TEST_ASSERT_M(pref.check(pub, "") == VR::wrongMachine, "preferred, no id");
+
+        // signature still comes first; signed TPM fields cannot be edited
+        L tampered;
+        TEST_ASSERT(tampered.loadFromString(req.saveToString()));
+        TEST_ASSERT_M(tampered.check(L::getPublicKeyFromPrivateKey(L::generatePrivateKey()), "hw1") == VR::invalidSignature, "other signer");
+        std::string pt;
+        TEST_ASSERT_M(!TP::decrypt(name, std::string(256, 'x'), pt) && pt.empty(), "decrypt of a missing key fails, creates nothing");
+        TEST_ASSERT_M(!TP::decrypt("bad name", std::string(256, 'x'), pt), "decrypt rejects bad names");
+        TEST_ASSERT_M(TP::ensureKey("bad name").empty(), "ensureKey rejects bad names");
+    }
+
+    TEST_FUNCTION(liveBinding)
+    {
+        TEST_START;
+        if (!TP::isAvailable())
+        {
+            TEST_MESSAGE("skipped: no TPM 2.0 available");
+            return;
+        }
+        const std::string rnd = L::generateAppKey().substr(0, 16);
+        KeyGuard g1;
+        g1.name = "LMTest-" + rnd;
+        const std::string der = TP::ensureKey(g1.name);
+        if (der.empty())
+        {
+            TEST_MESSAGE("skipped: TPM present but key creation failed (policy / privileges)");
+            return;
+        }
+        TEST_ASSERT_M(TP::isValidPublicKey(der), "TPM key is RSA-2048");
+        TEST_ASSERT_M(TP::ensureKey(g1.name) == der, "second ensureKey opens the same key");
+
+        const std::string priv = L::generatePrivateKey(), pub = L::getPublicKeyFromPrivateKey(priv);
+        const std::string appKey = L::generateAppKey(), mk = hex64('c');
+        std::string h, k, n, t;
+        TEST_ASSERT_M(HW::parseLicenseRequest(req2(g1.name, der, hex64('d')), h, k, n, t), "request with the live key");
+
+        L pref, req, machine;
+        TEST_ASSERT(issue(pref, priv, appKey, n, t, Pol::preferred, "hw-other"));
+        TEST_ASSERT(issue(req, priv, appKey, n, t, Pol::required, ""));
+        TEST_ASSERT(machine.wrapAppKey(appKey, mk));
+        TEST_ASSERT(machine.signLicense(priv));
+        TEST_ASSERT_M(pref.check(pub, "hw-live") == VR::valid, "preferred: TPM ok skips the hardware id compare");
+        TEST_ASSERT_M(req.check(pub, "") == VR::valid, "required: valid");
+        const std::string viaMachine = machine.deriveSecret(pub, mk, "ctx");
+        TEST_ASSERT_M(!viaMachine.empty() && req.deriveSecret(pub, "", "ctx") == viaMachine, "required deriveSecret equals the machine path");
+        TEST_ASSERT_M(pref.deriveSecret(pub, mk, "ctx") == viaMachine, "preferred deriveSecret equals the machine path");
+
+        // a swapped ciphertext of another key does not decrypt
+        std::string pt;
+        TEST_ASSERT_M(!TP::decrypt(g1.name, std::string(256, 'x'), pt) && pt.empty(), "garbage ciphertext fails");
+
+        // LMREQ2 via makeLicenseRequestTpm (own salt -> own key, deleted below)
+        KeyGuard g2;
+        const std::string code = HW::makeLicenseRequestTpm(HW::Default, "LMTest-salt-" + rnd);
+        if (!code.empty() && HW::parseLicenseRequest(code, h, k, n, t))
+            g2.name = n;
+        TEST_ASSERT_M(code.rfind("LMREQ2:", 0) == 0 && !g2.name.empty() && n.rfind("LM-", 0) == 0, "makeLicenseRequestTpm gives LMREQ2");
+
+        // key gone: required -> tpmRequired, preferred -> hardware id again
+        TEST_ASSERT_M(TP::deleteKey(g1.name), "deleteKey");
+        g1.name.clear();
+        TEST_ASSERT_M(TP::deleteKey("LMTest-" + rnd), "deleteKey of a missing key is fine");
+        TEST_ASSERT_M(!TP::decrypt("LMTest-" + rnd, std::string(256, 'x'), pt), "decrypt does not create the key");
+        TEST_ASSERT_M(req.check(pub, "") == VR::tpmRequired, "required after deleteKey");
+        TEST_ASSERT_M(pref.check(pub, "hw-live") == VR::wrongMachine && pref.check(pub, "hw-other") == VR::valid, "preferred after deleteKey");
+        TEST_ASSERT_M(req.deriveSecret(pub, mk, "ctx").empty(), "required deriveSecret empty after deleteKey");
+        TEST_ASSERT_M(pref.deriveSecret(pub, mk, "ctx").empty(), "preferred without machine key: nothing to unwrap");
     }
 
     TEST_FUNCTION(floorMath)
