@@ -54,6 +54,7 @@ public:
 		: Test("TST_Schema3")
 	{
 		ADD_TEST(TST_Schema3::roundTrip);
+		ADD_TEST(TST_Schema3::renameSamePathSpelledDifferently);
 		ADD_TEST(TST_Schema3::legacyFixture);
 		ADD_TEST(TST_Schema3::schema2RoundTrip);
 		ADD_TEST(TST_Schema3::tamperPayload);
@@ -77,6 +78,31 @@ private:
 		return std::string("{\"payload\":\"") + b64.constData() + "\",\"signature\":\"AAAA\"}";
 	}
 
+	// saveToFile after a rename must not delete the file it just wrote when the old path is the
+	// same file spelled differently
+	TEST_FUNCTION(renameSamePathSpelledDifferently)
+	{
+		TEST_START;
+		std::string priv = L::generatePrivateKey();
+		L lic;
+		lic.setName("Alice");
+		lic.setLicenseId("lic-1");
+		lic.setNonce("n-1");
+		TEST_ASSERT(lic.signLicense(priv));
+		TEST_ASSERT(lic.saveToFile("RenameSamePath.lic"));
+
+		L loaded;
+		TEST_ASSERT(loaded.loadFromFile("RenameSamePath.lic"));
+		loaded.setName("Bob");
+		TEST_ASSERT(loaded.saveToFile("./RenameSamePath.lic"));
+		TEST_ASSERT(QFile::exists("RenameSamePath.lic"));
+		// a second save must not remove anything either
+		loaded.setName("Carol");
+		TEST_ASSERT(loaded.saveToFile(".\\RenameSamePath.lic"));
+		TEST_ASSERT(QFile::exists("RenameSamePath.lic"));
+		QFile::remove("RenameSamePath.lic");
+	}
+
 	TEST_FUNCTION(roundTrip)
 	{
 		TEST_START;
@@ -97,6 +123,7 @@ private:
 		TEST_ASSERT(loaded.getSchema() == 3);
 		TEST_ASSERT(loaded.check(pub) == VR::valid);
 		TEST_ASSERT(loaded == lic);
+		QFile::remove("Schema3RoundTrip.lic");
 
 		std::string text = lic.saveToString();
 		TEST_ASSERT(text.find("\"payload\"") != std::string::npos);

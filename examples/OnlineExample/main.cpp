@@ -132,5 +132,7 @@ int main(int argc, char* argv[])
 	QFile::remove(QString::fromStdString(machine2.clockState.filePath));
 
 	std::cout << (s_failed == 0 ? "ALL STEPS OK" : "SOME STEPS FAILED") << std::endl;
+	std::cout << "Note: the fake second machine keeps the single seat of this test license, so on a deployed server this example passes once per test license.\n"
+				 "For another run add a new test license: node scripts/license.mjs add ..." << std::endl;
 	return s_failed == 0 ? 0 : 1;
 }

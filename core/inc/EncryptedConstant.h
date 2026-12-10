@@ -77,18 +77,24 @@ namespace LicenseManager
 			return (*str == 0) ? hash : hash_string(str + 1, (hash ^ static_cast<uint64_t>(*str)) * 0x100000001b3);
 		}
 
-		constexpr auto seed()
+		// LM-25: seed() and everything using __TIME__ (randTimeKey, encrypt_string) have internal
+		// linkage (static). An inline function with external linkage would be an ODR violation,
+		// because every translation unit has a different __TIME__. decrypt_string reads the key
+		// from the data, so it needs no seed.
+		static constexpr auto seed()
 		{
 			return hash_string(__TIME__);
 		}
 		struct PCG
 		{
-			struct pcg32_random_t { std::uint64_t state = 0;  std::uint64_t inc = seed(); };
+			struct pcg32_random_t { std::uint64_t state = 0;  std::uint64_t inc = 0; };
 			pcg32_random_t rng;
 			typedef std::uint32_t result_type;
 
-			constexpr PCG()
+			// inc is set before the warm-up steps, so the first key bytes depend on it too
+			constexpr explicit PCG(std::uint64_t inc)
 			{
+				rng.inc = inc;
 				pcg32_random_r();
 				pcg32_random_r();
 			}
@@ -112,11 +118,10 @@ namespace LicenseManager
 		};
 
 		// Get a random character from the __TIME__ macro
-		constexpr std::array<char, randKeyLen> randTimeKey()
+		static constexpr std::array<char, randKeyLen> randTimeKey()
 		{
 			std::array<char, randKeyLen> key{};
-			PCG pcg;
-			pcg.rng.inc = seed();
+			PCG pcg(seed());
 			for (size_t i = 0; i < randKeyLen; ++i)
 			{
 				key[i] = pcg();
@@ -142,7 +147,7 @@ namespace LicenseManager
 		/// <param name="plainText"></param>
 		/// <returns></returns>
 		template<std::size_t N>
-		constexpr std::array<char, N + randKeyLen-1> encrypt_string(const char(&plainText)[N])
+		static constexpr std::array<char, N + randKeyLen-1> encrypt_string(const char(&plainText)[N])
 		{
 			std::array<char, randKeyLen> randKey = randTimeKey();
 			std::array<char, N + randKeyLen-1> encrypted{};

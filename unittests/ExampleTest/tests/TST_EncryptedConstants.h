@@ -23,6 +23,7 @@ public:
 		ADD_TEST(TST_EncryptedConstants::decrypt);
 		ADD_TEST(TST_EncryptedConstants::randTimeKey);
 		ADD_TEST(TST_EncryptedConstants::binaryHideCheck);
+		ADD_TEST(TST_EncryptedConstants::encryptedMsgInsideText);
 
 	}
 
@@ -68,8 +69,7 @@ private:
 	std::string randTimeKeyDummy(const std::string& timeStr)
 	{
 		std::string key(LicenseManager::EncryptedConstant::randKeyLen, ' ');
-		LicenseManager::EncryptedConstant::PCG pcg;
-		pcg.rng.inc = LicenseManager::EncryptedConstant::hash_string(timeStr.c_str());
+		LicenseManager::EncryptedConstant::PCG pcg(LicenseManager::EncryptedConstant::hash_string(timeStr.c_str()));
 		for (size_t i = 0; i < LicenseManager::EncryptedConstant::randKeyLen; ++i)
 		{
 			key[i] = pcg();
@@ -147,6 +147,7 @@ private:
 			QByteArray arr(fileBuff.c_str(), fileBuff.length());
 			file.write(arr);
 			file.close();
+			QFile::remove("randTimeKeyDummy_density.csv"); // LM-15: leave no file behind
 		}
 
 	}

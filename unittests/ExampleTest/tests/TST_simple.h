@@ -87,6 +87,7 @@ private:
 
 		std::string publicKey = LicenseManager::License::getPublicKeyFromPrivateKey(m_privateKey);
 		TEST_ASSERT(!license2.isVerified(publicKey));
+		QFile::remove(m_licenseFile.c_str());
 	}
 
 };

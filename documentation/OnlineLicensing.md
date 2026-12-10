@@ -152,7 +152,9 @@ public key and whose nonce, license id and hardware id match the request.
 `server/cloudflare/` is a Cloudflare Worker (free plan, D1 database). See
 [server/cloudflare/README.md](../server/cloudflare/README.md) for deployment and
 administration. It is an example implementation, not a dependency. A working
-client is in `examples/OnlineExample/main.cpp`.
+client is in `examples/OnlineExample/main.cpp`. On a deployed server the example
+passes once per test license (its fake second machine keeps the single seat); add a
+new test license with `node scripts/license.mjs add ...` for another run.
 
 One server instance per application:
 * Double-click `server/cloudflare/setup-cloudflare.bat`. It asks for the

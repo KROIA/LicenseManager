@@ -414,7 +414,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       if (!id) fail('test license', r, 'License id not found in the output.');
       out(`Test license id (shown once, not stored): ${id}`);
       writeFileSync(infoPath, JSON.stringify({ url, publicKeyPem: publicPem, licenseId: id, appKeyHex: appKeyHex ?? '' }, null, 2));
-      out(`Wrote ${infoPath}\nTry it from the repository root:\n  build\\Debug\\OnlineExample.exe "${infoPath}"`);
+      out(`Wrote ${infoPath}\nTry it from the repository root:\n  build\\Debug\\OnlineExample.exe "${infoPath}"\nOne run per test license: the example keeps the seat. For another run add a test license with: node scripts/license.mjs add ...`);
     }
   }
 

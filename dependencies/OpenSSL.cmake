@@ -142,11 +142,27 @@ function(dep LIBRARY_MACRO_NAME SHARED_LIB STATIC_LIB STATIC_PROFILE_LIB INCLUDE
 
         # OpenSSL Windows DLL: libcrypto-<major>-x64.dll.
         # Glob for the major-version wildcard so this works for 3.x today and 4.x later.
+        # Pick the DLL name by target architecture (x64, arm64, Win32).
+        # Target architecture: compiler id first, then the VS platform name, then pointer size.
+        set(_ossl_arch "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+        if(NOT _ossl_arch)
+            set(_ossl_arch "${CMAKE_VS_PLATFORM_NAME}")
+        endif()
+        if(_ossl_arch STREQUAL "ARM64")
+            set(_ossl_dll_glob "libcrypto-*-arm64.dll")
+        elseif(_ossl_arch STREQUAL "x64" OR (NOT _ossl_arch AND CMAKE_SIZEOF_VOID_P EQUAL 8))
+            set(_ossl_dll_glob "libcrypto-*-x64.dll")
+        else() # X86 / Win32
+            set(_ossl_dll_glob "libcrypto-*.dll")
+        endif()
         set(_FOUND_DLLS "")
         foreach(_hint ${_SSL_DLL_HINTS})
             if(IS_DIRECTORY "${_hint}")
                 file(GLOB _matches
-                    "${_hint}/libcrypto-*-x64.dll")
+                    "${_hint}/${_ossl_dll_glob}")
+                if(_ossl_dll_glob STREQUAL "libcrypto-*.dll")
+                    list(FILTER _matches EXCLUDE REGEX "-(x64|arm64)\\.dll$") # Win32: no other-arch DLLs
+                endif()
                 list(APPEND _FOUND_DLLS ${_matches})
             endif()
         endforeach()
@@ -193,7 +209,7 @@ function(dep LIBRARY_MACRO_NAME SHARED_LIB STATIC_LIB STATIC_PROFILE_LIB INCLUDE
         else()
             message(WARNING
                 "OpenSSL import library found but no runtime DLL "
-                "(libcrypto-*-x64.dll) was located next to them. "
+                "(${_ossl_dll_glob}) was located next to them. "
                 "Executables will fail to start until the DLLs are on PATH or copied "
                 "next to the .exe manually.")
         endif()

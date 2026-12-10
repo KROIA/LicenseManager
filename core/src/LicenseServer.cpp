@@ -238,6 +238,9 @@ namespace LicenseManager
 	{
 		std::chrono::steady_clock::time_point at;
 		bool ok = false;
+		VR refusal = VR::malformed; // last server refusal (revoked, ...); malformed = none
+		License lastLease;          // last lease the server granted (used when there is no lease file)
+		bool hasLease = false;
 	};
 	static std::mutex s_requestMutex;
 	static std::map<std::string, RequestRecord> s_requests;
@@ -308,6 +311,9 @@ namespace LicenseManager
 		// ponytail: fixed 15 minute retry interval, make it a Config field if needed.
 		const std::string key = requestKey(config);
 		bool needed = true;
+		VR lastRefusal = VR::malformed;
+		License lastLease;
+		bool hasLease = false;
 		{
 			std::lock_guard<std::mutex> lock(s_requestMutex);
 			auto it = s_requests.find(key);
@@ -317,12 +323,24 @@ namespace LicenseManager
 									? std::chrono::hours(config.renewAfterHours)
 									: std::chrono::minutes(15);
 				needed = std::chrono::steady_clock::now() - it->second.at >= interval;
+				lastRefusal = it->second.refusal;
+				hasLease = it->second.hasLease;
+				if (hasLease)
+					lastLease = it->second.lastLease;
 			}
 		}
 		if (!needed)
 		{
 			setServer(Result::skipped);
-			return r;
+			// The refused lease was deleted: report the refusal instead of malformed.
+			if (usable)
+				return r;
+			if (hasLease) // no lease file (or unusable): check the lease the server granted
+			{
+				lease = lastLease;
+				return lease.check(config.publicKey, config.hardwareId, config.clockState);
+			}
+			return lastRefusal;
 		}
 
 		License fresh;
@@ -333,6 +351,18 @@ namespace LicenseManager
 			RequestRecord& rec = s_requests[key];
 			rec.at = std::chrono::steady_clock::now();
 			rec.ok = (sr == Result::ok);
+			rec.refusal = VR::malformed;
+			rec.hasLease = (sr == Result::ok);
+			if (rec.hasLease)
+				rec.lastLease = fresh;
+			else
+				rec.lastLease = License();
+			if (sr == Result::revoked || sr == Result::unknownLicense)
+				rec.refusal = VR::revoked;
+			else if (sr == Result::noSeats)
+				rec.refusal = VR::wrongMachine;
+			else if (sr == Result::expired)
+				rec.refusal = VR::expired;
 		}
 		switch (sr)
 		{

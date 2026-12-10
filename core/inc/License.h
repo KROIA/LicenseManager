@@ -269,53 +269,15 @@ namespace LicenseManager
 		VerificationResult checkImpl(const std::string& publicKey, const std::string& currentHardwareId,
 									 const AntiTamper::ClockState& clockState, const std::string& nowIso) const;
 
-		bool m_nameChangedSinceLastSave = false;
-		std::string m_loadedPath;
+		// mutable: updated by the const saveToFile()
+		mutable bool m_nameChangedSinceLastSave = false;
+		mutable std::string m_loadedPath;
 
 
 	// Encrypted strings
 	// 
 	// 
 	
-		// Store encrypted strings
-		struct EncryptedStrings
-		{
-			struct JsonKeys
-			{
-				static constexpr auto version = EncryptedConstant::encrypt_string("version");
-				static constexpr auto licenseData = EncryptedConstant::encrypt_string("licenseData");
-				static constexpr auto signature = EncryptedConstant::encrypt_string("signature");
-				static constexpr auto libraryInfo = EncryptedConstant::encrypt_string("libraryInfo");
-				static constexpr auto name = EncryptedConstant::encrypt_string("name");
-				static constexpr auto hardwareId = EncryptedConstant::encrypt_string("hardwareId");
-				static constexpr auto validFrom = EncryptedConstant::encrypt_string("validFrom");
-				static constexpr auto validUntil = EncryptedConstant::encrypt_string("validUntil");
-				static constexpr auto payload = EncryptedConstant::encrypt_string("payload");
-				static constexpr auto schema = EncryptedConstant::encrypt_string("schema");
-				static constexpr auto licenseId = EncryptedConstant::encrypt_string("licenseId");
-				static constexpr auto issuedAt = EncryptedConstant::encrypt_string("issuedAt");
-				static constexpr auto nonce = EncryptedConstant::encrypt_string("nonce");
-				static constexpr auto wrappedKey = EncryptedConstant::encrypt_string("wrappedKey");
-			};
-			struct Messages
-			{
-				static constexpr auto errReadingFromFile = EncryptedConstant::encrypt_string("Error reading from file: ");
-				static constexpr auto errOpenSSL = EncryptedConstant::encrypt_string("OpenSSL error: ");
-				static constexpr auto errGettingRSAKeypair = EncryptedConstant::encrypt_string("Error generating RSA keypair!");
-				static constexpr auto errDuringEncr = EncryptedConstant::encrypt_string("Error during encryption!");
-				static constexpr auto errDuringDecr = EncryptedConstant::encrypt_string("Error during decryption!");
-				static constexpr auto errConvPrivToStr = EncryptedConstant::encrypt_string("Error converting private key to string!");
-				static constexpr auto errConvPubToStr = EncryptedConstant::encrypt_string("Error converting public key to string!");
-				static constexpr auto errInvalidPrivKey = EncryptedConstant::encrypt_string("Invalid private key!");
-				static constexpr auto errPubFromPriv = EncryptedConstant::encrypt_string("Error generating public key from private key!");
-				static constexpr auto errLoadPriv = EncryptedConstant::encrypt_string("Error loading private key from string!");
-				static constexpr auto errLoadPub = EncryptedConstant::encrypt_string("Error loading public key from string!");
-				static constexpr auto errSign = EncryptedConstant::encrypt_string("Error signing message!");
-				static constexpr auto errSigVerFail = EncryptedConstant::encrypt_string("Signature verification failed!");
-
-			};
-			static constexpr auto s = EncryptedConstant::encrypt_string("   ");
-		};
 	public:
 		struct DecryptedStrings
 		{
@@ -355,37 +317,7 @@ namespace LicenseManager
 			JsonKeys jsonKeys;
 			Messages messages;
 
-			void decrypt()
-			{
-				jsonKeys.version = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::version);
-				jsonKeys.licenseData = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::licenseData);
-				jsonKeys.signature = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::signature);
-				jsonKeys.libraryInfo = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::libraryInfo);
-				jsonKeys.name = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::name);
-				jsonKeys.hardwareId = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::hardwareId);
-				jsonKeys.validFrom = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::validFrom);
-				jsonKeys.validUntil = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::validUntil);
-				jsonKeys.payload = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::payload);
-				jsonKeys.schema = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::schema);
-				jsonKeys.licenseId = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::licenseId);
-				jsonKeys.issuedAt = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::issuedAt);
-				jsonKeys.nonce = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::nonce);
-				jsonKeys.wrappedKey = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::wrappedKey);
-
-				messages.errReadingFromFile = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errReadingFromFile);
-				messages.errOpenSSL = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errOpenSSL);
-				messages.errGettingRSAKeypair = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errGettingRSAKeypair);
-				messages.errDuringEncr = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errDuringEncr);
-				messages.errDuringDecr = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errDuringDecr);
-				messages.errConvPrivToStr = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errConvPrivToStr);
-				messages.errConvPubToStr = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errConvPubToStr);
-				messages.errInvalidPrivKey = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errInvalidPrivKey);
-				messages.errPubFromPriv = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errPubFromPriv);
-				messages.errLoadPriv = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errLoadPriv);
-				messages.errLoadPub = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errLoadPub);
-				messages.errSign = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errSign);
-				messages.errSigVerFail = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errSigVerFail);
-			}
+			void decrypt(); // defined in License.cpp
 		};
 
 		const static DecryptedStrings &decryptedStrings();
