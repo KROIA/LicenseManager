@@ -20,7 +20,7 @@ that are blocked.
 | 1 | Full-payload digital signature (schema 3) | Forging or editing a license | `License::signLicense` / `check` |
 | 2 | Public-key obfuscation | Replacing the embedded key; `strings` search | `EncryptedConstant` |
 | 3 | Node-locking (hardware binding) | Copying one license to many machines | `HardwareId` |
-| 4 | Fuzzy node-locking | False lockouts *and* trivial spoofing | `HardwareId::generatePerComponent` |
+| 4 | Fuzzy node-locking (helper only, not usable with signed licenses) | False lockouts *and* trivial spoofing | `HardwareId::generatePerComponent` |
 | 5 | Signed validity window | Using a time-limited license forever | `setValidFrom` / `setValidUntil` |
 | 6 | Anti-rollback clock check | Turning the clock back to beat expiry | `License::check(..., clockState)` / `AntiTamper::checkClock` |
 | 7 | Debugger detection | Live reverse engineering | `AntiTamper::isDebuggerPresent` |
@@ -142,7 +142,7 @@ machine. This is the single highest-value offline protection.
 
 **Limitations.** Windows-only. Fingerprints can be spoofed by a determined
 attacker who hooks the identifier APIs. Choosing too many volatile components can
-lock out legitimate users after routine hardware changes — mitigate with layer 4.
+lock out legitimate users after routine hardware changes — choose stable components (see layer 4 for why fuzzy matching does not apply to signed licenses).
 
 ---
 
@@ -160,8 +160,12 @@ if (HW::countMatching(stored, current) >= 2) { /* accept */ }
 **Raises the cost of.** Both false lockouts (a user swaps a NIC) *and* trivial
 spoofing (one faked component is not enough to pass a K-of-N threshold).
 
-**Limitations.** Requires storing per-component hashes alongside the license; a
-lower threshold trades security for tolerance.
+**Limitations.** Not usable with signed licenses: a license stores one combined
+hardware id, which `check()` compares exactly, and the machine key of layer 10 also
+needs an exact match. `generatePerComponent()` / `countMatching()` only help if
+you keep per-component hashes in your own storage and check them yourself; a lower
+threshold trades security for tolerance. To tolerate hardware changes, choose
+stable components or re-issue the license.
 
 ---
 

@@ -71,9 +71,10 @@ license.check(publicKey, HW::generate(components, salt));
 ```
 
 Available components and their trade-offs are documented in `HardwareId.h`.
-Combine several so that a single hardware change does not lock a user out; for
-tolerance to minor changes use `generatePerComponent()` + `countMatching()` and
-accept the license when at least *K of N* components still match.
+Combine several so that a single hardware change does not lock a user out. A
+license holds one combined fingerprint that is compared exactly, so a changed
+component needs a re-issued license (`generatePerComponent()` / `countMatching()`
+are only helpers for your own stored data, see [Hardening, layer 4](Hardening.md#4-fuzzy-node-locking)).
 
 ## Validity window
 `setValidFrom()` / `setValidUntil()` take UTC strings in the form `YYYY-MM-DD` or
