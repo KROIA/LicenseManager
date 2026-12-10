@@ -17,7 +17,7 @@
     Usage (choose the components you trust to be stable for your users):
 
         using HW = LicenseManager::HardwareId;
-        std::uint32_t components = HW::VolumeSerial | HW::MachineGuid | HW::CpuInfo;
+        std::uint32_t components = HW::Default;   // or pick your own set
         std::string id = HW::generate(components, "MyApp-2026");   // salt is app specific
 
     Notes / trade-offs per component:
@@ -32,9 +32,10 @@
       - UserName     : current OS user.
       - SystemUuid   : SMBIOS system UUID (firmware); survives OS reinstall and disk
                        swaps. Unavailable on boards that ship a placeholder UUID.
+                       Part of Default.
       - DiskSerial   : serial of the physical disk holding the system volume;
                        changes if that disk is replaced. May be unavailable (e.g.
-                       some virtual disks).
+                       some virtual disks). Part of Default.
 
     Combine several components so a single hardware change does not lock a user
     out. For tolerance against minor hardware changes, see generatePerComponent()
@@ -60,9 +61,11 @@ namespace LicenseManager
             SystemUuid   = 1u << 7,   // SMBIOS system UUID (firmware table)
             DiskSerial   = 1u << 8,   // Serial of the physical disk with the system volume
 
-            // Convenience presets (Default and All are unchanged so existing
-            // fingerprints stay valid; add SystemUuid / DiskSerial explicitly)
-            Default      = VolumeSerial | MachineGuid | CpuInfo,
+            // Convenience presets. Default includes SystemUuid and DiskSerial since
+            // LM-27: this changes the fingerprint of every install that uses Default,
+            // so licenses issued with the old Default (VolumeSerial | MachineGuid |
+            // CpuInfo) must be re-issued. All is unchanged.
+            Default      = VolumeSerial | MachineGuid | CpuInfo | SystemUuid | DiskSerial,
             All          = VolumeSerial | MachineGuid | ComputerName | MacAddress
                          | CpuInfo | BiosInfo | UserName
         };

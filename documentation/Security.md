@@ -61,7 +61,7 @@ Copying the `.lic` to another machine then fails with `wrongMachine`.
 using HW = LicenseManager::HardwareId;
 
 // Pick the components you trust to be stable for your users, plus an app salt.
-std::uint32_t components = HW::VolumeSerial | HW::MachineGuid | HW::CpuInfo;
+std::uint32_t components = HW::Default;   // VolumeSerial | MachineGuid | CpuInfo | SystemUuid | DiskSerial
 std::string   salt       = "MyApp-2026";
 
 std::string id = HW::generate(components, salt);

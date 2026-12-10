@@ -117,8 +117,19 @@ for the full trade-off notes):
 | `CpuInfo`      | Model+feature signature, **not** a per-chip serial — one factor only |
 | `BiosInfo`     | Baseboard/BIOS identifiers from the registry |
 | `UserName`     | Current OS user |
-| `SystemUuid`   | SMBIOS system UUID from firmware; survives OS reinstall and disk swap. Unavailable if the board has a placeholder UUID. Not in `Default`/`All` (opt in) |
-| `DiskSerial`   | Serial of the physical disk with the system volume; changes if the disk is replaced, may be unavailable on virtual disks. Not in `Default`/`All` (opt in) |
+| `SystemUuid`   | SMBIOS system UUID from firmware; survives OS reinstall and disk swap. Unavailable if the board has a placeholder UUID. In `Default`, not in `All` |
+| `DiskSerial`   | Serial of the physical disk with the system volume; changes if the disk is replaced, may be unavailable on virtual disks. In `Default`, not in `All` |
+
+`HW::Default` is `VolumeSerial | MachineGuid | CpuInfo | SystemUuid | DiskSerial`
+(`All` is unchanged and contains neither of the last two).
+
+> **Breaking change (LM-27).** `Default` used to be
+> `VolumeSerial | MachineGuid | CpuInfo`. Adding `SystemUuid` and `DiskSerial`
+> changes the fingerprint of every install that passes `HW::Default` (or relies
+> on it as a default argument), so **licenses issued with the old Default must be
+> re-issued**. Applications that pass an explicit component mask are unaffected.
+> A component that is unavailable on a machine (placeholder UUID, virtual disk)
+> is simply skipped, as before.
 
 `HW::generateMachineKey(components, salt)` derives a second value from the same
 hardware: a 64-hex-char secret that is unrelated to the hardware id. The hardware
