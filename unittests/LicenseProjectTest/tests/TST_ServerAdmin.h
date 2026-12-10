@@ -484,16 +484,27 @@ else out({ ok: true, name, url: 'https://' + name + '.fake.workers.dev', databas
 		TEST_ASSERT(bad.error == SE::nodeMissing);
 		Fake::write(bin + "/npm.cmd", "@echo %* > \"%~dp0args.txt\"\r\n@cd > \"%~dp0cwd.txt\"\r\n@echo progress line 1>&2\r\n@exit /b 0\r\n");
 		TEST_ASSERT(QDir::cleanPath(a.resolveNpm()) == QDir::cleanPath(bin + "/npm.cmd"));
+		QFile::remove(f.root + "/node_modules/.lm-lock.sha256");
 		QStringList lines;
 		QObject::connect(&a, &SA::progress, &a, [&](quint64, const QString& l) { lines << l; });
-		Result r = runInstallSync(a);
-		TEST_ASSERT_M(r.ok(), r.message.toStdString());
+		Result r = runInstallSync(a);   // npm exits 0 but there is no wrangler: not ready, no marker
+		TEST_ASSERT(r.error == SE::wranglerFailed);
 		TEST_ASSERT(QString(readAll(bin + "/args.txt")).trimmed() == "ci --omit=dev --no-audit --no-fund");
-		QFile::remove(f.root + "/node_modules/.lm-lock.sha256");
 		Fake::write(bin + "/npm.cmd", "@exit /b 0\r\n");
-		TEST_ASSERT(runInstallSync(a).ok() && QString(readAll(f.root + "/node_modules/.lm-lock.sha256")).trimmed().size() == 64 && SA::toolsReady(f.root) == false);   // no wrangler.js from the fake npm
+		if (haveNode())   // the ready check runs `node wrangler.js --version`: needs a node that runs
+		{
+			QFile::remove(bin + "/node.exe");
+			QFile::copy(QStandardPaths::findExecutable("node"), bin + "/node.exe");
+			Fake::write(f.root + "/node_modules/wrangler/bin/wrangler.js", "console.log('4.0.0');");
+			TEST_ASSERT_M(runInstallSync(a).ok(), "install with a working wrangler");
+			TEST_ASSERT(QString(readAll(f.root + "/node_modules/.lm-lock.sha256")).trimmed().size() == 64 && SA::toolsReady(f.root));
+			QFile::remove(f.root + "/node_modules/.lm-lock.sha256");
+			Fake::write(f.root + "/node_modules/wrangler/bin/wrangler.js", "console.error('boom'); process.exit(2);");
+			Result broken = runInstallSync(a);   // wrangler does not run: error with its output, no marker
+			TEST_ASSERT(broken.error == SE::wranglerFailed && broken.message.contains("boom"));
+			TEST_ASSERT(!QFileInfo::exists(f.root + "/node_modules/.lm-lock.sha256"));
+		}
 		Fake::write(f.root + "/node_modules/wrangler/bin/wrangler.js", "");
-		TEST_ASSERT(SA::toolsReady(f.root));
 		TEST_ASSERT(QDir::cleanPath(QString(readAll(bin + "/cwd.txt")).trimmed()) == QDir::cleanPath(f.root));
 		TEST_ASSERT(lines.join("|").contains("progress line"));
 		Fake::write(bin + "/npm.cmd", "@exit /b 3\r\n");

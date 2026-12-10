@@ -393,6 +393,28 @@ namespace LicenseTool
 		return !want.isEmpty() && m.open(QIODevice::ReadOnly) && m.readAll().trimmed() == want;
 	}
 
+	bool ServerAdmin::wranglerRuns(const QString& root, QString* output) const
+	{
+		const QString node = resolveNode(output);
+		if (node.isEmpty())
+			return false;
+		QProcess p;
+		p.setWorkingDirectory(root);
+		p.setProcessChannelMode(QProcess::MergedChannels);
+#ifdef Q_OS_WIN
+		p.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* a) { a->flags |= CREATE_NO_WINDOW; });
+#endif
+		p.start(node, { root + "/node_modules/wrangler/bin/wrangler.js", "--version" });
+		const bool ok = p.waitForFinished(60000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
+		if (!ok)
+		{
+			p.kill();
+			if (output)
+				*output = QString::fromUtf8(p.readAll()).trimmed().left(500);
+		}
+		return ok;
+	}
+
 	bool ServerAdmin::toolsInstalled() const
 	{
 		return toolsReady(effectiveRoot());
@@ -738,6 +760,11 @@ namespace LicenseTool
 			{
 				r.error = ServerError::wranglerFailed;
 				r.message = sanitize("npm failed (exit code " + QString::number(j->proc->exitCode()) + "). See the log.");
+			}
+			else if (!j->installRoot.isEmpty() && !wranglerRuns(j->installRoot, &r.message))
+			{
+				r.error = ServerError::wranglerFailed;   // npm exited 0 but the tools do not work: no ready marker
+				r.message = sanitize("The Cloudflare tools were installed but wrangler does not run: " + r.message);
 			}
 			else
 			{

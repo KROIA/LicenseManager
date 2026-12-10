@@ -9,6 +9,10 @@
     "test:setup": "node --test test/setup.nodetest.mjs test/license.nodetest.mjs test/normalize.nodetest.mjs test/setupcli.nodetest.mjs test/backup.nodetest.mjs",
     "dev:server": "node scripts/dev-server.mjs"
   },
+  "allowScripts": {
+    "esbuild": true,
+    "workerd": true
+  },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.11.1",
     "vitest": "^5.1.2"

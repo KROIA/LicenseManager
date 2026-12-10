@@ -80,6 +80,8 @@ namespace LicenseTool
 		// wrangler.js exists in <root>/node_modules AND node_modules/.lm-lock.sha256 holds the SHA-256 of package-lock.json
 		// (the marker is written after a successful runInstall(); a changed lock file means "reinstall").
 		bool toolsInstalled() const;
+		// `node wrangler.js --version` succeeds in <root>: the check after runInstall() before the ready marker is written.
+		bool wranglerRuns(const QString& root, QString* output = nullptr) const;
 		static bool toolsReady(const QString& root);
 		// "" = automatic: the configured path, <application folder>/node/node.exe, node on the PATH.
 		void setNodePath(const QString& path) { m_nodePath = path; }
