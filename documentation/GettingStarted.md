@@ -16,7 +16,7 @@ How to add the library to your application and license it, offline or online. Fu
 * **The License Management Tool** (`examples/LicenseManagerTool`, installer on the Releases page) is for you, the vendor. It keeps the private keys, creates licenses, deploys the license server and generates the header `LicenseConfig.h` for your application. See its [README](../examples/LicenseManagerTool/README.md).
 
 ## Add the library to a CMake project
-Requirements: C++17, Qt (Core), OpenSSL 3 (see the [README](../README.md#dependencies)). The library also fetches its own dependency (`Logger`) at configure time.
+Requirements: C++17, Qt (Core), OpenSSL 3 (see the [README](../README.md#dependencies)). The library also fetches its own dependencies (`Logger`, `easy_profiler`) at configure time, and builds Logger's Qt GUI part too (so Qt Gui and Widgets DLLs are needed at run time).
 
 ```cmake
 include(FetchContent)
@@ -26,14 +26,17 @@ FetchContent_Declare(LicenseManager
 # Only the library: skip the examples (they include the tool) and the unit tests.
 set(LicenseManager_NO_EXAMPLES   ON CACHE BOOL "" FORCE)
 set(LicenseManager_NO_UNITTESTS  ON CACHE BOOL "" FORCE)
+set(QT_DEPLOY OFF CACHE BOOL "" FORCE)         # the library's own windeployqt step fails when it is not the top-level project
+# set(QT_MAJOR_VERSION 6)                      # only for Qt 6 (default 5)
 FetchContent_MakeAvailable(LicenseManager)
 
 find_package(Qt5 COMPONENTS Core REQUIRED)   # or Qt6
 add_executable(MyApp main.cpp)
+target_compile_definitions(MyApp PRIVATE BUILD_STATIC)   # required: selects the static (no dllimport) declarations of the headers
 target_link_libraries(MyApp PRIVATE LicenseManager_static Qt5::Core)
 ```
 
-Use a tag, not a branch, so a build does not change under you. The OpenSSL location is found automatically on Windows; otherwise pass `-DOPENSSL_ROOT_DIR=<path>` when configuring your project.
+Use a tag, not a branch, so a build does not change under you. Configure with `-DCMAKE_PREFIX_PATH=<Qt root>` (for example `C:/Qt/5.15.2/msvc2019_64`), otherwise your own `find_package(Qt5)` fails, even though the library finds Qt itself under `C:/Qt`. The OpenSSL location is found automatically on Windows; otherwise pass `-DOPENSSL_ROOT_DIR=<path>` when configuring your project. Use the MSVC x64 toolchain (a Developer prompt or `vcvarsall.bat x64` for Ninja).
 
 Then `#include "LicenseManager.h"` (umbrella header) or `LicenseConfig.h` (generated, see below).
 

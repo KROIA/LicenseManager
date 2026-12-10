@@ -159,13 +159,21 @@ namespace LicenseManager
 			m_schema = schema;
 		}
 
+		// Writes the license (JSON) to filePath, overwriting it. false if the file cannot be
+		// written. If the name was changed since the last save/load and the license was loaded
+		// from another path, that old file is removed after the new one is written.
 		bool saveToFile(const std::string& filePath) const;
+		// false if the file cannot be read or is not a license. Does NOT verify the signature.
 		bool loadFromFile(const std::string& filePath);
 		// Same format as the file, as a string.
 		std::string saveToString() const;
+		// Replaces all fields. false if text is not a JSON object or a schema 3 payload is
+		// invalid (the license is then left empty). true does not mean the license is
+		// genuine: call check() afterwards. Malformed TPM fields are only rejected by check().
 		bool loadFromString(const std::string& text);
 
-		// Signature-only verification (kept for backwards compatibility). Prefer
+		// Signature-only verification (kept for backwards compatibility). false if no
+		// license is loaded or the signature does not match. Prefer
 		// check(), which also enforces node-locking and the validity window.
 		bool isVerified(const std::string &publicKey) const;
 
@@ -261,12 +269,20 @@ namespace LicenseManager
 		// Application key as lowercase hex, "" if missing / wrong key / malformed.
 		std::string unwrapAppKey(const std::string& machineKeyHex) const;
 
-		bool signLicense(const std::string& privateKey);
+		// Signs the license with a PEM RSA private key. Schema 3: sets issuedAt to now if empty and
+		// freezes the signed payload. false if the schema is unset, a TPM policy is set without a
+		// hardware id, the key cannot be loaded, or signing fails.		bool signLicense(const std::string& privateKey);
+		// Reads the PEM from privateKeyFile, then signLicense(). false if the file cannot be read.
 		bool signLicenseFromFile(const std::string& privateKeyFile);
 
+		// New RSA-2048 private key as PEM; "" on failure.
 		static std::string generatePrivateKey();
+		// Public key (PEM, SubjectPublicKeyInfo) of a private key; "" if the PEM cannot be loaded.
 		static std::string getPublicKeyFromPrivateKey(const std::string& privateKeyPEM);
+		// Signature of message with the private key, base64 encoded; "" on failure.
 		static std::string signMessage(const std::string& privateKey, const std::string& message);
+		// Key files are plain PEM text. Save overwrites the file; save/load return false (and log an
+		// error) if the file cannot be opened. The private key file is written unprotected: guard it yourself.
 		static bool savePublicKeyToFile(const std::string& publicKey, const std::string& filename);
 		static bool savePrivateKeyToFile(const std::string& privateKey, const std::string& filename);
 		static bool loadPublicKeyFromFile(const std::string& filename, std::string& publicKey);

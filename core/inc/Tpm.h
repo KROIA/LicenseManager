@@ -6,9 +6,13 @@
 /*
     Tpm
     ===
-    Minimal read-only access to the machine's TPM 2.0 through the Windows TPM Base
-    Services (TBS). Used by the opt-in TPM clock check (AntiTamper::ClockState::useTpmClock).
-    On non-Windows builds, or without a TPM, every function returns false.
+    Minimal access to the machine's TPM 2.0, used by two opt-in features:
+      - Clock anchor (AntiTamper::ClockState::useTpmClock): readClock() / readId() only
+        read through the Windows TPM Base Services (TBS), nothing is written to the TPM.
+      - Key binding (LM-29): ensureKey() creates a persistent, user-scope, non-exportable
+        RSA-2048 key in the Microsoft Platform Crypto Provider; decrypt() uses it,
+        deleteKey() removes it. isValidKeyName() / isValidPublicKey() need no TPM.
+    On non-Windows builds, or without a TPM, the TPM functions fail (false / empty string).
 */
 
 namespace LicenseManager

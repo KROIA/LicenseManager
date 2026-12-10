@@ -17,6 +17,10 @@
       POST {serverUrl}/v1/release {licenseId, hardwareId}
       POST {serverUrl}/v1/status  {licenseId, hardwareId}   (releases left, nothing is released)
     Nothing else is sent. See server/cloudflare/README.md for an implementation.
+
+    The HTTP transport uses WinHTTP and is Windows-only; on other platforms the
+    requests cannot be made: with valid arguments every call returns
+    Result::unreachable (invalid arguments still give badRequest).
 */
 
 namespace LicenseManager
@@ -80,6 +84,10 @@ namespace LicenseManager
 
 		// The one call for applications. Loads the cached lease, refreshes it from the server
 		// when needed and possible, then runs License::check. Works offline while the cached lease is valid.
+		// If the server answers revoked, unknownLicense, noSeats or expired, the cached lease file
+		// (leaseFilePath) is deleted and the matching refusal is returned (revoked / wrongMachine / expired).
+		// Other failures (unreachable, badResponse, ...) keep the file and fall back to the cached lease.
+		// serverResult (optional) gets the server step's result; skipped if no request was needed.
 		static License::VerificationResult checkLease(const Config& config, License& lease, Result* serverResult = nullptr);
 
 		// Testable core of requestLease: validates a response body against what was requested.

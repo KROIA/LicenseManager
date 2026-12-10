@@ -19,9 +19,9 @@
 	std::string decryptedPublicKey = LicenseManager::EncryptedConstant::decrypt_string(encryptedPublicKey);
 
 	Detailed description:
-	1. The encryption key is generated from the __TIME__ macro.
-	   If the LicenseManager::EncryptedConstant::randKeyLen is set to a large enough value,
-	   the encryption key will be unique for each timestamp.
+	1. The encryption key is generated from the __TIME__ macro (1 second resolution).
+	   A longer randKeyLen does not add entropy: the key only differs between
+	   builds that start in different seconds of the day.
 	2. The encryption key has a length of <LicenseManager::EncryptedConstant::randKeyLen> size
 	3. The encryption key is stored at the end of the encrypted string.
 	4. Each char gets encrypted one by one. 
@@ -44,7 +44,8 @@ namespace LicenseManager
 	namespace EncryptedConstant
 	{
 		// The length of the encryption key
-		// 6 bytes is enough to generate an unique key for each __TIME__ macro value
+		// 5 bytes. The key is derived from __TIME__ (1 second resolution), so it differs
+		// at most once per second of build time; this is obfuscation, not encryption.
 		constexpr std::size_t randKeyLen = 5;
 
 		constexpr std::uint32_t rotate_right(std::uint32_t value, std::uint32_t count) {
@@ -80,7 +81,9 @@ namespace LicenseManager
 		// LM-25: seed() and everything using __TIME__ (randTimeKey, encrypt_string) have internal
 		// linkage (static). An inline function with external linkage would be an ODR violation,
 		// because every translation unit has a different __TIME__. decrypt_string reads the key
-		// from the data, so it needs no seed.
+		// from the data, so it needs no seed. Because of the internal linkage, each
+		// translation unit gets its own key; an encrypted array can still be decrypted
+		// anywhere, since the key travels with it.
 		static constexpr auto seed()
 		{
 			return hash_string(__TIME__);

@@ -39,8 +39,12 @@
 
     Combine several components so a single hardware change does not lock a user
     out. For tolerance against minor hardware changes, see generatePerComponent()
-    and countMatching() which let you accept a license when at least K of N
-    components still match.
+    and countMatching(). The library has no built-in K-of-N policy: you store the
+    per-component hashes yourself, compute countMatching(stored, current) at run
+    time and compare the count with your own threshold K. Components that are
+    unavailable (empty hash) never count as a match. Note that License::check()
+    and matches() compare the combined fingerprint exactly; the fuzzy match is
+    done by the application, outside License::check().
 */
 
 namespace LicenseManager
@@ -128,7 +132,9 @@ namespace LicenseManager
                                         std::uint32_t* components = nullptr);
 
         // One fingerprint hash per selected component (same order as
-        // componentList). Use together with countMatching() for fuzzy matching.
+        // componentList), salted like generate(). A component that is unavailable on
+        // this machine yields an empty string at its position (the vector keeps its
+        // length). Use together with countMatching() for fuzzy matching.
         static std::vector<std::string> generatePerComponent(std::uint32_t components = Default,
                                                              const std::string& salt = std::string());
 
@@ -137,8 +143,11 @@ namespace LicenseManager
                             std::uint32_t components = Default,
                             const std::string& salt = std::string());
 
-        // Fuzzy match helper: number of per-component hashes that are equal.
-        // Both vectors must come from generatePerComponent with the same mask.
+        // Fuzzy match helper: number of positions where both hashes are equal and
+        // non-empty (an unavailable component never counts). Both vectors must come
+        // from generatePerComponent with the same mask and salt; if the sizes differ,
+        // only the first min(a.size(), b.size()) positions are compared. The caller
+        // applies the threshold K.
         static unsigned int countMatching(const std::vector<std::string>& a,
                                           const std::vector<std::string>& b);
 

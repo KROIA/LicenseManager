@@ -35,9 +35,12 @@ namespace LicenseManager
         // thresholdMicroseconds: report tampering above this budget.
         static bool isSingleStepped(std::uint64_t thresholdMicroseconds = 50000);
 
-        // FNV-1a checksum over a memory range. Use it to checksum a function or
-        // code region at runtime and compare against a value captured on a known
-        // good build. See the header notes on how to obtain the reference value.
+        // FNV-1a (64 bit, not cryptographic) checksum over a memory range; 0 if begin
+        // is null or size is 0. Use it to checksum a code region at runtime and compare
+        // against a reference value you capture yourself by calling this function on
+        // the same region of a known good build and hard-coding the result (it changes
+        // with every rebuild). The region must not contain relocations or data that
+        // changes at run time.
         static std::uint64_t checksumRange(const void* begin, std::size_t size);
 
         // --- Clock rollback protection ---------------------------------------

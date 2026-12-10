@@ -119,7 +119,7 @@ Used by the tool; use them directly only when you issue licenses in your own cod
 
 ---
 ## LicenseServer
-Header `LicenseServer.h`. Optional online layer. Windows only (WinHTTP); elsewhere every request ends in `unreachable`. Protocol and server: [OnlineLicensing.md](OnlineLicensing.md).
+Header `LicenseServer.h`. Optional online layer. Windows only (WinHTTP); elsewhere every request with valid arguments ends in `unreachable` (invalid arguments still give `badRequest`). Protocol and server: [OnlineLicensing.md](OnlineLicensing.md).
 
 ### Config
 | Field | Default | Meaning |
@@ -145,7 +145,7 @@ static void parseReleaseInfo(const std::string& responseBody, ReleaseInfo& info)
 static Result acceptLease(const std::string& responseBody, const Config&, const std::string& nonce, License& lease);
 static std::string toString(Result);
 ```
-* `checkLease`: the call for applications. Loads the cached lease, asks the server when due, saves the new lease, resets the clock state to the server's time (`AntiTamper::setTrustedTime`), then runs `License::check`. Works offline while the cached lease is valid. `serverResult` (optional) receives the result of the request, `skipped` if none was due. After `revoked` / `unknownLicense` / `noSeats` the cached lease is deleted; the returned check result is `revoked` / `revoked` / `wrongMachine`. `expired` gives `expired`. With any other failure, the check result of the cached lease is returned. Thread-safe for the request timing; it **blocks** during the request.
+* `checkLease`: the call for applications. Loads the cached lease, asks the server when due, saves the new lease, resets the clock state to the server's time (`AntiTamper::setTrustedTime`), then runs `License::check`. Works offline while the cached lease is valid. `serverResult` (optional) receives the result of the request, `skipped` if none was due. After `revoked` / `unknownLicense` / `noSeats` / `expired` the cached lease file is deleted; the returned check result is `revoked` / `revoked` / `wrongMachine` / `expired`. With any other failure, the check result of the cached lease is returned. Thread-safe for the request timing; it **blocks** during the request.
 * `requestLease`: one request and verification; the lease is not saved. Blocks.
 * `release`: **optional**; your application decides whether to offer a "Release this PC" button. Frees this machine's seat; on `ok` deletes the cached lease file. Blocks. The server allows a limited number of releases per license in a rolling 30 days (example server: 3, `MAX_RELEASES_PER_30_DAYS`); beyond that the result is `tooManyReleases`. `info` (optional) receives the counters from the reply, also with `tooManyReleases`.
 * `releaseStatus`: asks the server how many releases are left without releasing anything (`POST /v1/status`). Needs no seat or cached lease. Blocks. Results: `ok`, `unreachable`, `badRequest`, `unknownLicense`, `revoked`, `expired`.
@@ -186,7 +186,7 @@ Header `HardwareId.h`. Machine fingerprint from selected components. Windows imp
 | `generateMachineKey(mask, salt)` | 64 hex chars, secret key material for `wrapAppKey`. Never store it in a license; `""` if none available |
 | `matches(expected, mask, salt)` | Exact compare with `generate` |
 | `availableComponentCount(mask)` | How many components are readable |
-| `generatePerComponent(mask, salt)`, `countMatching(a, b)` | One hash per component and a count of equal ones. Only a helper for your own stored data: a license stores one combined hash, so these cannot loosen the check of a signed license |
+| `generatePerComponent(mask, salt)`, `countMatching(a, b)` | One hash per component (an unavailable component gives an empty string) and a count of equal, non-empty ones; you apply your own threshold K of N. Only a helper for your own stored data: a license stores one combined hash, so these cannot loosen the check of a signed license |
 
 ### Request codes
 ```cpp
@@ -234,7 +234,7 @@ Header `Tpm.h`. TPM 2.0 through Windows TBS / CNG. On other platforms or without
 | Function | Description |
 |---|---|
 | `isAvailable()` | A TPM 2.0 is reachable |
-| `readClock(clockMs, resetCount)` | TPM2_ReadClock; `false` if unreadable |
+| `readClock(clockMs, resetCount)` | TPM2_ReadClock (the clock functions only read); `false` if unreadable. Key binding (`ensureKey`, `decrypt`, `deleteKey`) creates and uses a user-scope key |
 | `readId(id[16])` | 16-byte TPM identity from the persistent EK; `false` if not provisioned |
 | `isValidKeyName(name)` | `[A-Za-z0-9_-]{1,64}` |
 | `isValidPublicKey(der)` | One DER SubjectPublicKeyInfo of an RSA-2048 key (e = 65537), no trailing bytes. Plain OpenSSL, works everywhere |
@@ -253,7 +253,7 @@ Header `EncryptedConstant.h`. Compile-time XOR obfuscation of constant strings (
 static constexpr auto enc = LicenseManager::EncryptedConstant::encrypt_string("secret text");
 std::string plain = LicenseManager::EncryptedConstant::decrypt_string(enc);
 ```
-* `encrypt_string(const char(&)[N])` returns `std::array<char, N - 1 + randKeyLen>`; the key (derived from `__TIME__`) is stored at the end. Use it in a `constexpr` context inside a function, as the generated header does.
+* `encrypt_string(const char(&)[N])` returns `std::array<char, N - 1 + randKeyLen>`; the 5-byte key (`randKeyLen`, derived from `__TIME__`, so at most one key per second of build time) is stored at the end. Use it in a `constexpr` context inside a function, as the generated header does.
 * `decrypt_string(array)` returns the plain `std::string`.
 
 ---
