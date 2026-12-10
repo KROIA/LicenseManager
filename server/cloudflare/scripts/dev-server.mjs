@@ -25,7 +25,7 @@ const licenseId = randomBytes(24).toString('base64url');
 for (const d of readdirSync(base)) if (d.startsWith('dev-state')) { try { rmSync(`${base}/${d}`, { recursive: true, force: true }); } catch {} }
 const stateDir = mkdtempSync(`${base}/dev-state-`);
 const d1 = (...a) => execFileSync(process.execPath, [path('../node_modules/wrangler/bin/wrangler.js'), 'd1', 'execute',
-  'license-db', '--local', '--persist-to', stateDir, '--yes', ...a], { cwd: path('..'), stdio: 'ignore', timeout: 120000 });
+  'license-db', '--local', '--persist-to', stateDir, '--yes', ...a], { cwd: path('..'), stdio: 'ignore', timeout: 120000, windowsHide: true });
 d1('--file', path('../schema.sql'));
 d1('--command', `INSERT INTO licenses (license_hash, name, seats, created_at) VALUES ('${await sha256Hex(licenseId)}', 'Demo', 1, '${new Date().toISOString().slice(0, 19)}')`);
 

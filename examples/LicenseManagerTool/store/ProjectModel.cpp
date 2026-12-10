@@ -271,6 +271,8 @@ namespace LicenseTool
 			o["onServer"] = l.onServer;
 			if (l.legacy)
 				o["legacy"] = true;
+			if (l.pending)
+				o["pending"] = true;
 			o["createdAt"] = l.createdAt;
 			QJsonArray hist;
 			for (const HistoryEntry& h : l.history)
@@ -411,7 +413,7 @@ namespace LicenseTool
 				!r.str(o, "validFrom", l.validFrom) || !r.str(o, "validUntil", l.validUntil) ||
 				!r.str(o, "hardwareId", l.hardwareId) || !r.boolean(o, "wrappedKey", l.wrappedKey) ||
 				!r.str(o, "file", l.file) || !r.boolean(o, "blocked", l.blocked) || !r.boolean(o, "onServer", l.onServer) ||
-				!r.boolean(o, "legacy", l.legacy) || !r.str(o, "createdAt", l.createdAt))
+				!r.boolean(o, "legacy", l.legacy) || !r.boolean(o, "pending", l.pending) || !r.str(o, "createdAt", l.createdAt))
 				return done(false);
 			if (!isHex64(l.hash))
 				return r.fail("invalid license hash"), done(false);

@@ -7,4 +7,6 @@
 #include "tests/TST_ProjectOps.h"
 #include "tests/TST_RequestInfo.h"
 #include "tests/TST_CodeGen.h"
+#include "tests/TST_ServerAdmin.h"
+#include "tests/TST_OnlineOps.h"
 

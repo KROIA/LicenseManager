@@ -81,7 +81,7 @@ export function classifyWranglerError(stderr) {
 export function ensureConfig(name) {
   if (existsSync(configPath(name))) return;
   const r = spawnSync(process.execPath, [wranglerJs, 'd1', 'list', '--json'], {
-    cwd: root, encoding: 'utf8', timeout: 120000, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+    cwd: root, encoding: 'utf8', timeout: 120000, windowsHide: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   if (r.status !== 0) throw coded(classifyWranglerError(r.stderr), 'cannot list databases (not logged in? run setup-cloudflare.bat and enter ' + name + '): ' + lastLines(r.stderr));
   const id = findDatabaseId(r.stdout, dbName(name));
   if (!id) throw coded('unknown_instance', `instance ${name} is not set up; run setup-cloudflare.bat and enter ${name}`);

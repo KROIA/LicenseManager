@@ -35,7 +35,7 @@ async function main() {
     process.exit(1);
   }
   const lic = (...a) => spawnSync(process.execPath, [path.join(root, 'scripts', 'license.mjs'), ...a, '--instance', name, ...(o['dry-run'] ? ['--dry-run'] : [])],
-    { cwd: root, stdio: 'inherit', timeout: 300000 });
+    { cwd: root, stdio: 'inherit', timeout: 300000, windowsHide: true });
   if (lic('list').status !== 0) { console.error('list failed'); process.exit(1); }
   if (lic('revoke', '--id', id).status !== 0) { console.error('revoke failed'); process.exit(1); }
   console.log(`

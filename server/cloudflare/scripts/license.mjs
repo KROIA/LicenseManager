@@ -222,11 +222,11 @@ export function execute(cmd, o, opts = {}) {
   const env = { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' };
   const withId = (e) => { if (p.id) { e.id = p.id; e.hash = p.hash; } return e; }; // add: the INSERT may have committed
   if (direct) {
-    const r = spawn(process.execPath, args, { stdio: 'inherit', timeout: 120000, env, cwd: root });
+    const r = spawn(process.execPath, args, { stdio: 'inherit', timeout: 120000, env, cwd: root, windowsHide: true });
     if (r.status !== 0) throw coded('wrangler_failed', 'wrangler failed');
     return { direct: true, p };
   }
-  const r = spawn(process.execPath, args, { encoding: 'utf8', timeout: 120000, env, cwd: root, maxBuffer: 256 * 1024 * 1024 });
+  const r = spawn(process.execPath, args, { encoding: 'utf8', timeout: 120000, env, cwd: root, maxBuffer: 256 * 1024 * 1024, windowsHide: true });
   if (r.error) {
     const c = r.error.code;
     throw withId(coded('wrangler_failed', c === 'ENOBUFS' ? 'wrangler output too large (over 256 MiB)' : c === 'ETIMEDOUT' ? 'wrangler timed out after 120 s' : 'could not run wrangler: ' + r.error.message));

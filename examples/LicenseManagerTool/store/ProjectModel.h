@@ -64,6 +64,7 @@ namespace LicenseTool
 		bool blocked = false;
 		bool onServer = false;
 		bool legacy = false;       // imported from the old generator without a licenseId
+		bool pending = false;      // online `add` failed after the request was sent: may exist on the server; the next snapshot decides
 		QString createdAt;
 		QList<HistoryEntry> history;
 	};

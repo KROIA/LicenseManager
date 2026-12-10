@@ -170,6 +170,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     cwd: opt.cwd ?? root, env: { ...env, ...opt.env }, encoding: 'utf8', timeout: opt.timeout ?? 300000,
     stdio: opt.input !== undefined ? ['pipe', json ? 2 : 'inherit', json ? 2 : 'inherit'] : opt.inherit && !json ? 'inherit' : ['ignore', 'pipe', 'pipe'],
     input: opt.input,
+    windowsHide: json || !opt.visible, // only the interactive login / first deploy of the console version need a visible window
   });
   // JSON mode: output of the long steps is captured (to read wrangler's error) and forwarded to stderr afterwards
   const wrLog = (args, opt = {}) => {
@@ -199,7 +200,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   };
   if (o.status) return statusDoc(o.name);
   if (o.login) {
-    wr(['login'], { inherit: true, timeout: 600000 });
+    wr(['login'], { inherit: true, visible: true, timeout: 600000 });
     return statusDoc(o.name);
   }
   const dry = !!o['dry-run'];
@@ -239,7 +240,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     if (wr(['whoami', '--json']).status !== 0) {
       if (json) fail('login', { status: 1 }, 'Not logged in; run the login first (setup.mjs --login).', 'not_logged_in');
       out('Not logged in. A browser window opens for the Cloudflare login.');
-      wr(['login'], { inherit: true, timeout: 600000 });
+      wr(['login'], { inherit: true, visible: true, timeout: 600000 });
       if (wr(['whoami', '--json']).status !== 0) fail('login', { status: 1 }, 'Still not logged in. Run "node node_modules/wrangler/bin/wrangler.js login" manually.', 'not_logged_in');
     }
     out('Logged in.');
@@ -362,7 +363,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const tmp = mkdtempSync(path.join(tmpdir(), 'lic-deploy-'));
     const outFile = path.join(tmp, 'out.ndjson');
     writeFileSync(outFile, '');
-    const r = wrLog(['deploy', '--name', name, ...cfg], { inherit: true, timeout: 900000, env: { WRANGLER_OUTPUT_FILE_PATH: outFile } });
+    const r = wrLog(['deploy', '--name', name, ...cfg], { inherit: true, visible: true, timeout: 900000, env: { WRANGLER_OUTPUT_FILE_PATH: outFile } });
     const text = readFileSync(outFile, 'utf8');
     rmSync(tmp, { recursive: true, force: true });
     if (r.status !== 0) fail('deploy', r, (json ? errText(r) + '\nA first deploy may need a workers.dev subdomain: run setup-cloudflare.bat once.' : 'A first deploy needs a workers.dev subdomain; answer the prompt above.') + acct);
@@ -385,7 +386,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       out(`[dry-run] would write ${infoPath} {url, publicKeyPem, licenseId, appKeyHex}`);
       out(`[dry-run] would print: build\\Debug\\OnlineExample.exe "${infoPath}"`);
     } else {
-      const r = spawn(process.execPath, lic, { cwd: root, env, encoding: 'utf8', timeout: 300000 });
+      const r = spawn(process.execPath, lic, { cwd: root, env, encoding: 'utf8', timeout: 300000, windowsHide: true });
       if (r.status !== 0) fail('test license', r, (r.stderr || '').trim());
       const id = /^License id: (\S+)/m.exec(r.stdout)?.[1];
       if (!id) fail('test license', r, 'License id not found in the output.');
