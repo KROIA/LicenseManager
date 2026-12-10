@@ -138,9 +138,11 @@ ValidityDialog::ValidityDialog(const QString& from, const QString& until, int le
 	m_until = new QLineEdit(until);
 	m_until->setPlaceholderText("YYYY-MM-DD, empty = no end");
 	m_until->setAccessibleName("Valid until");
+	m_from->setObjectName("validityFrom");
+	m_until->setObjectName("validityUntil");
 	QFormLayout* form = new QFormLayout;
-	form->addRow("Valid from", m_from);
-	form->addRow("Valid until (through the end of that day, UTC)", m_until);
+	form->addRow("Valid from", PageUtil::dateRow(m_from));
+	form->addRow("Valid until (through the end of that day, UTC)", PageUtil::dateRow(m_until, m_from));
 	QVBoxLayout* v = new QVBoxLayout(this);
 	v->setContentsMargins(18, 16, 18, 14);
 	v->setSpacing(8);

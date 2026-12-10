@@ -2,6 +2,7 @@
 
 #include "TST_GuiSupport.h"
 #include "LicenseDialogs.h"
+#include "OnlineDialogs.h"
 
 #include <QDateTime>
 #include <QDialogButtonBox>
@@ -245,6 +246,12 @@ private:
 		get<QPushButton>(dlg, "newUntilPlus365")->click();
 		TEST_ASSERT(until->text() == "2031-01-01");
 		TEST_ASSERT(shown(dlg, "newFromPick") && shown(dlg, "newUntilPick"));
+
+		// online "Change validity": same row, a stored timestamp counts by its date
+		ValidityDialog val("2030-01-01T00:00:00", QString(), 7);
+		TEST_ASSERT(present(val));
+		get<QPushButton>(val, "validityUntilPlus365")->click();
+		TEST_ASSERT(val.until() == "2031-01-01" && shown(val, "validityFromPick"));
 	}
 
 	TEST_FUNCTION(templateAppliedPerKind)

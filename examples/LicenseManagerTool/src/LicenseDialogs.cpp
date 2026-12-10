@@ -5,13 +5,8 @@
 #include "ProjectOps.h"
 #include "RequestInfo.h"
 
-#include <QCalendarWidget>
 #include <QCheckBox>
 #include <QComboBox>
-#include <QDate>
-#include <QMenu>
-#include <QToolButton>
-#include <QWidgetAction>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -31,50 +26,8 @@
 #include <QVBoxLayout>
 
 using namespace LicenseTool;
+using PageUtil::dateRow;
 using PageUtil::label;
-
-// A YYYY-MM-DD line edit with a calendar button; with `from`, also "+30 days" / "+365 days" counted from that
-// field's date (today when it is empty). The edit stays free text: empty keeps meaning "no date".
-static QWidget* dateRow(QLineEdit* edit, QLineEdit* from = nullptr)
-{
-	QWidget* row = new QWidget;
-	QHBoxLayout* h = new QHBoxLayout(row);
-	h->setContentsMargins(0, 0, 0, 0);
-	h->addWidget(edit, 1);
-	QToolButton* pick = new QToolButton;
-	pick->setText("...");
-	pick->setToolTip("Pick a date");
-	pick->setObjectName(edit->objectName() + "Pick");
-	QMenu* menu = new QMenu(pick);
-	QCalendarWidget* cal = new QCalendarWidget;
-	QWidgetAction* act = new QWidgetAction(menu);
-	act->setDefaultWidget(cal);
-	menu->addAction(act);
-	QObject::connect(menu, &QMenu::aboutToShow, cal, [edit, cal] {
-		const QDate d = QDate::fromString(edit->text().trimmed().left(10), Qt::ISODate);
-		cal->setSelectedDate(d.isValid() ? d : QDate::currentDate());
-	});
-	QObject::connect(cal, &QCalendarWidget::clicked, menu, [edit, menu](const QDate& d) {
-		edit->setText(d.toString(Qt::ISODate));
-		menu->close();
-	});
-	pick->setMenu(menu);
-	pick->setPopupMode(QToolButton::InstantPopup);
-	h->addWidget(pick);
-	if (from)
-		for (int days : {30, 365})
-		{
-			QPushButton* b = new QPushButton(QString("+%1 days").arg(days));
-			b->setObjectName(edit->objectName() + "Plus" + QString::number(days));
-			b->setToolTip("Valid from date (today when empty) plus " + QString::number(days) + " days");
-			QObject::connect(b, &QPushButton::clicked, edit, [edit, from, days] {
-				const QDate f = QDate::fromString(from->text().trimmed().left(10), Qt::ISODate);
-				edit->setText((f.isValid() ? f : QDate::currentDate()).addDays(days).toString(Qt::ISODate));
-			});
-			h->addWidget(b);
-		}
-	return row;
-}
 
 // ---------------------------------------------------------------- ValuesEditor
 
