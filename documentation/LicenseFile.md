@@ -15,7 +15,7 @@ For license validation, the signature of the license data is also contained in t
 ## File structure
 The license is stored in json format. New licenses use **schema 3**.
 * **payload:** Base64 of the UTF-8 payload JSON (see below). Decode it to read the fields.
-* **signature:** Single-line base64 RSASSA-PKCS1-v1_5 / SHA-256 signature over the decoded payload bytes exactly as stored. Generated using the [LicenseCreator](../examples/LicenseManager/README.md).
+* **signature:** Single-line base64 RSASSA-PKCS1-v1_5 / SHA-256 signature over the decoded payload bytes exactly as stored. Generated using the [LicenseCreator](../examples/LicenseManagerTool/README.md).
 * **libraryInfo:** Documents the LicenseManager library version.
 
 Payload keys (all signed, so editing any of them invalidates the license):
@@ -75,7 +75,7 @@ Every setter of a signed field invalidates a loaded or signed license until
 `loadFromString()` returns false for text that is not a license; `check()` then
 returns `malformed`.
 ## Lincense creation
-The license is generated using a external tool. For example you can use the [LicenseCreator](../examples/LicenseManager/README.md).<br>
+The license is generated using a external tool. For example you can use the [LicenseCreator](../examples/LicenseManagerTool/README.md).<br>
 You can implement the same functionality using this example code.
 
 ```c++

@@ -1,0 +1,122 @@
+#pragma once
+// Data model of the license project document (spec 5.1) with strict JSON reading
+// and writing. Qt Core only, so it can be unit-tested without widgets.
+
+#include <QByteArray>
+#include <QJsonObject>
+#include <QList>
+#include <QMap>
+#include <QString>
+#include <string>
+
+namespace LicenseTool
+{
+	struct KeyPair
+	{
+		QString privatePem;
+		QString publicPem;
+	};
+
+	struct HistoryEntry
+	{
+		QString at;
+		QString action;
+		QString detail;
+	};
+
+	struct Property
+	{
+		QString key;            // ^[a-z][a-z0-9_.]{0,39}$
+		QString type = "text";  // bool | int | text
+		QString defaultValue;
+		QString label;
+		QString description;
+		bool retired = false;
+		QString addedAt;
+	};
+
+	struct Template
+	{
+		QString name;
+		QString kind = "offline";  // offline | online
+		int seats = 1;
+		int validDays = 0;
+		QMap<QString, QString> values;
+	};
+
+	struct Customer
+	{
+		QString id, name, company, email, orderRef, notes, created;
+	};
+
+	struct LicenseRecord
+	{
+		QString hash;              // 64 lowercase hex, SHA-256 of the license id
+		QString licenseId;
+		QString kind = "offline";  // offline | online
+		QString customerId;
+		QString templateName;
+		QMap<QString, QString> values;
+		int seats = 1;
+		QString validFrom, validUntil, hardwareId;
+		bool wrappedKey = false;
+		QString file;              // issued offline license text, stored unchanged
+		bool blocked = false;
+		bool onServer = false;
+		bool legacy = false;       // imported from the old generator without a licenseId
+		QString createdAt;
+		QList<HistoryEntry> history;
+	};
+
+	struct ProjectDocument
+	{
+		static const int currentFormat = 1;
+
+		// project
+		QString id, name, created;
+		bool offlineMode = true;
+		bool onlineMode = false;
+		int hardwareComponents = 0;
+		QString hardwareSalt;
+		QString deliveryText;
+		QString codegenFileName = "LicenseConfig.h";
+		QString codegenNamespace = "AppLicense";
+		QString codegenSaveDir;
+		QString lastBackup;
+
+		// keys
+		KeyPair offlineKey;
+		KeyPair serverKey;
+		QString appKeyHex;         // "" or 64 lowercase hex
+
+		// server
+		QString serverInstance, serverUrl, serverDeployedAt;
+		int leaseDays = 14;
+		int maxReleasesPer30Days = 3;
+
+		QList<Property> properties;
+		QList<Template> templates;
+		QList<Customer> customers;
+		QList<LicenseRecord> licenses;
+
+		QJsonObject toJson() const;
+		// false (with a message in *error) on a wrong format or any unexpected shape.
+		static bool fromJson(const QJsonObject& json, ProjectDocument& out, QString* error = nullptr);
+
+		// Best effort (see wipeString): overwrite the secrets in memory, then reset the document.
+		void wipe();
+	};
+
+	// Overwrites the characters of a string / buffer (best effort, only this copy) and clears it.
+	// Wiping does not reach Qt's JSON internals and does not work while anything else shares
+	// a copy of the data; it only lowers the chance that secrets linger in freed memory.
+	void wipeString(QString& s);
+	void wipeBytes(QByteArray& b);
+	void wipeStd(std::string& s);
+
+	// Default hardware salt of a new project: a slug of the name, or a part of the
+	// project id when the name has no [a-z0-9] characters.
+	QString defaultHardwareSalt(const QString& name, const QString& projectId);
+
+	bool isValidPropertyKey(const QString& key);
+}

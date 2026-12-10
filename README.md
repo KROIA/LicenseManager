@@ -5,7 +5,7 @@
 * [Features](#features)
 * [Dependencies](#dependencies)
 * [Concept](#concept)
-* [License generator](examples/LicenseManager/README.md)
+* [License generator](examples/LicenseManagerTool/README.md)
 * [License file](documentation/LicenseFile.md)
 * [Security](documentation/Security.md)
 * [Hardening — crack-safety methods](documentation/Hardening.md)
@@ -35,7 +35,7 @@ A user can only use the application if a valid license file is available.
 * Signing text using a private key (RSA-2048 / SHA-256 via the modern OpenSSL EVP interface).
 * The library combines the openSSL calls to a simple class which is easy to use.
 * Compiletime random string XOR encryption is available to hide constant strings in the binary file (used to hide the public key).
-* [License generator](examples/LicenseManager/README.md) to manage and create licenses for any project that uses this library.
+* [License generator](examples/LicenseManagerTool/README.md) to manage and create licenses for any project that uses this library.
 
 ### Crack-safety (see [Hardening](documentation/Hardening.md))
 * Full-payload signing — license data, name, hardware binding and validity window are all tamper-protected.
@@ -60,7 +60,7 @@ the same `License` object and the same `License::check` result. See
     <img src="documentation/images/CenceptOverview.png" alt="Concept overview" width="500">
 </div>
 
-The [License generator](examples/LicenseManager/README.md) is an external tool to generate the private and public -key for the application that needs a license.<br>
+The [License generator](examples/LicenseManagerTool/README.md) is an external tool to generate the private and public -key for the application that needs a license.<br>
 The public key needs to be embedded in the application.
 The License generator generates and signs the created license files.<br>
 The validation functionality needs to be implemented in the application that needs a license.<br>
