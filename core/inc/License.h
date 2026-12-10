@@ -271,7 +271,8 @@ namespace LicenseManager
 
 		// Signs the license with a PEM RSA private key. Schema 3: sets issuedAt to now if empty and
 		// freezes the signed payload. false if the schema is unset, a TPM policy is set without a
-		// hardware id, the key cannot be loaded, or signing fails.		bool signLicense(const std::string& privateKey);
+		// hardware id, the key cannot be loaded, or signing fails.
+		bool signLicense(const std::string& privateKey);
 		// Reads the PEM from privateKeyFile, then signLicense(). false if the file cannot be read.
 		bool signLicenseFromFile(const std::string& privateKeyFile);
 
