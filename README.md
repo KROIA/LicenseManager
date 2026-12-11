@@ -91,6 +91,7 @@ MIT, see the [LICENSE](LICENSE) file.
 ## Changelog
 | Version | Date | Summary |
 |---|---|---|
+| [2.2.0](changelogs/2.2.0.md) | 2026-12-11 | Lease carries the license end (`licenseValidUntil`), `Result::notListed`, sortable license list with seats bar, date picker in the tool. |
 | [2.1.0](changelogs/2.1.0.md) | 2026-12-10 | Seat binding to PCs (license files and server), licenses store only enabled values, tool improvements. |
 | [2.0.1](changelogs/2.0.1.md) | 2026-12-10 | Server backup and restore, double-click to open .lmproj files, Server page layout fix. |
 | [2.0.0](changelogs/2.0.0.md) | 2026-12-10 | Hardened license format, optional online licensing and TPM binding, new License Manager Tool. Licenses from 1.x must be re-issued. |
