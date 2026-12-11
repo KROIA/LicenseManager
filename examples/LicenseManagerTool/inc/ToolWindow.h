@@ -17,6 +17,7 @@ class OnlineAdmin;
 class WelcomePage;
 class CustomersPage;
 class DiagnosticsPage;
+class LogAnalysisPage;
 class OverviewPage;
 class LicensesPage;
 class PropertiesPage;
@@ -26,7 +27,7 @@ class ToolWindow : public QMainWindow
 {
 	Q_OBJECT
 public:
-	enum Page { Overview, Customers, Licenses, Properties, Checks, Server, Code, Diagnostics, RequestLog, PageCount };
+	enum Page { Overview, Customers, Licenses, Properties, Checks, Server, Code, Diagnostics, RequestLog, LogAnalysis, PageCount };
 
 	ToolWindow(Preferences& prefs, QWidget* parent = nullptr);
 	~ToolWindow() override;
@@ -42,6 +43,7 @@ public:
 	ServerPage* serverPage() { return m_server; }
 	OverviewPage* overviewPage() { return m_overview; }
 	DiagnosticsPage* diagnosticsPage() { return m_diag; }
+	LogAnalysisPage* logAnalysisPage() { return m_logAnalysis; }
 
 protected:
 	void closeEvent(QCloseEvent* event) override;
@@ -51,6 +53,7 @@ private:
 	void buildMenus();
 	void buildProjectView(QWidget* parent);
 	void refreshState();
+	void updateLogNav();
 	void refreshRecent();
 	void rememberOpened();
 	void runSearch();
@@ -91,6 +94,7 @@ private:
 	ServerPage* m_server = nullptr;
 	OverviewPage* m_overview = nullptr;
 	DiagnosticsPage* m_diag = nullptr;
+	LogAnalysisPage* m_logAnalysis = nullptr;
 	QWidget* m_backupBar = nullptr;
 	QLabel* m_backupText = nullptr;
 	void checkBackupBar();

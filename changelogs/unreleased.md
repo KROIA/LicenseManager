@@ -12,6 +12,8 @@
 |---:|---|
 | ![feature] | <details><summary>Request log page and local log archive in the tool (LM-62)</summary><br>"Request log size" in the server settings dialog. On opening an online project the tool downloads the log, stores it encrypted next to the project (`<project>.lmlog`, archive `<project>.<n>.lmlog` every 200000 rows, read-back verified) and clears it on the server once per sync. Detects rows lost to the cap and server log resets; lock file against two windows; log files re-sealed on password change / key upgrade. New "Request log" page with filters and per-license summary (distinct PCs, no_seats/not_listed counts).</details> |
 
+| ![feature] | <details><summary>Log analysis page in the tool (LM-63)</summary><br>New "Log analysis" page, shown when request logging is on or log data exists. Charts are drawn with QPainter (no QtCharts).<br><ul><li>Requests per day/week (ok vs refused) with hover; per-license table (requests, ok/refused, per day, PCs vs seats, last request, sparkline); PC usage chart per license.</li><li>Automatic abuse findings (Warning/Suspicion) over at least the last 30 days: more PCs than seats, refused PCs without a seat, seat hopping, overlapping use, request flood per PC, revoked/expired still trying, key guessing per PC, unknown-license and bad-request bursts per day.</li><li>Unknown license hashes are folded into one entry (500k rows of random keys analyse in about 0.15 s / 18 MB).</li></ul></details> |
+
 ## Documentation
 
 | Tag | Change |

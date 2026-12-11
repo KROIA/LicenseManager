@@ -3,6 +3,7 @@
 #include "AppSettingsImpl.h"
 #include "Dialogs.h"
 #include "LicenseDialogs.h"
+#include "LogAnalysisPage.h"
 #include "CustomersPage.h"
 #include "DiagnosticsPage.h"
 #include "LicensesPage.h"
@@ -248,10 +249,13 @@ int runScreenshots(const QString& folderArg)
 						 sha(full ? "SAMPLEFULL00000000000000" : "SAMPLEONLINE0000000000000"), pc(full ? i : 1), i % 5 == 4 ? "release" : "lease",
 						 full && i % 2 ? "no_seats" : "ok"});
 		}
+		// A PC that asks for three license keys that do not exist (key guessing); with the refused PCs above this gives several findings.
+		for (int i = 0; i < 3; ++i)
+			rows.append({int(rows.size()) + 1, QString("2026-12-08T09:0%1:00").arg(i), sha(QString("GUESSED%1").arg(i)), pc(200), "lease", "unknown_license"});
 		window.online()->setCannedLog(rows);
 	}
 	window.session().create(projectPath, sample, password);
-	const QStringList pageNames = {"overview", "customers", "licenses", "properties", "checks", "server", "code", "diagnostics", "request-log"};
+	const QStringList pageNames = {"overview", "customers", "licenses", "properties", "checks", "server", "code", "diagnostics", "request-log", "log-analysis"};
 	if (!window.session().isOpen())
 	{
 		err << "could not create the sample project\n";
@@ -286,10 +290,15 @@ int runScreenshots(const QString& folderArg)
 		for (int p = 0; p < ToolWindow::PageCount; ++p)
 		{
 			window.showPage(p);
-			const QSize pageSize = p == ToolWindow::Overview ? QSize(kWindowSize.width(), 1150) : kWindowSize;   // the overview scrolls: show all of it
+			const QSize pageSize = p == ToolWindow::Overview ? QSize(kWindowSize.width(), 1150) : p == ToolWindow::LogAnalysis ? QSize(kWindowSize.width(), 1100) : kWindowSize;   // the overview scrolls: show all of it
 			window.resize(pageSize);
 			if (p == ToolWindow::Diagnostics)
 				window.diagnosticsPage()->lookup(sha("SAMPLEFULL00000000000000").left(10));
+			if (p == ToolWindow::LogAnalysis)
+			{
+				window.logAnalysisPage()->refreshNow();   // the page analyses on a timer; the screenshot does not wait for it
+				window.logAnalysisPage()->selectLicense(sha("SAMPLEFULL00000000000000"));
+			}
 			if (p == ToolWindow::Server)
 				window.serverPage()->showSample({"Deploying sample-app...", "Uploading the Worker script", "Applying the database schema", "Setting the secrets (values are never printed)",
 												 "Deployed Version ID: 00000000-0000-4000-8000-000000000001"},

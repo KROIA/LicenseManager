@@ -2,6 +2,7 @@
 
 #include "CustomersPage.h"
 #include "DiagnosticsPage.h"
+#include "LogAnalysisPage.h"
 #include "RequestLogPage.h"
 #include "OverviewOps.h"
 #include "OverviewPage.h"
@@ -46,7 +47,7 @@
 using LicenseTool::ProjectDocument;
 using LicenseTool::ProjectStore;
 
-static const char* kPageNames[ToolWindow::PageCount] = {"Overview", "Customers", "Licenses", "Properties and templates", "Checks", "Server", "Code", "Diagnostics", "Request log"};
+static const char* kPageNames[ToolWindow::PageCount] = {"Overview", "Customers", "Licenses", "Properties and templates", "Checks", "Server", "Code", "Diagnostics", "Request log", "Log analysis"};
 
 ToolWindow::ToolWindow(Preferences& prefs, QWidget* parent)
 	: QMainWindow(parent), m_prefs(prefs)
@@ -87,6 +88,7 @@ ToolWindow::ToolWindow(Preferences& prefs, QWidget* parent)
 	connect(&m_session, &Session::opened, m_online, &OnlineAdmin::projectChanged);
 	connect(&m_session, &Session::closed, m_online, &OnlineAdmin::projectChanged);
 	connect(&m_session, &Session::changed, this, &ToolWindow::refreshState);
+	connect(m_online, &OnlineAdmin::requestLogChanged, this, &ToolWindow::updateLogNav);   // per downloaded batch: only the entry, not the whole state
 	connect(m_start, &WelcomePage::newRequested, this, &ToolWindow::newProject);
 	connect(m_start, &WelcomePage::openRequested, this, &ToolWindow::openProject);
 	connect(m_start, &WelcomePage::openRecentRequested, this, &ToolWindow::openPath);
@@ -160,7 +162,7 @@ void ToolWindow::buildProjectView(QWidget* view)
 	const QString stage[PageCount] = {
 		QString(), "Customer records follow in stage 3.", "Offline licenses follow in stage 3, online licenses in stage 5.",
 		"Property definitions and templates follow in stage 3.", QString(), "Server status, setup and settings follow in stage 6.",
-		QString(), "Diagnostics follow in a later stage.", QString()};
+		QString(), "Diagnostics follow in a later stage.", QString(), QString()};
 	for (int i = 0; i < PageCount; ++i)
 	{
 		m_nav->addItem(kPageNames[i]);
@@ -170,6 +172,7 @@ void ToolWindow::buildProjectView(QWidget* view)
 		case Overview: page = m_overview = new OverviewPage(&m_session, m_online); break;
 		case Diagnostics: page = m_diag = new DiagnosticsPage(&m_session, m_online); break;
 		case RequestLog: page = new RequestLogPage(&m_session, m_online); break;
+		case LogAnalysis: page = m_logAnalysis = new LogAnalysisPage(&m_session, m_online); break;
 		case Customers: page = m_customers = new CustomersPage(&m_session); break;
 		case Licenses: page = m_licenses = new LicensesPage(&m_session); break;
 		case Properties: page = m_properties = new PropertiesPage(&m_session); break;
@@ -326,6 +329,16 @@ void ToolWindow::refreshRecent()
 	m_start->setRecent(m_prefs.recent);
 }
 
+void ToolWindow::updateLogNav()
+{
+	if (!m_session.isOpen())
+		return;
+	const LicenseTool::ProjectDocument& d = m_session.document();
+	m_nav->item(LogAnalysis)->setHidden(!((d.onlineMode && d.requestLogMaxRows > 0) || !m_online->requestLog().rows().isEmpty()));
+	if (m_nav->currentItem() && m_nav->currentItem()->isHidden())
+		m_nav->setCurrentRow(Overview);
+}
+
 void ToolWindow::refreshState()
 {
 	const bool open = m_session.isOpen();
@@ -342,6 +355,8 @@ void ToolWindow::refreshState()
 		// Modes: an offline-only project has no use for the server page.
 		m_nav->item(Server)->setHidden(!d.onlineMode);
 		m_cloud->setVisible(d.onlineMode);
+		// Log analysis: while the server logs (online, size > 0) or when stored log data exists (old data stays viewable).
+		updateLogNav();
 		// Code page out of date (same rule as its note): orange entry.
 		QListWidgetItem* codeItem = m_nav->item(Code);
 		const bool outOfDate = !d.codeHash.isEmpty() && !LicenseTool::codeHashOf(d).isEmpty() && LicenseTool::codeHashOf(d) != d.codeHash;

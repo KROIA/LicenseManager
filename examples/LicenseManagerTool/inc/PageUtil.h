@@ -6,6 +6,7 @@
 #include <QCalendarWidget>
 #include <QDate>
 #include <QHBoxLayout>
+#include <QMap>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -174,5 +175,24 @@ namespace PageUtil
 		}
 		hist->setFixedHeight(36 + 30 * qMin(qMax(1, hist->rowCount()), 6));
 		return hist;
+	}
+
+	// What a license is called in the request log pages: its customer and hash start, else "unknown <hash start>".
+	inline QMap<QString, QString> licenseNames(const LicenseTool::ProjectDocument& d)
+	{
+		QMap<QString, QString> names;
+		for (const LicenseTool::LicenseRecord& l : d.licenses)
+		{
+			QString who = "(unassigned)";
+			for (const LicenseTool::Customer& c : d.customers)
+				if (c.id == l.customerId)
+					who = c.name.isEmpty() ? c.company : c.name;
+			names[l.hash] = who + " " + l.hash.left(8);
+		}
+		return names;
+	}
+	inline QString licenseName(const QMap<QString, QString>& names, const QString& hash)
+	{
+		return names.value(hash, hash.isEmpty() ? QString("(no license)") : "unknown " + hash.left(8));
 	}
 }

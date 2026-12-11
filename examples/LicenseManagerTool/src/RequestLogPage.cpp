@@ -110,18 +110,8 @@ void RequestLogPage::refresh()
 		m_result->setCurrentIndex(i < 0 ? 0 : i);
 	}
 
-	// What a license is called: its customer, else its hash.
-	QMap<QString, QString> names;
-	if (m_session->isOpen())
-		for (const LicenseRecord& l : m_session->document().licenses)
-		{
-			QString who = "(unassigned)";
-			for (const Customer& c : m_session->document().customers)
-				if (c.id == l.customerId)
-					who = c.name.isEmpty() ? c.company : c.name;
-			names[l.hash] = who + " " + l.hash.left(8);
-		}
-	auto nameOf = [&names](const QString& hash) { return names.value(hash, hash.isEmpty() ? QString("(no license)") : "unknown " + hash.left(8)); };
+	const QMap<QString, QString> names = m_session->isOpen() ? PageUtil::licenseNames(m_session->document()) : QMap<QString, QString>();
+	auto nameOf = [&names](const QString& hash) { return PageUtil::licenseName(names, hash); };
 
 	const QString lic = m_license->text().trimmed().toLower(), hw = m_hardware->text().trimmed().toLower();
 	const QString from = m_from->text().trimmed(), to = m_to->text().trimmed();

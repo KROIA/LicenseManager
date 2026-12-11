@@ -92,6 +92,8 @@ QFrame#page { background: @surface@; }
 QFrame#card { background: @surface@; border: 1px solid @line@; }
 )";
 
+	QColor color(const QString& token, bool dark) { return QColor(tokens(dark).value(token)); }
+
 	void apply(QApplication& app, bool dark)
 	{
 		const QMap<QString, QString> t = tokens(dark);

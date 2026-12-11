@@ -8,6 +8,7 @@
 #include "tests/TST_ProjectPcs.h"
 #include "tests/TST_RequestInfo.h"
 #include "tests/TST_RequestLog.h"
+#include "tests/TST_LogAnalysis.h"
 #include "tests/TST_CodeGen.h"
 #include "tests/TST_ServerAdmin.h"
 #include "tests/TST_OnlineOps.h"
