@@ -50,6 +50,7 @@ export async function buildLease({ signingKey, appKeyHex, lic, licenseId, hardwa
     hardwareId,
     validFrom: lic.validFrom,
     validUntil: entEnd && entEnd < leaseEnd ? entEnd : leaseEnd,
+    licenseValidUntil: entEnd, // the license's own end ('' = none); informational for the app, validUntil stays the enforced bound
     issuedAt: isoSeconds(now),
     nonce,
     wrappedKey: await wrapKey(appKeyHex, machineKey),

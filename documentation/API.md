@@ -41,6 +41,7 @@ Order of checks: schema, signature, TPM key (`required` only), machine, then (on
 | `setLicenseData(map)` / `getLicenseData()` | Application specific key/value data (signed) |
 | `setName` / `getName` | Display name (signed). Changing it and saving to another path removes the previously loaded file after the new one is written |
 | `setHardwareId` / `getHardwareId` / `isNodeLocked()` | Node-lock fingerprint (signed); empty = not bound |
+| `getLicenseValidUntil` / `setLicenseValidUntil` | Informational, lease from a server: the license's own end (`validUntil` of a lease is the earlier of license end and lease end). Empty = field absent (older server) or license has no end. Signed, but never used by `check()` |
 | `setValidFrom` / `setValidUntil`, getters | ISO date or datetime, UTC; empty = unbounded. A bare `validUntil` ends at 23:59:59 |
 | `setLicenseId` / `getLicenseId`, `setNonce` / `getNonce` | Signed schema-3 fields |
 | `setIssuedAt` / `getIssuedAt` | UTC issue time; `signLicense` fills it if empty |
@@ -148,6 +149,7 @@ static Result release(const Config&, ReleaseInfo* info = nullptr);
 static Result releaseStatus(const Config&, ReleaseInfo& info);
 static void parseReleaseInfo(const std::string& responseBody, ReleaseInfo& info);
 static Result acceptLease(const std::string& responseBody, const Config&, const std::string& nonce, License& lease);
+static Result mapError(const std::string& responseBody);   // error body -> Result
 static std::string toString(Result);
 ```
 * `checkLease`: the call for applications. Loads the cached lease, asks the server when due, saves the new lease, resets the clock state to the server's time (`AntiTamper::setTrustedTime`), then runs `License::check`. Works offline while the cached lease is valid. `serverResult` (optional) receives the result of the request, `skipped` if none was due. After `revoked` / `unknownLicense` / `noSeats` / `expired` the cached lease file is deleted; the returned check result is `revoked` / `revoked` / `wrongMachine` / `expired`. With any other failure, the check result of the cached lease is returned. Thread-safe for the request timing; it **blocks** during the request.
@@ -171,6 +173,7 @@ static std::string toString(Result);
 | `revoked` | License revoked |
 | `expired` | Entitlement ended |
 | `noSeats` | All seats are used by other machines, or this machine holds none |
+| `notListed` | The license has a PC list and this machine is not on it (server answer `no_seats` with `reason: not_listed`). `checkLease` treats it like `noSeats` (cached lease deleted, `wrongMachine`). Older servers send plain `noSeats` |
 | `notActivated` | `release`: this machine has no seat |
 | `tooManyReleases` | `release`: limit reached (example server: 3 per 30 days); `ReleaseInfo::nextReleaseAt` says when the next release is possible |
 

@@ -131,6 +131,18 @@ namespace LicenseManager
 			return m_validUntil;
 		}
 
+		// Informational (schema 3 leases from the server): the license's own end, "" = absent or no end.
+		// validUntil of a lease is min(license end, lease end); this is the license end. Never used by check().
+		void setLicenseValidUntil(const std::string& iso)
+		{
+			m_signedPayload.clear();
+			m_licenseValidUntil = iso;
+		}
+		const std::string& getLicenseValidUntil() const
+		{
+			return m_licenseValidUntil;
+		}
+
 		// --- Schema 3 fields (all part of the signed payload) -----------------
 		void setLicenseId(const std::string& id)
 		{
@@ -327,6 +339,7 @@ namespace LicenseManager
 		std::string m_hardwareId;   // node-lock fingerprint ("" = not locked)
 		std::string m_validFrom;    // ISO date/datetime ("" = no lower bound)
 		std::string m_validUntil;   // ISO date/datetime ("" = no upper bound)
+		std::string m_licenseValidUntil; // informational, see getLicenseValidUntil()
 
 		int m_schema = 3;
 		std::string m_licenseId;
@@ -379,6 +392,7 @@ namespace LicenseManager
 				std::string tpmPub;
 				std::string tpmWrapped;
 				std::string tpmCommit;
+				std::string licenseValidUntil;
 					std::string seats;
 			};
 			struct Messages

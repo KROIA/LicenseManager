@@ -95,7 +95,7 @@ else
 | `timeoutMs` | Timeout per phase (resolve, connect, send, receive), default 10000, clamped to 1000..120000. The whole call is cut off after twice that value |
 
 `LicenseServer::Result` values: `ok`, `skipped`, `unreachable`, `badResponse`,
-`badRequest`, `unknownLicense`, `revoked`, `expired`, `noSeats`, `notActivated`,
+`badRequest`, `unknownLicense`, `revoked`, `expired`, `noSeats`, `notListed`, `notActivated`,
 `tooManyReleases`. `LicenseServer::toString(result)` gives a text for logging or
 the UI.
 
@@ -113,6 +113,7 @@ what was requested), `release(config)`.
 | License revoked or unknown | cached lease deleted, `revoked` | `revoked` / `unknownLicense` |
 | Entitlement ended | `expired` | `expired` |
 | No seat for this machine | cached lease deleted, `wrongMachine` | `noSeats` |
+| PC not on the license's PC list | cached lease deleted, `wrongMachine` | `notListed` |
 
 Request timing: after a successful request with a valid lease the next one is
 due after `renewAfterHours`; after a failed request, or with a lease that is not
@@ -156,7 +157,11 @@ Server-agnostic: any server that implements this can be used. JSON over HTTPS.
 * `200`: a schema-3 license file whose signed payload echoes `licenseId`,
   `hardwareId` and `nonce`, and carries `issuedAt` (server time) and `validUntil`.
 * Errors are `{"error": ...}`: `400 bad_request`, `404 unknown_license`,
-  `403 revoked`, `403 expired`, `409 no_seats`.
+  `403 revoked`, `403 expired`, `409 no_seats` (with `"reason": "not_listed"` when the license has a PC list the machine is not on).
+* The lease payload also carries `licenseValidUntil`: the license's own end, normalized like `validUntil`
+  (`""` = no end). `validUntil` stays `min(license end, lease end)`. Read it with
+  `License::getLicenseValidUntil()` to show the customer when the license itself ends; `check()` ignores it.
+  Leases from older servers lack the field (getter returns `""`).
 
 **Release**: `POST {serverUrl}/v1/release` with `{licenseId, hardwareId}`.
 

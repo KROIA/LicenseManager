@@ -85,6 +85,7 @@ namespace LicenseManager
 				static constexpr auto tpmWrapped = EncryptedConstant::encrypt_string("tpmWrapped");
 				static constexpr auto tpmCommit = EncryptedConstant::encrypt_string("tpmCommit");
 				static constexpr auto seats = EncryptedConstant::encrypt_string("seats");
+				static constexpr auto licenseValidUntil = EncryptedConstant::encrypt_string("licenseValidUntil");
 };
 			struct Messages
 			{
@@ -129,6 +130,7 @@ namespace LicenseManager
 		jsonKeys.tpmWrapped = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::tpmWrapped);
 		jsonKeys.tpmCommit = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::tpmCommit);
 		jsonKeys.seats = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::seats);
+		jsonKeys.licenseValidUntil = EncryptedConstant::decrypt_string(EncryptedStrings::JsonKeys::licenseValidUntil);
 
 		messages.errReadingFromFile = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errReadingFromFile);
 		messages.errOpenSSL = EncryptedConstant::decrypt_string(EncryptedStrings::Messages::errOpenSSL);
@@ -196,6 +198,7 @@ namespace LicenseManager
 		m_hardwareId = other.m_hardwareId;
 		m_validFrom = other.m_validFrom;
 		m_validUntil = other.m_validUntil;
+		m_licenseValidUntil = other.m_licenseValidUntil;
 		m_schema = other.m_schema;
 		m_licenseId = other.m_licenseId;
 		m_issuedAt = other.m_issuedAt;
@@ -224,6 +227,8 @@ namespace LicenseManager
 		if(m_validFrom != other.m_validFrom)
 			return false;
 		if(m_validUntil != other.m_validUntil)
+			return false;
+		if(m_licenseValidUntil != other.m_licenseValidUntil)
 			return false;
 		if(m_schema != other.m_schema)
 			return false;
@@ -338,6 +343,7 @@ namespace LicenseManager
 		m_hardwareId.clear();
 		m_validFrom.clear();
 		m_validUntil.clear();
+		m_licenseValidUntil.clear();
 		m_licenseId.clear();
 		m_issuedAt.clear();
 		m_nonce.clear();
@@ -394,6 +400,7 @@ namespace LicenseManager
 			m_issuedAt = ss(src[qs(keys.issuedAt)].toString());
 			m_nonce = ss(src[qs(keys.nonce)].toString());
 			m_wrappedKey = ss(src[qs(keys.wrappedKey)].toString());
+			m_licenseValidUntil = ss(src[qs(keys.licenseValidUntil)].toString());
 
 			// TPM fields: all or nothing, strictly validated; anything else fails closed in check().
 			const QString tk[] = { qs(keys.tpmPolicy), qs(keys.tpmKey), qs(keys.tpmPub), qs(keys.tpmWrapped), qs(keys.tpmCommit) };
@@ -1095,6 +1102,8 @@ namespace LicenseManager
 		payload[qs(keys.validUntil)]  = qs(m_validUntil);
 		payload[qs(keys.issuedAt)]    = qs(m_issuedAt);
 		payload[qs(keys.nonce)]       = qs(m_nonce);
+		if (m_schema != 4 && !m_licenseValidUntil.empty())   // optional: payloads without it stay byte-identical
+			payload[qs(keys.licenseValidUntil)] = qs(m_licenseValidUntil);
 		if (m_schema == 4)
 		{
 			QJsonArray seats;

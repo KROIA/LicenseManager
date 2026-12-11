@@ -40,7 +40,8 @@ namespace LicenseManager
 			expired,
 			noSeats,
 			notActivated,
-			tooManyReleases
+			tooManyReleases,
+			notListed        // no_seats with reason not_listed: this PC is not on the license's PC list
 		};
 		static std::string toString(Result result);
 
@@ -84,7 +85,7 @@ namespace LicenseManager
 
 		// The one call for applications. Loads the cached lease, refreshes it from the server
 		// when needed and possible, then runs License::check. Works offline while the cached lease is valid.
-		// If the server answers revoked, unknownLicense, noSeats or expired, the cached lease file
+		// If the server answers revoked, unknownLicense, noSeats, notListed or expired, the cached lease file
 		// (leaseFilePath) is deleted and the matching refusal is returned (revoked / wrongMachine / expired).
 		// Other failures (unreachable, badResponse, ...) keep the file and fall back to the cached lease.
 		// serverResult (optional) gets the server step's result; skipped if no request was needed.
@@ -92,5 +93,8 @@ namespace LicenseManager
 
 		// Testable core of requestLease: validates a response body against what was requested.
 		static Result acceptLease(const std::string& responseBody, const Config& config, const std::string& nonce, License& lease);
+
+		// Testable core: maps an error reply body ({"error": ...}) to a Result; unknown or unparsable -> unreachable.
+		static Result mapError(const std::string& responseBody);
 	};
 }

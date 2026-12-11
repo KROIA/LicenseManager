@@ -37,6 +37,19 @@ describe('lease', () => {
     expect(r2.payload.validUntil).toBe(date + 'T23:59:59');
   });
 
+  it('signs licenseValidUntil: the license end, whatever validUntil is', async () => {
+    const until = iso(new Date(Date.now() + 2 * 86400000));
+    let r = await verify(env.TEST_PUBLIC_KEY_PEM, await (await lease(await addLicense({ until }), hw(1))).text());
+    expect(r.payload.licenseValidUntil).toBe(until);
+    expect(r.payload.validUntil).toBe(until);
+    const date = iso(new Date(Date.now() + 400 * 86400000)).slice(0, 10);
+    r = await verify(env.TEST_PUBLIC_KEY_PEM, await (await lease(await addLicense({ until: date }), hw(1))).text());
+    expect(r.payload.licenseValidUntil).toBe(date + 'T23:59:59');
+    expect(r.payload.validUntil).not.toBe(r.payload.licenseValidUntil);
+    r = await verify(env.TEST_PUBLIC_KEY_PEM, await (await lease(await addLicense({}), hw(1))).text());
+    expect(r.payload.licenseValidUntil).toBe('');
+  });
+
   it('renewal consumes no seat; second machine gets 409', async () => {
     const id = await addLicense({ seats: 1 });
     expect((await lease(id, hw(1))).status).toBe(200);

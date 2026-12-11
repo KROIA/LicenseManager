@@ -26,6 +26,8 @@ public:
         ADD_TEST(TST_LicenseServer::cachedLeaseConditions);
         ADD_TEST(TST_LicenseServer::revokedToString);
         ADD_TEST(TST_LicenseServer::releaseInfo);
+        ADD_TEST(TST_LicenseServer::mapError);
+        ADD_TEST(TST_LicenseServer::licenseValidUntil);
     }
 
 private:
@@ -134,6 +136,39 @@ private:
         TEST_ASSERT(LS::releaseStatus(c, info) == SR::badRequest && info.left == -1);
         TEST_ASSERT(LS::release(c, &info) == SR::badRequest);
         TEST_ASSERT(LS::release(c) == SR::badRequest);
+    }
+
+    TEST_FUNCTION(mapError)
+    {
+        TEST_START;
+        TEST_ASSERT(LS::mapError("{\"error\":\"no_seats\",\"reason\":\"not_listed\"}") == SR::notListed);
+        TEST_ASSERT(LS::mapError("{\"error\":\"no_seats\"}") == SR::noSeats);   // full license / old server
+        TEST_ASSERT(LS::mapError("{\"error\":\"no_seats\",\"reason\":\"other\"}") == SR::noSeats);
+        TEST_ASSERT(LS::mapError("{\"error\":\"revoked\"}") == SR::revoked);
+        TEST_ASSERT(LS::mapError("garbage") == SR::unreachable);
+        TEST_ASSERT(!LS::toString(SR::notListed).empty() && LS::toString(SR::notListed) != "unknown");
+    }
+
+    TEST_FUNCTION(licenseValidUntil)
+    {
+        TEST_START;
+        std::string priv = L::generatePrivateKey();
+        std::string pub = L::getPublicKeyFromPrivateKey(priv);
+        LS::Config c = config(pub);
+        L out;
+
+        // lease without the field (older server): accepted, getter empty
+        std::string plain = makeLease(priv, "lic-1", hwId(), "n1", isoIn(0), isoIn(10)).saveToString();
+        TEST_ASSERT(LS::acceptLease(plain, c, "n1", out) == SR::ok);
+        TEST_ASSERT(out.getLicenseValidUntil().empty());
+
+        // lease with the field: accepted, getter returns it, check() unaffected
+        L withEnd = makeLease(priv, "lic-1", hwId(), "n2", isoIn(0), isoIn(10));
+        withEnd.setLicenseValidUntil("2099-12-31T23:59:59");
+        withEnd.signLicense(priv);
+        TEST_ASSERT(LS::acceptLease(withEnd.saveToString(), c, "n2", out) == SR::ok);
+        TEST_ASSERT(out.getLicenseValidUntil() == "2099-12-31T23:59:59");
+        TEST_ASSERT(out.isVerified(pub));
     }
 
     TEST_FUNCTION(requestLeaseUnreachable)

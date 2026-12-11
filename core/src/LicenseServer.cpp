@@ -134,6 +134,7 @@ namespace LicenseManager
 			case Result::noSeats:         return "no seats";
 			case Result::notActivated:    return "not activated";
 			case Result::tooManyReleases: return "too many releases";
+			case Result::notListed:       return "this PC is not on the license's PC list";
 		}
 		return "unknown";
 	}
@@ -156,7 +157,7 @@ namespace LicenseManager
 		return base.toStdString();
 	}
 
-	static Result mapError(const std::string& body)
+	Result LicenseServer::mapError(const std::string& body)
 	{
 		QJsonObject o = QJsonDocument::fromJson(QByteArray(body.data(), (int)body.size())).object();
 		std::string e = o["error"].toString().toStdString();
@@ -164,7 +165,7 @@ namespace LicenseManager
 		if (e == "unknown_license")  return Result::unknownLicense;
 		if (e == "revoked")          return Result::revoked;
 		if (e == "expired")          return Result::expired;
-		if (e == "no_seats")         return Result::noSeats;
+		if (e == "no_seats")         return o["reason"].toString() == "not_listed" ? Result::notListed : Result::noSeats;
 		if (e == "not_activated")    return Result::notActivated;
 		if (e == "too_many_releases") return Result::tooManyReleases;
 		return Result::unreachable;
@@ -399,7 +400,7 @@ namespace LicenseManager
 				rec.lastLease = License();
 			if (sr == Result::revoked || sr == Result::unknownLicense)
 				rec.refusal = VR::revoked;
-			else if (sr == Result::noSeats)
+			else if (sr == Result::noSeats || sr == Result::notListed)
 				rec.refusal = VR::wrongMachine;
 			else if (sr == Result::expired)
 				rec.refusal = VR::expired;
@@ -422,6 +423,7 @@ namespace LicenseManager
 				lease = License();
 				return VR::revoked;
 			case Result::noSeats:   // this machine holds no seat (e.g. it was released)
+			case Result::notListed: // this PC was removed from (or never on) the license's PC list
 				removeFile(config.leaseFilePath);
 				lease = License();
 				return VR::wrongMachine;
