@@ -1,4 +1,4 @@
-import { env } from 'cloudflare:test';
+import { env, createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import worker from '../src/index.js';
 import { sha256Hex, fromHex } from '../src/lease.js';
 
@@ -15,8 +15,15 @@ export async function addLicense({ seats = 1, name = 'Cust', data = { k: 'v' }, 
   return id;
 }
 
+// the request log is written after the answer: wait for it before returning
+export async function call(request, e = env) {
+  const ctx = createExecutionContext();
+  const res = await worker.fetch(request, e, ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
 export const post = (path, body, raw) =>
-  worker.fetch(new Request('https://x' + path, { method: 'POST', body: raw ?? JSON.stringify(body) }), env);
+  call(new Request('https://x' + path, { method: 'POST', body: raw ?? JSON.stringify(body) }));
 export const lease = (licenseId, hardwareId, machineKey = '', nonce = NONCE) =>
   post('/v1/lease', { licenseId, hardwareId, machineKey, nonce });
 export const release = (licenseId, hardwareId) => post('/v1/release', { licenseId, hardwareId });

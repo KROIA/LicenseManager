@@ -10,3 +10,4 @@ database_id = "00000000-0000-0000-0000-000000000000" # replace with the id print
 [vars]
 LEASE_DAYS = "14"
 MAX_RELEASES_PER_30_DAYS = "3"
+LOG_MAX_ROWS = "100000"

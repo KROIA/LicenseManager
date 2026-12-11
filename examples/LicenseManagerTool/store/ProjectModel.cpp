@@ -229,6 +229,8 @@ namespace LicenseTool
 		server["leaseDays"] = leaseDays;
 		server["maxReleasesPer30Days"] = maxReleasesPer30Days;
 		server["deployedAt"] = serverDeployedAt;
+		if (requestLogMaxRows != 100000)
+			server["requestLogMaxRows"] = requestLogMaxRows;
 		if (serverProtocol != 1)
 			server["protocol"] = serverProtocol;
 
@@ -402,6 +404,7 @@ namespace LicenseTool
 			!r.str(server, "deployedAt", d.serverDeployedAt) ||
 			!r.integer(server, "leaseDays", d.leaseDays, 1, 3650) ||
 			!r.integer(server, "maxReleasesPer30Days", d.maxReleasesPer30Days, 0, 100000) ||
+			!r.integer(server, "requestLogMaxRows", d.requestLogMaxRows, 0, 2000000) ||   // optional like protocol
 			!r.integer(server, "protocol", d.serverProtocol, 1, 1000))   // optional: files of earlier versions have none
 			return done(false);
 

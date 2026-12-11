@@ -88,12 +88,14 @@ class ServerSettingsDialog : public QDialog
 {
 	Q_OBJECT
 public:
-	ServerSettingsDialog(const QString& instance, int leaseDays, int maxReleases, QWidget* parent = nullptr);
+	ServerSettingsDialog(const QString& instance, int leaseDays, int maxReleases, int logMaxRows, QWidget* parent = nullptr);
 	int leaseDays() const;
 	int maxReleases() const;
+	int logMaxRows() const;
 
 private:
-	QSpinBox *m_lease, *m_releases;
+	QSpinBox *m_lease, *m_releases, *m_logRows;
+	QLabel* m_logSize;
 };
 
 // Typed confirmation of the instance name before the server is deleted.

@@ -6,6 +6,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <functional>
 
 namespace LicenseTool
 {
@@ -48,7 +49,10 @@ namespace LicenseTool
 		// becomes <path>.bak. An invalid document (invalidDocument, see detail()) touches neither.
 		Error save();
 		// Re-encrypts with a new salt and key; <path>.bak is replaced by a copy of the new file.
-		Error changePassword(const QString& oldPassword, const QString& newPassword);
+		// beforeCommit(newKey, newSalt), when given, runs after the new key is derived and before the project file is written;
+		// false aborts the change (nothing changed). Files sealed with the project key are re-sealed there.
+		using KeyHook = std::function<bool(const QByteArray& newKey, const QByteArray& newSalt)>;
+		Error changePassword(const QString& oldPassword, const QString& newPassword, const KeyHook& beforeCommit = nullptr);
 		// Saves, writes the encrypted file atomically to destPath, and only then records the
 		// date. The project file and its .bak are refused as destination.
 		Error exportBackup(const QString& destPath);
@@ -62,6 +66,13 @@ namespace LicenseTool
 		static QByteArray serverBackupPlain(const ProjectDocument& doc, const QString& instance, const QByteArray& sql);
 		static bool splitServerBackup(const QByteArray& plain, QJsonObject& header, QByteArray& sql);
 		Error encryptBlob(const QString& magic, const QByteArray& plain, QByteArray& out) const;
+		// Seals with a given key and salt (the new ones of a password change); empty on failure.
+		static QByteArray sealBlobWith(const QString& magic, const QByteArray& plain, const QByteArray& key, const QByteArray& salt);
+		// True when open() had to rotate the key because the file used another scrypt cost: the file on disk still has the
+		// old key until the next save().
+		bool keyUpgraded() const { return m_upgraded; }
+		// Same with the open project's key (files written with encryptBlob since the last password change).
+		Error decryptBlobOpen(const QString& magic, const QByteArray& bytes, QByteArray& plain) const;
 		static Error decryptBlob(const QString& magic, const QByteArray& bytes, const QString& password, QByteArray& plain);
 		// Wipes the derived key and the decrypted document from memory. Best effort: it does
 		// not reach Qt's JSON internals and does not work while anything else shares a copy.
@@ -84,6 +95,7 @@ namespace LicenseTool
 		QByteArray m_key;   // derived AES key
 		QByteArray m_salt;
 		bool m_open = false;
+		bool m_upgraded = false;
 		QString m_detail;
 	};
 }

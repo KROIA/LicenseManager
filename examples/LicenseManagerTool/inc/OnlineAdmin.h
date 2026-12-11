@@ -3,6 +3,7 @@
 // snapshot and one running license job at a time. No page logic; pages ask it to run calls.
 
 #include "OnlineOps.h"
+#include "RequestLog.h"
 #include "ServerAdmin.h"
 
 #include <QJsonObject>
@@ -12,6 +13,7 @@
 
 class Session;
 struct Preferences;
+class QLockFile;
 class QTemporaryDir;
 class QWidget;
 
@@ -62,7 +64,7 @@ public:
 	// result is dropped when the project changed meanwhile. Set up and delete cannot be canceled. The keys of a set up come
 	// from the open project; without them nothing starts (a message is shown). Progress lines arrive through progress().
 	enum class ServerAction { login, setup, remove };
-	bool runServer(QWidget* parent, ServerAction action, int leaseDays, int maxReleases, Done done);
+	bool runServer(QWidget* parent, ServerAction action, int leaseDays, int maxReleases, int logMaxRows, Done done);
 	// Server backup (spec: moving the server): export writes the plain SQL dump of `instance` to `file`, import reads it into
 	// `instance` (refused with ServerError::notEmpty when the target has data and replace is false). The caller owns and deletes
 	// the plain file. Same rules as runServer(); an import cannot be canceled.
@@ -96,6 +98,14 @@ public:
 	bool connectionTestRunning() const { return m_testRunning; }
 	ConnectionRecord lastConnectionTest() const { return m_lastTest; }
 	void setCannedConnection(const ConnectionRecord& r) { m_lastTest = r; }
+	// The request log (LM-62): the offline copy of the project, read when the project opens, and the download that follows
+	// (log-fetch, save, then log-clear; quiet on any failure). logStatus() is one line for the Request log page.
+	const LicenseTool::RequestLog& requestLog() const { return m_reqLog; }
+	QString logStatus() const { return m_logStatus; }
+	qint64 logLost() const { return m_logLost; }
+	bool logSyncRunning() const { return m_logSyncing; }
+	// Screenshot mode: the page shows these rows.
+	void setCannedLog(const QList<LicenseTool::LogRow>& rows);
 	// Runs a call; done() gets every result, also failures. False when nothing was started (busy, refused, not ready).
 	bool run(QWidget* parent, const LicenseTool::OnlineCall& call, Done done);
 
@@ -107,6 +117,7 @@ signals:
 	void notice(const QString& text, bool error);
 	void connectionTestChanged();
 	void progress(const QString& line);   // stderr of the running login / set up / delete / install job
+	void requestLogChanged();
 	void openServerPageRequested();       // a message offered to go to the Server page
 
 private:
@@ -115,6 +126,9 @@ private:
 	void applyPrefs();
 	void offerInstall(QWidget* parent);
 	void lateAdd(const LicenseTool::ScriptResult& r);
+	void startLogSync();
+	void fetchLog(quint64 gen);
+	void stopLogSync(const QString& status);
 	void track(quint64 job, std::function<void(const LicenseTool::ScriptResult&)> late, Done done);
 
 	Session* m_session;
@@ -129,4 +143,9 @@ private:
 	QJsonObject m_statusDoc;
 	ConnectionRecord m_lastTest;
 	bool m_testRunning = false;
+	LicenseTool::RequestLog m_reqLog;
+	QString m_logStatus;
+	qint64 m_logLost = 0;
+	bool m_logSyncing = false, m_logSaved = false;
+	std::unique_ptr<QLockFile> m_logLock;   // held while this window downloads the log
 };

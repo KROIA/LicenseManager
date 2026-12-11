@@ -12,7 +12,7 @@ Build with `build.bat` and run `build/<Config>/LicenseManagerTool.exe`.
   * Customers: add, edit, delete, search.
   * Licenses: offline (issue, re-issue, assign, delete, save and check license files, developer license for this PC) and online (read from the server with "Refresh from server", rows shown as linked / server only / local only; block, seats, validity, properties for one or all licenses, free seats, delete with typed confirmation, restore, assign). Copy product key and delivery text. Every change is written to the license's history.
   * Checks: which opt-in checks the licenses use (time range, hardware binding and components, clock check, TPM key, online identity). With nothing selected the library only verifies the signature. The issuing follows the settings, and the Code page generates only the functions they need. Components and salt are locked once a bound offline license exists.
-  * Server: Cloudflare status, log in, set up / deploy again with the project's keys, lease days and release limit, delete the server, connection test. Set up never replaces the keys of an instance that already exists without warning.
+  * Server: Cloudflare status, log in, set up / deploy again with the project's keys, lease days, release limit and request log size, delete the server, connection test. Set up never replaces the keys of an instance that already exists without warning.
   * Code: generates `LicenseConfig.h` for the application (public keys, server URL, hardware settings, the check functions of the profile, one typed read function per property; no private key, application key or license id). Typical use:
     ```cpp
     #include "LicenseConfig.h"

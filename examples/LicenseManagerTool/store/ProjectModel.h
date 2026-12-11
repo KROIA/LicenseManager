@@ -120,6 +120,7 @@ namespace LicenseTool
 		QString serverInstance, serverUrl, serverDeployedAt;
 		int leaseDays = 14;
 		int maxReleasesPer30Days = 3;
+		int requestLogMaxRows = 100000;   // server request log cap (rows, 0 = off); a missing key reads as the default
 		// What the deployed server understands: 1 = before PC lists (LM-53), 2 = knows `allow`. Set to 2 after a deploy
 		// with this tool version; a missing key reads as 1. PC-list calls are refused below 2.
 		int serverProtocol = 1;

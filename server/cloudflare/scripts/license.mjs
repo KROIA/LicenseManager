@@ -22,6 +22,8 @@ export const USAGE = `usage: license.mjs <command> [--instance NAME | --db NAME 
   free        (--hash H | --id ID) (--hardware HWID | --all)                   free seats (not counted as releases)
   An unknown license is not_found for every command that addresses one; without --json single-license commands print changed: N / freed: N / deleted: N or exit 1.
   delete      (--hash H | --id ID)                                             license, activations and releases
+  log-fetch   [--after ID] [--limit N]                                         request log rows with id > ID, by id (limit default 5000, max 20000); also maxId/minId of the table
+  log-clear   --upto ID                                                        delete request log rows with id <= ID, oldest first, at most 20000 per call (deleted, remaining)
   D = YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS; --json prints one JSON document; --persist-to DIR: local DB folder (tests)`;
 
 export class ArgError extends Error { constructor(m) { super(m); this.code = 'bad_argument'; } }
@@ -34,7 +36,7 @@ const OPTIONS = {
   data: { type: 'string' }, id: { type: 'string' }, hash: { type: 'string' }, hardware: { type: 'string' },
   merge: { type: 'string' }, remove: { type: 'string' }, all: { type: 'boolean', default: false },
   instance: { type: 'string' }, json: { type: 'boolean', default: false }, 'dry-run': { type: 'boolean', default: false },
-  'persist-to': { type: 'string' }, allow: { type: 'string' }, set: { type: 'string' }, clear: { type: 'boolean', default: false },
+  'persist-to': { type: 'string' }, after: { type: 'string' }, limit: { type: 'string' }, upto: { type: 'string' }, allow: { type: 'string' }, set: { type: 'string' }, clear: { type: 'boolean', default: false },
 };
 export const parse = (argv) => {
   try { return parseArgs({ args: argv, allowPositionals: true, options: OPTIONS }); } catch (e) { throw new ArgError(e.message); }
@@ -97,8 +99,10 @@ const idList = (text, what) => {
   return { n: ids.length, json: str(JSON.stringify(ids)) };
 };
 // the table is created on demand so that the commands also work on an instance deployed before the PC list existed
-const ALLOWED_DDL = readFileSync(path.join(root, 'schema.sql'), 'utf8').match(/CREATE TABLE IF NOT EXISTS allowed_hardware \([\s\S]*?\n\);/)[0]
+const ddl = (table) => readFileSync(path.join(root, 'schema.sql'), 'utf8').match(new RegExp(`CREATE TABLE IF NOT EXISTS ${table} \\([\\s\\S]*?\\n\\);`))[0]
   .replace(/--.*$/gm, '').replace(/\s+/g, ' ') + ' ';
+const ALLOWED_DDL = ddl('allowed_hardware');
+const REQUESTS_DDL = ddl('requests'); // same for the request log
 const nowIso = (now) => now.toISOString().slice(0, 19);
 
 // ---- command plans: { sql, shape(resultsOfLastStatement) -> result object } ----
@@ -219,6 +223,22 @@ export function plan(cmd, o, { now = new Date(), randomId = generateLicenseId } 
           `DELETE FROM activations WHERE license_hash = ${h} AND ${known} AND hardware_id NOT IN (SELECT hardware_id FROM allowed_hardware WHERE license_hash = ${h}) RETURNING 1 AS x; ` +
           `UPDATE licenses SET seats = ${list.n} WHERE license_hash = ${h} RETURNING 1 AS x`,
         shape: (e) => { count(e, 'allowed'); return { allowed: list.n, freed: e.at(-2).results?.length ?? 0 }; } };
+    }
+    case 'log-fetch': {
+      const after = o.after === undefined ? 0 : int(o.after, '--after');
+      const limit = o.limit === undefined ? 5000 : int(o.limit, '--limit');
+      if (limit < 1 || limit > 20000) bad('--limit must be 1..20000');
+      return { sql: REQUESTS_DDL + `SELECT id, at, license_hash AS hash, hardware_id AS hardwareId, endpoint, result FROM requests WHERE id > ${after} ORDER BY id LIMIT ${limit}; ` +
+          'SELECT COALESCE(MAX(id), 0) AS maxId, COALESCE(MIN(id), 0) AS minId FROM requests',
+        shape: (e) => ({ rows: e.at(-2).results ?? [], maxId: rows(e)[0]?.maxId ?? 0, minId: rows(e)[0]?.minId ?? 0 }) };
+    }
+    case 'log-clear': {
+      if (o.upto === undefined) bad('log-clear needs --upto ID');
+      // bounded: every deleted row counts as a D1 write against the daily quota
+      const upto = int(o.upto, '--upto');
+      return { sql: REQUESTS_DDL + `DELETE FROM requests WHERE id IN (SELECT id FROM requests WHERE id <= ${upto} ORDER BY id LIMIT 20000) RETURNING 1 AS x; ` +
+          `SELECT COUNT(*) AS remaining FROM requests WHERE id <= ${upto}`,
+        shape: (e) => ({ deleted: e.at(-2).results?.length ?? 0, remaining: rows(e)[0]?.remaining ?? 0 }) };
     }
     case 'delete': {
       const h = str(hashOf(o));

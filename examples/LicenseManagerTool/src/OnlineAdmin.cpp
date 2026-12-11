@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLockFile>
 #include <QSaveFile>
 #include <QTemporaryDir>
 #include <QApplication>
@@ -104,8 +105,142 @@ void OnlineAdmin::projectChanged()
 	emit busyChanged();
 	emit snapshotChanged();
 	emit statusChanged();
+	m_reqLog.clear();
+	m_logStatus.clear();
+	m_logLost = 0;
+	m_logSyncing = false;
+	m_logLock.reset();
+	if (m_session->isOpen() && !m_session->loadRequestLog(m_reqLog))
+		m_logStatus = "The request log file of this project could not be read; it is left untouched.";
+	else
+		startLogSync();
+	emit requestLogChanged();
 	if (m_session->isOpen() && m_session->document().onlineMode)
 		checkStatus(nullptr, false);
+}
+
+void OnlineAdmin::setCannedLog(const QList<LogRow>& rows)
+{
+	m_canned = true;
+	m_reqLog.clear();
+	m_reqLog.append(rows, [](const RequestLog&) { return true; });
+	emit requestLogChanged();
+}
+
+void OnlineAdmin::stopLogSync(const QString& status)
+{
+	m_logSyncing = false;
+	m_logStatus = status;
+	m_logLock.reset();
+	emit requestLogChanged();
+}
+
+// Downloads the log of the server of the open project: fetch and save every batch, then clear once on the server. Nothing is
+// asked and nothing is shown on a failure (offline, not logged in, an older server without the commands); the page names the state.
+void OnlineAdmin::startLogSync()
+{
+	if (m_canned || !m_session->isOpen())
+		return;
+	const ProjectDocument& doc = m_session->document();
+	if (!doc.onlineMode || doc.serverUrl.isEmpty() || !m_logStatus.isEmpty())
+		return;
+	applyPrefs();
+	if (m_admin.resolveNode().isEmpty() || !m_admin.toolsInstalled())
+	{
+		m_logStatus = "Not downloaded: the Cloudflare tools are not installed.";
+		return;
+	}
+	// One tool window at a time writes the log files; the log is read again under the lock, so nothing another window wrote is lost.
+	m_logLock.reset(new QLockFile(RequestLog::fileFor(m_session->path()) + ".lock"));
+	if (!m_logLock->tryLock(0))
+	{
+		m_logLock.reset();
+		m_logStatus = "Not downloaded: another window is downloading the request log of this project.";
+		return;
+	}
+	if (!m_session->loadRequestLog(m_reqLog))
+	{
+		m_logLock.reset();
+		m_logStatus = "The request log file of this project could not be read; it is left untouched.";
+		return;
+	}
+	m_logSyncing = true;
+	m_logSaved = false;
+	m_logStatus = "Downloading the request log...";
+	fetchLog(m_generation);
+}
+
+void OnlineAdmin::fetchLog(quint64 gen)
+{
+	const qint64 after = m_reqLog.lastServerId();
+	const quint64 job = m_admin.runLicense("log-fetch", instance(), { "--after", QString::number(after), "--limit", QString::number(RequestLog::kBatch) });
+	auto conn = std::make_shared<QMetaObject::Connection>();
+	*conn = connect(&m_admin, &ServerAdmin::finished, this, [this, job, gen, after, conn](quint64 id, const ScriptResult& r) {
+		if (id != job)
+			return;
+		disconnect(*conn);
+		if (gen != m_generation)
+			return;
+		QList<LogRow> rows;
+		QString error;
+		if (!r.ok() || !RequestLog::parseServerRows(r.doc.value("rows").toArray(), rows, &error))
+		{
+			stopLogSync("Not downloaded: " + (r.ok() ? error : friendlyText(r)).left(200));
+			return;
+		}
+		const qint64 maxId = static_cast<qint64>(r.doc.value("maxId").toDouble());
+		if (rows.isEmpty() && maxId > 0 && maxId < after)
+		{
+			// The server's ids restarted (deleted, recreated or moved): continue from its start under a new offset.
+			m_reqLog.resetServer();
+			emit notice("The server's request log was reset; continuing from its start.", false);
+			fetchLog(gen);
+			return;
+		}
+		for (LogRow& row : rows)
+			row.id += m_reqLog.offset();
+		if (!rows.isEmpty())
+		{
+			const RequestLog::Batch b = m_reqLog.append(rows, [this](RequestLog& l) { return m_session->saveRequestLog(l); });
+			if (!b.saved)
+			{
+				stopLogSync("The request log could not be saved; the server keeps it.");
+				emit notice("The request log could not be saved next to the project. The server log was not cleared.", true);
+				return;
+			}
+			m_logSaved = true;
+			if (b.lost > 0)
+			{
+				m_logLost += b.lost;
+				emit notice(QString("%1 log entries were lost: open the tool more often or raise the request log size on the Server page.").arg(m_logLost), true);
+			}
+			emit requestLogChanged();
+			if (rows.size() >= RequestLog::kBatch)
+			{
+				fetchLog(gen);
+				return;
+			}
+		}
+		const QString lost = m_logLost > 0 ? QString("%1 entries were lost on the server (cap).").arg(m_logLost) : QString("Up to date.");
+		if (!m_logSaved)
+		{
+			stopLogSync(lost);
+			return;
+		}
+		// Everything fetched is saved (and read back): now the server may drop it. Once per sync; leftovers go with the next one.
+		const quint64 clearJob = m_admin.runLicense("log-clear", instance(), { "--upto", QString::number(m_reqLog.lastServerId()) });
+		auto conn2 = std::make_shared<QMetaObject::Connection>();
+		*conn2 = connect(&m_admin, &ServerAdmin::finished, this, [this, clearJob, gen, lost, conn2](quint64 id2, const ScriptResult& cr) {
+			if (id2 != clearJob)
+				return;
+			disconnect(*conn2);
+			if (gen != m_generation)
+				return;
+			const qint64 remaining = static_cast<qint64>(cr.doc.value("remaining").toDouble());
+			stopLogSync(!cr.ok() ? "Downloaded, but the server log was not cleared: " + friendlyText(cr).left(200)
+								 : lost + (remaining > 0 ? QString(" %1 rows are still on the server and go with the next start.").arg(remaining) : QString()));
+		});
+	});
 }
 
 QString OnlineAdmin::scriptsRoot() const
@@ -379,7 +514,7 @@ bool OnlineAdmin::run(QWidget* parent, const OnlineCall& call, Done done)
 	return true;
 }
 
-bool OnlineAdmin::runServer(QWidget* parent, ServerAction action, int leaseDays, int maxReleases, Done done)
+bool OnlineAdmin::runServer(QWidget* parent, ServerAction action, int leaseDays, int maxReleases, int logMaxRows, Done done)
 {
 	if (m_canned)
 	{
@@ -403,7 +538,7 @@ bool OnlineAdmin::runServer(QWidget* parent, ServerAction action, int leaseDays,
 	if (action == ServerAction::login)
 		job = m_admin.runLogin(instance());
 	else if (action == ServerAction::setup)
-		job = m_admin.runSetup(instance(), leaseDays, maxReleases, doc.serverKey.privatePem, doc.appKeyHex);   // the keys go into the child's environment only
+		job = m_admin.runSetup(instance(), leaseDays, maxReleases, doc.serverKey.privatePem, doc.appKeyHex, logMaxRows);   // the keys go into the child's environment only
 	else
 		job = m_admin.runDelete(instance());
 	track(job, action == ServerAction::setup ? std::function<void(const ScriptResult&)>([](const ScriptResult& r) {

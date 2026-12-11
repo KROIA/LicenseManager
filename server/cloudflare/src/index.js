@@ -9,7 +9,7 @@ const RE = {
 const MAX_BODY = 2048;
 
 // a variable from a hand-edited config: only an integer in range counts, else the default
-const intInRange = (v, lo, hi, dflt) => (/^\d{1,4}$/.test(String(v ?? '').trim()) && Number(v) >= lo && Number(v) <= hi ? Number(v) : dflt);
+const intInRange = (v, lo, hi, dflt) => (/^\d{1,7}$/.test(String(v ?? '').trim()) && Number(v) >= lo && Number(v) <= hi ? Number(v) : dflt);
 
 let keyPem, keyPromise; // cache the imported key (10 ms CPU budget)
 
@@ -125,17 +125,36 @@ async function status(request, env) {
   return reply(200, await releaseInfo(env, hash, now));
 }
 
+const ENDPOINTS = { '/v1/lease': lease, '/v1/release': release, '/v1/status': status };
+
+// One row per request for abuse checks (no IP, no country). A logging failure never changes the answer.
+async function logRequest(env, request, endpoint, res) {
+  const cap = intInRange(env.LOG_MAX_ROWS, 0, 2000000, 100000); // 0 = off
+  if (!cap) return;
+  const b = await readBody(request, []) ?? {};
+  const hash = typeof b.licenseId === 'string' && RE.licenseId.test(b.licenseId) ? await sha256Hex(b.licenseId) : '';
+  const hardwareId = typeof b.hardwareId === 'string' && RE.hardwareId.test(b.hardwareId) ? b.hardwareId : '';
+  let result = 'ok';
+  if (!res.ok) { const e = await res.clone().json(); result = e.reason ?? e.error; }
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO requests (at, license_hash, hardware_id, endpoint, result) VALUES (?, ?, ?, ?, ?)')
+      .bind(isoSeconds(new Date()), hash, hardwareId, endpoint, String(result)),
+    env.DB.prepare('DELETE FROM requests WHERE id <= (SELECT MAX(id) FROM requests) - ?').bind(cap),
+  ]);
+}
+
 export default {
-  async fetch(request, env) {
-    try {
-      const path = new URL(request.url).pathname;
-      if (request.method === 'POST' && path === '/v1/lease') return await lease(request, env);
-      if (request.method === 'POST' && path === '/v1/release') return await release(request, env);
-      if (request.method === 'POST' && path === '/v1/status') return await status(request, env);
-      return fail(404, 'not_found');
-    } catch (e) {
+  async fetch(request, env, ctx) {
+    const handler = request.method === 'POST' ? ENDPOINTS[new URL(request.url).pathname] : undefined;
+    if (!handler) return fail(404, 'not_found');
+    const copy = request.clone();
+    let res;
+    try { res = await handler(request, env); } catch (e) {
       console.error(String(e?.message));
-      return fail(500, 'server_error');
+      res = fail(500, 'server_error');
     }
+    // after the answer: the log write must not delay it
+    ctx.waitUntil(logRequest(env, copy, new URL(request.url).pathname.slice(4), res).catch((e) => console.error('log: ' + String(e?.message))));
+    return res;
   },
 };

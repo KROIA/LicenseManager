@@ -53,7 +53,7 @@ The application asks your license server for a short-lived lease (a signed licen
 
 **2. New project.** Start page, New project, pick the online mode, name your application, choose a project file and a password. The file holds all keys and licenses; there is no password recovery, so make a backup (Project menu, export backup).
 
-**3. Server page.** Log in to Cloudflare (your browser opens), then set up / deploy. The tool creates the Worker, the database, the key pair and uploads the secrets. On the first deploy Cloudflare may ask you to register a `workers.dev` subdomain; the tool tells you when. After deploy the page shows the server URL and the connection test turns green. Lease days and the release limit are set on the same page. Note: one server per application.
+**3. Server page.** Log in to Cloudflare (your browser opens), then set up / deploy. The tool creates the Worker, the database, the key pair and uploads the secrets. On the first deploy Cloudflare may ask you to register a `workers.dev` subdomain; the tool tells you when. After deploy the page shows the server URL and the connection test turns green. Lease days, the release limit and the request log size are set on the same page. Note: one server per application.
 
 **4. Checks page.** Choose which checks your licenses use: time range, hardware binding and its components, clock check, TPM key (opt-in), online identity. With nothing selected the library only verifies the signature. The generated code and the issued licenses follow these settings. Components and salt are locked once a bound offline license exists, and changing the online components later makes every machine take a new seat.
 

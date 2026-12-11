@@ -26,3 +26,12 @@ CREATE TABLE IF NOT EXISTS releases (
   released_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS releases_by_license ON releases (license_hash, released_at);
+-- request log for abuse checks (no IP, no country); trimmed to LOG_MAX_ROWS by the Worker, downloaded and cleared by the tool; not part of the backup
+CREATE TABLE IF NOT EXISTS requests (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT, -- never reused: gaps show lost rows
+  at           TEXT NOT NULL,
+  license_hash TEXT NOT NULL DEFAULT '',
+  hardware_id  TEXT NOT NULL DEFAULT '',
+  endpoint     TEXT NOT NULL,                      -- lease | release | status
+  result       TEXT NOT NULL                       -- ok or the error code
+);

@@ -431,3 +431,43 @@ test('PC list against a local D1 (also on an old 3-table database)', () => {
     assert.deepEqual(okj('allow', '--hash', big.hash, '--set', ids(250).reverse().join(',')), { ok: true, allowed: 250, freed: 0 });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('log-fetch / log-clear: plans, validation, local D1 (also on a database without the table)', () => {
+  assert.match(P(['log-fetch']).sql, /CREATE TABLE IF NOT EXISTS requests .*WHERE id > 0 ORDER BY id LIMIT 5000/);
+  assert.match(P(['log-fetch', '--after', '7', '--limit', '20000']).sql, /WHERE id > 7 ORDER BY id LIMIT 20000/);
+  assert.match(P(['log-clear', '--upto', '9']).sql, /DELETE FROM requests WHERE id IN \(SELECT id FROM requests WHERE id <= 9 ORDER BY id LIMIT 20000\) RETURNING/);
+  bad(['log-fetch', '--limit', '0'], /limit/);
+  bad(['log-fetch', '--limit', '20001'], /limit/);
+  bad(['log-fetch', '--after', 'x']);
+  bad(['log-clear']);
+  bad(['log-clear', '--upto', '1; DROP TABLE licenses']);
+  const dir = mkdtempSync(path.join(tmpdir(), 'lic-log-'));
+  try {
+    const wr = fileURLToPath(new URL('../node_modules/wrangler/bin/wrangler.js', import.meta.url));
+    const env = { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' };
+    const sql = (q) => execFileSync(process.execPath, [wr, 'd1', 'execute', 'license-db', '--local', '--persist-to', dir, '--command', q, '--yes', '--json'], { encoding: 'utf8', env, stdio: 'pipe' });
+    const j = (...a) => { const r = run([...a, '--json', '--persist-to', dir]); return { status: r.status, out: JSON.parse(r.stdout) }; };
+    const okj = (...a) => { const r = j(...a); assert.equal(r.status, 0, JSON.stringify(r.out)); return r.out; };
+    // no schema applied at all: the commands create the table
+    assert.deepEqual(okj('log-fetch'), { ok: true, rows: [], maxId: 0, minId: 0 });
+    for (let i = 1; i <= 5; i++) sql(`INSERT INTO requests (at, license_hash, hardware_id, endpoint, result) VALUES ('2026-01-01T00:00:0${i}', '${H}', '${HW}', 'lease', '${i === 5 ? 'no_seats' : 'ok'}')`);
+    let f = okj('log-fetch');
+    assert.equal(f.rows.length, 5);
+    assert.deepEqual(f.rows[4], { id: 5, at: '2026-01-01T00:00:05', hash: H, hardwareId: HW, endpoint: 'lease', result: 'no_seats' });
+    assert.equal(f.maxId, 5); assert.equal(f.minId, 1);
+    f = okj('log-fetch', '--after', '2', '--limit', '2');
+    assert.deepEqual(f.rows.map((r) => r.id), [3, 4]);
+    assert.equal(f.maxId, 5);
+    assert.deepEqual(okj('log-clear', '--upto', '3'), { ok: true, deleted: 3, remaining: 0 });
+    f = okj('log-fetch');
+    assert.deepEqual(f.rows.map((r) => r.id), [4, 5]);
+    assert.equal(f.minId, 4);
+    assert.deepEqual(okj('log-clear', '--upto', '3'), { ok: true, deleted: 0, remaining: 0 });
+    assert.deepEqual(okj('log-clear', '--upto', '99'), { ok: true, deleted: 2, remaining: 0 });
+    // bounded per call: 20001 rows -> 20000 deleted, 1 remaining, the next call finishes it
+    sql("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20001) INSERT INTO requests (at, endpoint, result) SELECT '2026-01-01T00:00:00', 'status', 'ok' FROM n");
+    assert.deepEqual(okj('log-clear', '--upto', '99999'), { ok: true, deleted: 20000, remaining: 1 });
+    assert.deepEqual(okj('log-clear', '--upto', '99999'), { ok: true, deleted: 1, remaining: 0 });
+    assert.deepEqual(okj('log-fetch'), { ok: true, rows: [], maxId: 0, minId: 0 });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

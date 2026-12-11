@@ -237,8 +237,21 @@ int runScreenshots(const QString& folderArg)
 	window.online()->setCannedConnection({true, true, "The server answered 404 unknown_license, as a working license server does. Round trip 143 ms.", "2026-12-10T09:50:00"});
 	window.online()->setCannedStatus(QJsonObject{{"ok", true}, {"loggedIn", true}, {"account", "dev@example.invalid"}, {"instanceConfig", true},
 												 {"databaseId", "00000000-0000-4000-8000-000000000000"}, {"lastDeployment", "2026-12-08T14:02:11Z"}});
+	{
+		// Made-up request log rows (no server): one license seen on many PCs, one refused.
+		QList<LogRow> rows;
+		auto pc = [](int n) { return QString("%1").arg(n * 104729 + 1048576, 8, 16, QChar('0')).repeated(8); };
+		for (int i = 0; i < 14; ++i)
+		{
+			const bool full = i % 3 != 0;
+			rows.append({i + 1, QString("2026-12-%1T%2:%3:00").arg(1 + i / 2, 2, 10, QChar('0')).arg(8 + i % 9, 2, 10, QChar('0')).arg(i * 4 % 60, 2, 10, QChar('0')),
+						 sha(full ? "SAMPLEFULL00000000000000" : "SAMPLEONLINE0000000000000"), pc(full ? i : 1), i % 5 == 4 ? "release" : "lease",
+						 full && i % 2 ? "no_seats" : "ok"});
+		}
+		window.online()->setCannedLog(rows);
+	}
 	window.session().create(projectPath, sample, password);
-	const QStringList pageNames = {"overview", "customers", "licenses", "properties", "checks", "server", "code", "diagnostics"};
+	const QStringList pageNames = {"overview", "customers", "licenses", "properties", "checks", "server", "code", "diagnostics", "request-log"};
 	if (!window.session().isOpen())
 	{
 		err << "could not create the sample project\n";
@@ -347,7 +360,7 @@ int runScreenshots(const QString& folderArg)
 			DeleteServerDialog del("sample-app");
 			del.resize(del.sizeHint().expandedTo(QSize(560, 0)));
 			ok &= save(del, folder, "delete-server" + suffix, out);
-			ServerSettingsDialog set("sample-app", 14, 3);
+			ServerSettingsDialog set("sample-app", 14, 3, 100000);
 			set.resize(set.sizeHint().expandedTo(QSize(520, 0)));
 			ok &= save(set, folder, "server-settings" + suffix, out);
 			ScriptsFolderDialog sf{ QString() };

@@ -11,6 +11,7 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRegularExpressionValidator>
@@ -246,7 +247,7 @@ QString ApplyPropertyDialog::summary() const
 
 // ---------------------------------------------------------------- ServerSettingsDialog
 
-ServerSettingsDialog::ServerSettingsDialog(const QString& instance, int leaseDays, int maxReleases, QWidget* parent)
+ServerSettingsDialog::ServerSettingsDialog(const QString& instance, int leaseDays, int maxReleases, int logMaxRows, QWidget* parent)
 	: QDialog(parent)
 {
 	setWindowTitle("Change server settings");
@@ -260,9 +261,27 @@ ServerSettingsDialog::ServerSettingsDialog(const QString& instance, int leaseDay
 	m_releases->setRange(0, 100);
 	m_releases->setValue(qBound(0, maxReleases, 100));
 	m_releases->setAccessibleName("Releases per 30 days");
+	m_logRows = new QSpinBox;
+	m_logRows->setRange(0, 2000000);
+	m_logRows->setSingleStep(10000);
+	m_logRows->setValue(qBound(0, logMaxRows, 2000000));
+	m_logRows->setSuffix(" rows");
+	m_logRows->setAccessibleName("Request log size");
+	m_logSize = new QLabel;
+	m_logSize->setObjectName("muted");
+	auto showSize = [this]() {
+		const double mb = m_logRows->value() * 200.0 / 1e6;   // about 200 bytes per row
+		m_logSize->setText(m_logRows->value() == 0 ? "off" : QString("\u2248 %1 MB on the server").arg(mb < 10 ? QString::number(mb, 'f', 1) : QString::number(qRound(mb))));
+	};
+	connect(m_logRows, QOverload<int>::of(&QSpinBox::valueChanged), this, showSize);
+	showSize();
+	QHBoxLayout* logRow = new QHBoxLayout;
+	logRow->addWidget(m_logRows, 1);
+	logRow->addWidget(m_logSize);
 	QFormLayout* form = new QFormLayout;
 	form->addRow("Lease length", m_lease);
 	form->addRow("Seat releases per 30 days", m_releases);
+	form->addRow("Request log size", logRow);
 	QVBoxLayout* v = new QVBoxLayout(this);
 	v->setContentsMargins(18, 16, 18, 14);
 	v->setSpacing(8);
@@ -270,13 +289,15 @@ ServerSettingsDialog::ServerSettingsDialog(const QString& instance, int leaseDay
 	v->addWidget(label("Server instance: " + instance, "muted"));
 	v->addLayout(form);
 	v->addWidget(label("The lease length is how long a PC may stay offline. A block, a removed feature and a freed seat reach it only when its lease ends. "
-					   "0 releases per 30 days switches the release function off.", "muted"));
+					   "0 releases per 30 days switches the release function off. The request log keeps the newest rows of every lease, release and status request "
+					   "(license, hardware id, result; no IP address); the tool downloads and clears it when you open the project. 0 switches it off.", "muted"));
 	v->addWidget(label("The settings are written to the instance configuration and the server is deployed again with the keys of this project.", "muted"));
 	v->addWidget(okCancel(this, "Save and deploy"));
 }
 
 int ServerSettingsDialog::leaseDays() const { return m_lease->value(); }
 int ServerSettingsDialog::maxReleases() const { return m_releases->value(); }
+int ServerSettingsDialog::logMaxRows() const { return m_logRows->value(); }
 
 // ---------------------------------------------------------------- DeleteServerDialog
 

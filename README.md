@@ -36,6 +36,7 @@ One Windows program (installer on the Releases page, Node.js included) for every
 * **Server**: log in to Cloudflare, deploy, configure and test your license server.
 * **Code**: generates `LicenseConfig.h` for your application.
 * **Diagnostics**: support lookup, license file and lease check, connection test.
+* **Request log**: the server's request log (license, hardware id, result; no IP address) downloaded when the project opens, stored encrypted next to the project (`<project>.lmlog`), cleared on the server; filters and a per-license summary for abuse checks. The size cap (rows, 0 = off) is set on the Server page.
 
 Details: [Tool README](examples/LicenseManagerTool/README.md).
 

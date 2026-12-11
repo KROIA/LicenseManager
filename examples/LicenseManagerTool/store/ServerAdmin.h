@@ -104,7 +104,7 @@ namespace LicenseTool
 		QString resolveScriptsRoot(QString* error = nullptr) const;
 
 		// Command of license.mjs (add, list, snapshot, activations, revoke, unrevoke, seats, validity, data,
-		// free, delete) and its options without --instance/--json (those are added). Options must not
+		// free, delete, allow, log-fetch, log-clear) and its options without --instance/--json (those are added). Options must not
 		// contain --id. Returns a job id; finished() follows (never before this function returns).
 		// An `add` cannot be canceled and is not killed when the object is destroyed (its answer carries the new license id).
 		quint64 runLicense(const QString& command, const QString& instance, const QStringList& options);
@@ -113,11 +113,11 @@ namespace LicenseTool
 		// setup.mjs --login --json [--name NAME]: the Cloudflare login (a browser window opens), then the status document.
 		quint64 runLogin(const QString& instance = QString());
 		// setup.mjs --name N --yes --no-test-license --keys-env --json [--lease-days D] [--max-releases M]
-		// leaseDays <= 0 / maxReleases < 0 keep the configured value. The keys go only into the child's environment
+		// [--log-max-rows R] (LM-62). leaseDays <= 0 / maxReleases < 0 / logMaxRows < 0 keep the configured value. The keys go only into the child's environment
 		// (LM_SIGNING_KEY_PEM, LM_APP_KEY_HEX), never into the arguments, the log, the result or progress(); a key
 		// that is not well formed is refused before anything starts. Cannot be canceled once started (like add) and
 		// is not killed when the object is destroyed before a bounded wait. Result: { name, url, databaseId }.
-		quint64 runSetup(const QString& instance, int leaseDays, int maxReleases, const QString& signingKeyPem, const QString& appKeyHex);
+		quint64 runSetup(const QString& instance, int leaseDays, int maxReleases, const QString& signingKeyPem, const QString& appKeyHex, int logMaxRows = -1);
 		// setup.mjs --delete --name N --yes --json. Not cancelable. Result: { name, worker, database }.
 		quint64 runDelete(const QString& instance);
 		// backup.mjs export --instance N --out FILE --json: the plain SQL dump of the license database is written to `file`

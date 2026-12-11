@@ -900,6 +900,8 @@ else out({ ok: true, args: a, instance: inst, rows: { licenses: 1, activations: 
 		TEST_ASSERT(r.log.contains("step one"));
 		// keep the configured values
 		TEST_ASSERT(argsOf(wait(a, a.runSetup("my-app", 0, -1, pem, hex))) == QStringList({ "--name", "my-app", "--yes", "--no-test-license", "--keys-env", "--json" }));
+		// the request log cap (LM-62): 0 = off is passed, -1 keeps the configured value
+		TEST_ASSERT(argsOf(wait(a, a.runSetup("my-app", 0, -1, pem, hex, 0))) == QStringList({ "--name", "my-app", "--yes", "--no-test-license", "--keys-env", "--json", "--log-max-rows", "0" }));
 		// a script that echoed the key: removed from the progress lines and the log
 		lines.clear();
 		Result leak = wait(a, a.runSetup("leak", -1, -1, pem, hex), &lines);

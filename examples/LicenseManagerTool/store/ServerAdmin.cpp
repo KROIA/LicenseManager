@@ -56,7 +56,7 @@ namespace LicenseTool
 		bool commandAllowed(const QString& c)
 		{
 			static const QStringList all = { "add", "list", "snapshot", "activations", "revoke", "unrevoke",
-											 "seats", "validity", "data", "free", "delete", "allow" };
+											 "seats", "validity", "data", "free", "delete", "allow", "log-fetch", "log-clear" };
 			return all.contains(c);
 		}
 
@@ -482,7 +482,7 @@ namespace LicenseTool
 		return start(kSetupScript, args, o);
 	}
 
-	quint64 ServerAdmin::runSetup(const QString& instance, int leaseDays, int maxReleases, const QString& signingKeyPem, const QString& appKeyHex)
+	quint64 ServerAdmin::runSetup(const QString& instance, int leaseDays, int maxReleases, const QString& signingKeyPem, const QString& appKeyHex, int logMaxRows)
 	{
 		if (!validInstance(instance))
 			return failEarly(ServerError::badArgument, "Bad instance name");
@@ -499,6 +499,8 @@ namespace LicenseTool
 			args << "--lease-days" << QString::number(leaseDays);
 		if (maxReleases >= 0)
 			args << "--max-releases" << QString::number(maxReleases);
+		if (logMaxRows >= 0)
+			args << "--log-max-rows" << QString::number(logMaxRows);
 		StartOptions o;
 		o.nonCancelable = true;
 		o.timeoutMs = m_longTimeoutMs;

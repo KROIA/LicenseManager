@@ -18,6 +18,7 @@ export const schemaPath = path.join(root, 'schema.sql');
 export function schemaTables(sql = readFileSync(schemaPath, 'utf8')) {
   const tables = {};
   for (const m of sql.matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*?)\n\);/g)) {
+    if (m[1] === 'requests') continue; // the request log is not part of the backup (a restore leaves it alone)
     tables[m[1]] = m[2].split('\n').map((l) => l.replace(/--.*$/, '').trim()).filter((l) => l && !/^PRIMARY\b/i.test(l))
       .map((l) => /^(\w+)/.exec(l)[1]).sort();
   }
@@ -113,7 +114,7 @@ export function runBackup(cmd, o, opts = {}) {
   if (cmd === 'export') {
     if (!o.out) throw ARG('--out FILE required');
     const out = path.resolve(o.out);
-    wr(['d1', 'export', db, ...where, '--no-schema', '--output', out, '--skip-confirmation']);
+    wr(['d1', 'export', db, ...where, '--no-schema', ...Object.keys(tables).flatMap((t) => ['--table', t]), '--output', out, '--skip-confirmation']);
     try { return { ok: true, instance: o.instance ?? db, rows: checkDump(readFileSync(out, 'utf8'), tables) }; }
     catch (e) { rmSync(out, { force: true }); throw e; } // never leave a plain dump that is unusable
   }

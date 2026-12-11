@@ -3,8 +3,10 @@
 // Pages get the session passed in, read the document and call markChanged() after editing it.
 
 #include "ProjectStore.h"
+#include "RequestLog.h"
 
 #include <QObject>
+#include <QStringList>
 
 class Session : public QObject
 {
@@ -32,6 +34,12 @@ public:
 	Error exportBackup(const QString& destPath);
 	// Encrypts data with the open project's key (server backup file); see ProjectStore::encryptBlob.
 	Error encryptBlob(const QString& magic, const QByteArray& plain, QByteArray& out) const { return m_store.encryptBlob(magic, plain, out); }
+	// The offline copy of the server's request log (LM-62): <project>.lmlog plus the archive files <project>.<n>.lmlog, all
+	// encrypted with the project's key. load: no file is an empty log (true); an unreadable or damaged one is false (the
+	// caller must not overwrite it). save writes the current file (and first an archive when it grew past
+	// RequestLog::kRotateRows rows), reads it back and compares; false means the server must not be cleared.
+	bool loadRequestLog(LicenseTool::RequestLog& log) const;
+	bool saveRequestLog(LicenseTool::RequestLog& log) const;
 	// Wipes key and document; lastPath() keeps naming the file. close() forgets it.
 	void lock();
 	void close();
@@ -45,6 +53,7 @@ signals:
 	void changed();   // dirty flag or document content changed
 
 private:
+	QStringList logFiles() const;   // archives in order, then the current file (only existing ones)
 	void finish(Error error, bool wroteFile);
 
 	LicenseTool::ProjectStore m_store;

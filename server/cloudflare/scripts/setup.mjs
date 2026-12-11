@@ -60,27 +60,34 @@ export function generateKeys() {
 
 const ARG = (m) => coded('bad_argument', m);
 
-// --lease-days 1..365, --max-releases 0..100 (strings from the command line); undefined = keep what the config has
+// --lease-days 1..365, --max-releases 0..100, --log-max-rows 0..2000000 (strings from the command line); undefined = keep what the config has
 export function parseLimits(o) {
   const one = (v, lo, hi, what) => {
     if (v === undefined) return undefined;
-    if (!/^[0-9]{1,4}$/.test(v) || Number(v) < lo || Number(v) > hi) throw ARG(`${what} must be an integer from ${lo} to ${hi}`);
+    if (!/^[0-9]{1,7}$/.test(v) || Number(v) < lo || Number(v) > hi) throw ARG(`${what} must be an integer from ${lo} to ${hi}`);
     return Number(v);
   };
-  return { leaseDays: one(o['lease-days'], 1, 365, '--lease-days'), maxReleases: one(o['max-releases'], 0, 100, '--max-releases') };
+  return { leaseDays: one(o['lease-days'], 1, 365, '--lease-days'), maxReleases: one(o['max-releases'], 0, 100, '--max-releases'),
+    logMaxRows: one(o['log-max-rows'], 0, 2000000, '--log-max-rows') };
 }
 
-// Rewrites LEASE_DAYS / MAX_RELEASES_PER_30_DAYS in an instance config; undefined values keep the existing line.
-export function setConfigVars(toml, { leaseDays, maxReleases }) {
-  const put = (t, key, v) => (v === undefined ? t : t.replace(new RegExp(`^(${key}\\s*=\\s*")[^"]*(")`, 'm'), `$1${v}$2`));
-  return put(put(toml, 'LEASE_DAYS', leaseDays), 'MAX_RELEASES_PER_30_DAYS', maxReleases);
+// Rewrites LEASE_DAYS / MAX_RELEASES_PER_30_DAYS / LOG_MAX_ROWS in an instance config; undefined values keep the existing line.
+// A missing line (config written before the variable existed) is appended; ponytail: assumes [vars] is the last section, as configText writes it.
+export function setConfigVars(toml, { leaseDays, maxReleases, logMaxRows }) {
+  const put = (t, key, v) => {
+    if (v === undefined) return t;
+    const re = new RegExp(`^(${key}\\s*=\\s*")[^"]*(")`, 'm');
+    return re.test(t) ? t.replace(re, `$1${v}$2`) : new RegExp(`${key}`).test(t) ? t : t.replace(/\s*$/, `\n${key} = "${v}"\n`);
+  };
+  return put(put(put(toml, 'LEASE_DAYS', leaseDays), 'MAX_RELEASES_PER_30_DAYS', maxReleases), 'LOG_MAX_ROWS', logMaxRows);
 }
 
 // name of the first requested variable the config does not hold with that value, or null
-export function unsetVars(toml, { leaseDays, maxReleases }) {
+export function unsetVars(toml, { leaseDays, maxReleases, logMaxRows }) {
   const has = (key, v) => v === undefined || new RegExp(`^${key}\\s*=\\s*"${v}"\\s*(#.*)?$`, 'm').test(toml);
   if (!has('LEASE_DAYS', leaseDays)) return 'LEASE_DAYS';
   if (!has('MAX_RELEASES_PER_30_DAYS', maxReleases)) return 'MAX_RELEASES_PER_30_DAYS';
+  if (!has('LOG_MAX_ROWS', logMaxRows)) return 'LOG_MAX_ROWS';
   return null;
 }
 
@@ -139,6 +146,7 @@ One independent instance per application: Worker NAME, D1 database NAME-db, keys
   --keys-env          take the keys from LM_SIGNING_KEY_PEM / LM_APP_KEY_HEX (both required); no keys folder, no test license
   --lease-days D      lease length 1-365, written to the instance config before the deploy (default: keep the configured value)
   --max-releases M    seat releases per 30 days 0-100, same handling
+  --log-max-rows N    request log size in rows 0-2000000 (0 = log off), same handling
   --delete            DELETE the instance (Worker + database + local config); asks to type the name
   --dry-run           print what would happen; change nothing, write nothing, no wrangler call
   --help              this text`;
@@ -151,7 +159,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     'test-license': { type: 'boolean' }, 'no-test-license': { type: 'boolean' }, delete: { type: 'boolean' },
     yes: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
     json: { type: 'boolean' }, status: { type: 'boolean' }, login: { type: 'boolean' }, 'keys-env': { type: 'boolean' },
-    'lease-days': { type: 'string' }, 'max-releases': { type: 'string' } } })); } catch (e) { throw ARG(e.message); }
+    'lease-days': { type: 'string' }, 'max-releases': { type: 'string' }, 'log-max-rows': { type: 'string' } } })); } catch (e) { throw ARG(e.message); }
   if (o.help) { console.log(HELP); return; }
   const json = !!o.json;
   const out = (...a) => (json ? console.error : console.log)(...a); // JSON mode: stdout is reserved for the final document
@@ -294,6 +302,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     show(['d1', 'list', '--json']); show(['d1', 'create', db, '--update-config=false']); show(['d1', 'list', '--json']);
     if (limits.leaseDays !== undefined) out(`[dry-run] would set LEASE_DAYS=${limits.leaseDays} in the instance config`);
     if (limits.maxReleases !== undefined) out(`[dry-run] would set MAX_RELEASES_PER_30_DAYS=${limits.maxReleases} in the instance config`);
+    if (limits.logMaxRows !== undefined) out(`[dry-run] would set LOG_MAX_ROWS=${limits.logMaxRows} in the instance config`);
     out(`[dry-run] would write ${cfgPath}: Worker "${name}", binding DB -> "${db}" with the id from the list, [vars], main = ../../src/index.js (base wrangler.toml untouched)`);
   } else {
     dbId = listDbId();

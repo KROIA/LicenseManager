@@ -212,7 +212,7 @@ void ServerPage::refresh()
 	m_deployment->setText(known("lastDeployment", "none or not readable"));
 	m_url->setText(d && !d->serverUrl.isEmpty() ? d->serverUrl : QString("(not set)"));
 	m_deployed->setText(d && !d->serverDeployedAt.isEmpty() ? QString(d->serverDeployedAt).replace('T', ' ') + " UTC" : QString("never"));
-	m_settings->setText(d ? QString("%1 days / %2 releases per 30 days").arg(d->leaseDays).arg(d->maxReleasesPer30Days) : QString());
+	m_settings->setText(d ? QString("%1 days / %2 releases per 30 days / request log %3").arg(d->leaseDays).arg(d->maxReleasesPer30Days).arg(d->requestLogMaxRows > 0 ? QString("%1 rows").arg(d->requestLogMaxRows) : QString("off")) : QString());
 	m_folder->setText(m_online->scriptsRoot().isEmpty() ? "built into the tool, extracted to " + QDir::toNativeSeparators(m_online->builtInFolder())
 														: "your folder: " + QDir::toNativeSeparators(m_online->scriptsRoot()));
 	const bool busy = m_online->busy() || m_online->statusRunning();
@@ -251,7 +251,7 @@ void ServerPage::login()
 		return;
 	startLog("Cloudflare login: a browser window opens. Finish the login there, or press Cancel.");
 	QPointer<ServerPage> self(this);
-	m_online->runServer(this, OnlineAdmin::ServerAction::login, 0, -1, [self](const ScriptResult& r) {
+	m_online->runServer(this, OnlineAdmin::ServerAction::login, 0, -1, -1, [self](const ScriptResult& r) {
 		if (!self)
 			return;
 		if (r.error == ServerError::canceled)
@@ -274,7 +274,7 @@ void ServerPage::deploy(bool changeSettings)
 	if (jobBlocked() || !m_session->isOpen())
 		return;
 	ProjectDocument& doc = m_session->document();
-	int lease = doc.leaseDays, releases = doc.maxReleasesPer30Days;
+	int lease = doc.leaseDays, releases = doc.maxReleasesPer30Days, logRows = doc.requestLogMaxRows;
 	const QString name = m_online->instance();
 	const QJsonObject st = m_online->statusDoc();
 	const bool firstDeploy = doc.serverDeployedAt.isEmpty();
@@ -293,11 +293,12 @@ void ServerPage::deploy(bool changeSettings)
 	}
 	if (changeSettings)
 	{
-		ServerSettingsDialog dlg(name, lease, releases, this);
+		ServerSettingsDialog dlg(name, lease, releases, logRows, this);
 		if (dlg.exec() != QDialog::Accepted)
 			return;
 		lease = dlg.leaseDays();
 		releases = dlg.maxReleases();
+		logRows = dlg.logMaxRows();
 	}
 	if (existsAlready)
 	{
@@ -320,7 +321,7 @@ void ServerPage::deploy(bool changeSettings)
 		QMessageBox box(QMessageBox::Question, "Set up / deploy again",
 						"Instance: " + name + "\n\nDeploys the license server to your Cloudflare account: the Worker and the database \"" + name + "\" are created or updated "
 						"with the keys of this project. This is safe to repeat.\n\nLease length " + QString::number(lease) + " days, " +
-						QString::number(releases) + " seat releases per 30 days (the values of this project).",
+						QString::number(releases) + " seat releases per 30 days, request log " + (logRows > 0 ? QString::number(logRows) + " rows" : QString("off")) + " (the values of this project).",
 						QMessageBox::NoButton, this);
 		box.setTextFormat(Qt::PlainText);
 		QPushButton* ok = box.addButton("Deploy", QMessageBox::AcceptRole);
@@ -333,7 +334,7 @@ void ServerPage::deploy(bool changeSettings)
 	const bool neverDeployed = firstDeploy && !lastDeploymentKnown;
 	startLog("Deploying " + name + "...");
 	QPointer<ServerPage> self(this);
-	m_online->runServer(this, OnlineAdmin::ServerAction::setup, lease, releases, [self, lease, releases, name, neverDeployed](const ScriptResult& r) {
+	m_online->runServer(this, OnlineAdmin::ServerAction::setup, lease, releases, logRows, [self, lease, releases, logRows, name, neverDeployed](const ScriptResult& r) {
 		if (!self)
 			return;
 		if (!r.ok())
@@ -349,6 +350,7 @@ void ServerPage::deploy(bool changeSettings)
 		doc.serverInstance = name;   // the project remembers which instance it deployed
 		doc.leaseDays = lease;
 		doc.maxReleasesPer30Days = releases;
+		doc.requestLogMaxRows = logRows;
 		doc.serverDeployedAt = currentIsoUtc();
 		doc.serverProtocol = 2;   // the deployed scripts know PC lists (LM-53)
 		self->m_session->markChanged();
@@ -383,7 +385,7 @@ void ServerPage::deleteServer()
 		return;
 	startLog("Deleting " + name + "...");
 	QPointer<ServerPage> self(this);
-	m_online->runServer(this, OnlineAdmin::ServerAction::remove, 0, -1, [self](const ScriptResult& r) {
+	m_online->runServer(this, OnlineAdmin::ServerAction::remove, 0, -1, -1, [self](const ScriptResult& r) {
 		if (!self)
 			return;
 		if (!r.ok())

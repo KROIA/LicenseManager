@@ -50,9 +50,12 @@ const withInstance = async (name, fn) => { try { return await fn(); } finally { 
 const uniq = () => 'lmtest-' + randomBytes(4).toString('hex');
 
 test('parseLimits', () => {
-  assert.deepEqual(parseLimits({}), { leaseDays: undefined, maxReleases: undefined });
-  assert.deepEqual(parseLimits({ 'lease-days': '1', 'max-releases': '0' }), { leaseDays: 1, maxReleases: 0 });
-  assert.deepEqual(parseLimits({ 'lease-days': '365', 'max-releases': '100' }), { leaseDays: 365, maxReleases: 100 });
+  assert.deepEqual(parseLimits({}), { leaseDays: undefined, maxReleases: undefined, logMaxRows: undefined });
+  assert.deepEqual(parseLimits({ 'lease-days': '1', 'max-releases': '0' }), { leaseDays: 1, maxReleases: 0, logMaxRows: undefined });
+  assert.deepEqual(parseLimits({ 'lease-days': '365', 'max-releases': '100' }), { leaseDays: 365, maxReleases: 100, logMaxRows: undefined });
+  assert.equal(parseLimits({ 'log-max-rows': '2000000' }).logMaxRows, 2000000);
+  assert.equal(parseLimits({ 'log-max-rows': '0' }).logMaxRows, 0);
+  for (const v of ['2000001', '-1', 'x', '']) assert.throws(() => parseLimits({ 'log-max-rows': v }), (e) => e.code === 'bad_argument', v);
   for (const bad of [{ 'lease-days': '0' }, { 'lease-days': '366' }, { 'lease-days': '1.5' }, { 'lease-days': 'x' }, { 'lease-days': '' }, { 'max-releases': '101' }, { 'max-releases': '-1' }])
     assert.throws(() => parseLimits(bad), (e) => e.code === 'bad_argument', JSON.stringify(bad));
 });
@@ -64,6 +67,15 @@ test('setConfigVars keeps values unless an option is given', () => {
   assert.match(u, /^LEASE_DAYS = "30"$/m);
   assert.match(u, /^MAX_RELEASES_PER_30_DAYS = "5"$/m);
   assert.match(setConfigVars(t, { maxReleases: 0 }), /^MAX_RELEASES_PER_30_DAYS = "0"$/m);
+  assert.match(t, /^LOG_MAX_ROWS = "100000"$/m);
+  assert.match(setConfigVars(t, { logMaxRows: 0 }), /^LOG_MAX_ROWS = "0"$/m);
+  // a config written before LOG_MAX_ROWS existed gets the line appended; the check then passes
+  const old = t.replace(/LOG_MAX_ROWS.*\n/, '');
+  assert.doesNotMatch(old, /LOG_MAX_ROWS/);
+  const nu = setConfigVars(old, { logMaxRows: 500 });
+  assert.match(nu, /^LOG_MAX_ROWS = "500"$/m);
+  assert.equal(unsetVars(nu, { logMaxRows: 500 }), null);
+  assert.equal(unsetVars(old, { logMaxRows: 500 }), 'LOG_MAX_ROWS');
 });
 
 test('readKeysEnv: missing and malformed variables', () => {
@@ -301,9 +313,10 @@ test('human --status prints the document', async () => {
 test('dry run: delete document says so; set up lists the limits', async () => {
   const d = await exec(['--delete', '--dry-run', '--name', 'demo-app', '--json'], stub());
   assert.deepEqual(JSON.parse(d.writes[0]), { ok: true, name: 'demo-app', worker: false, database: false, dryRun: true });
-  const s = await exec(['--dry-run', '--name', 'demo-app', '--lease-days', '30', '--max-releases', '2', '--json', '--no-test-license'], stub());
+  const s = await exec(['--dry-run', '--name', 'demo-app', '--lease-days', '30', '--max-releases', '2', '--log-max-rows', '0', '--json', '--no-test-license'], stub());
   assert.ok(s.errs.some((e) => e.includes('would set LEASE_DAYS=30')));
   assert.ok(s.errs.some((e) => e.includes('would set MAX_RELEASES_PER_30_DAYS=2')));
+  assert.ok(s.errs.some((e) => e.includes('would set LOG_MAX_ROWS=0')));
   assert.equal(JSON.parse(s.writes[0]).dryRun, true);
 });
 

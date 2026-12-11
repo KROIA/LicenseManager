@@ -1,8 +1,7 @@
 import { env } from 'cloudflare:test';
-import worker from '../src/index.js';
 import { describe, it, expect } from 'vitest';
 import { sha256Hex } from '../src/lease.js';
-import { addLicense, lease, release, post, verify, unwrap, hw, MK, NONCE } from './helpers.js';
+import { addLicense, call as callWorker, lease, release, post, verify, unwrap, hw, MK, NONCE } from './helpers.js';
 
 const withAppKey = { ...env, APP_KEY_HEX: env.TEST_APP_KEY_HEX };
 const iso = (d) => d.toISOString().slice(0, 19);
@@ -76,11 +75,11 @@ describe('lease', () => {
 
   it('wraps the app key with the machine key', async () => {
     const id = await addLicense({ seats: 2 });
-    const r = await worker.fetch(new Request('https://x/v1/lease', { method: 'POST',
+    const r = await callWorker(new Request('https://x/v1/lease', { method: 'POST',
       body: JSON.stringify({ licenseId: id, hardwareId: hw(1), machineKey: MK, nonce: NONCE }) }), withAppKey);
     const { payload } = await verify(env.TEST_PUBLIC_KEY_PEM, await r.text());
     expect(await unwrap(payload.wrappedKey, MK)).toBe(env.TEST_APP_KEY_HEX);
-    const r2 = await worker.fetch(new Request('https://x/v1/lease', { method: 'POST',
+    const r2 = await callWorker(new Request('https://x/v1/lease', { method: 'POST',
       body: JSON.stringify({ licenseId: id, hardwareId: hw(1), machineKey: '', nonce: NONCE }) }), withAppKey);
     expect((await verify(env.TEST_PUBLIC_KEY_PEM, await r2.text())).payload.wrappedKey).toBe('');
   });
@@ -111,7 +110,7 @@ describe('release', () => {
 
 describe('status', () => {
   const status = (licenseId, hardwareId = hw(1), e = env) =>
-    worker.fetch(new Request('https://x/v1/status', { method: 'POST', body: JSON.stringify({ licenseId, hardwareId }) }), e);
+    callWorker(new Request('https://x/v1/status', { method: 'POST', body: JSON.stringify({ licenseId, hardwareId }) }), e);
   const count = async (id) => (await env.DB.prepare('SELECT COUNT(*) AS c FROM releases WHERE license_hash = ?')
     .bind(await sha256Hex(id)).first()).c;
   it('counts down, hides nextReleaseAt until 0 left, writes nothing', async () => {
@@ -157,7 +156,7 @@ describe('bad input', () => {
     expect((await post('/v1/release', { licenseId: 'x', hardwareId: 'zz' })).status).toBe(400);
   });
   it('404s', async () => {
-    expect((await worker.fetch(new Request('https://x/v1/lease'), env)).status).toBe(404);
+    expect((await callWorker(new Request('https://x/v1/lease'), env)).status).toBe(404);
     expect((await post('/other', ok)).status).toBe(404);
   });
 });
@@ -174,7 +173,7 @@ describe('concurrency', () => {
 });
 
 describe('configured limits', () => {
-  const call = (path, body, e) => worker.fetch(new Request('https://x' + path, { method: 'POST', body: JSON.stringify(body) }), e);
+  const call = (path, body, e) => callWorker(new Request('https://x' + path, { method: 'POST', body: JSON.stringify(body) }), e);
   it('MAX_RELEASES_PER_30_DAYS=0 disables releases, unset falls back to 3', async () => {
     const id = await addLicense({ seats: 1 });
     expect((await lease(id, hw(1))).status).toBe(200);
@@ -193,7 +192,7 @@ describe('configured limits', () => {
 });
 
 describe('limit variables from a hand-edited config', () => {
-  const call = (path, body, e) => worker.fetch(new Request('https://x' + path, { method: 'POST', body: JSON.stringify(body) }), e);
+  const call = (path, body, e) => callWorker(new Request('https://x' + path, { method: 'POST', body: JSON.stringify(body) }), e);
   const days = async (value) => {
     const id = await addLicense({});
     const r = await call('/v1/lease', { licenseId: id, hardwareId: hw(1), machineKey: '', nonce: NONCE }, { ...env, LEASE_DAYS: value });
@@ -260,5 +259,96 @@ describe('PC list (allowed_hardware)', () => {
     await allow(b, 2);
     expect((await lease(b, hw(1))).status).toBe(409);
     expect((await lease(a, hw(1))).status).toBe(200);
+  });
+});
+
+describe('request log', () => {
+  const rows = async () => (await env.DB.prepare('SELECT * FROM requests ORDER BY id').all()).results;
+  const clear = () => env.DB.prepare('DELETE FROM requests').run();
+  const status = (licenseId, hardwareId) => post('/v1/status', { licenseId, hardwareId });
+
+  it('one row per request: every endpoint, refused ones included', async () => {
+    await clear();
+    const id = await addLicense({ seats: 1 });
+    const h = await sha256Hex(id);
+    await lease(id, hw(1));                       // ok
+    await lease(id, hw(2));                       // no_seats
+    await lease('nope', hw(1));                   // unknown_license
+    await status(id, hw(1));                      // ok
+    await release(id, hw(9));                     // not_activated
+    await release(id, hw(1));                     // ok
+    const rev = await addLicense({ revoked: 1 });
+    await lease(rev, hw(1));                      // revoked
+    await status(rev, hw(1));                     // revoked
+    await lease(await addLicense({ until: '2020-01-01' }), hw(1)); // expired
+    expect((await rows()).map((r) => [r.endpoint, r.result])).toEqual([
+      ['lease', 'ok'], ['lease', 'no_seats'], ['lease', 'unknown_license'], ['status', 'ok'], ['release', 'not_activated'],
+      ['release', 'ok'], ['lease', 'revoked'], ['status', 'revoked'], ['lease', 'expired']]);
+    const r = (await rows())[0];
+    expect(r).toMatchObject({ license_hash: h, hardware_id: hw(1) });
+    expect(r.at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/);
+  });
+
+  it('not_listed, too_many_releases, bad_request (ids only if parseable), 404 paths are not logged', async () => {
+    await clear();
+    const id = await addLicense({ seats: 2 });
+    await env.DB.prepare('INSERT INTO allowed_hardware VALUES (?, ?)').bind(await sha256Hex(id), hw(1)).run();
+    await lease(id, hw(2));
+    await env.DB.prepare('UPDATE licenses SET revoked = 0').run();
+    await post('/v1/lease', { licenseId: id, hardwareId: hw(1) });   // missing fields
+    await post('/v1/status', null, 'not json');
+    await post('/v1/status', { licenseId: 'bad id!', hardwareId: hw(3) });
+    await callWorker(new Request('https://x/v1/other', { method: 'POST', body: '{}' }));
+    await callWorker(new Request('https://x/v1/lease', { method: 'GET' }));
+    const got = await rows();
+    expect(got.map((r) => r.result)).toEqual(['not_listed', 'bad_request', 'bad_request', 'bad_request']);
+    expect(got[1]).toMatchObject({ license_hash: await sha256Hex(id), hardware_id: hw(1), endpoint: 'lease' });
+    expect(got[2]).toMatchObject({ license_hash: '', hardware_id: '' });
+    expect(got[3]).toMatchObject({ license_hash: '', hardware_id: hw(3) });
+    await clear();
+    const rl = await addLicense({ seats: 1 });
+    for (let i = 0; i < 4; i++) { await lease(rl, hw(1)); await release(rl, hw(1)); }
+    expect((await rows()).map((r) => r.result)).toContain('too_many_releases');
+  });
+
+  it('cap trims the oldest rows', async () => {
+    await clear();
+    const id = await addLicense();
+    const capped = { ...env, LOG_MAX_ROWS: '3' };
+    for (let i = 0; i < 5; i++) await callWorker(new Request('https://x/v1/status', { method: 'POST', body: JSON.stringify({ licenseId: id, hardwareId: hw(i) }) }), capped);
+    const got = await rows();
+    expect(got.map((r) => r.hardware_id)).toEqual([hw(2), hw(3), hw(4)]);
+  });
+
+  it('LOG_MAX_ROWS=0 writes nothing; bad values use the default', async () => {
+    await clear();
+    const id = await addLicense();
+    const req = (e) => callWorker(new Request('https://x/v1/status', { method: 'POST', body: JSON.stringify({ licenseId: id, hardwareId: hw(1) }) }), e);
+    expect((await req({ ...env, LOG_MAX_ROWS: '0' })).status).toBe(200);
+    expect(await rows()).toEqual([]);
+    await req({ ...env, LOG_MAX_ROWS: 'many' });
+    expect((await rows()).length).toBe(1);
+  });
+
+  it('ids are never reused after the log is cleared', async () => {
+    await clear();
+    const id = await addLicense();
+    await status(id, hw(1)); await status(id, hw(1));
+    const last = (await rows()).at(-1).id;
+    await clear();
+    await status(id, hw(1));
+    expect((await rows())[0].id).toBe(last + 1);
+  });
+
+  it('a logging failure does not change the answer', async () => {
+    const id = await addLicense();
+    await env.DB.prepare('DROP TABLE requests').run();
+    try {
+      const res = await status(id, hw(1));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ releaseLimit: 3 });
+    } finally {
+      await env.DB.exec(env.TEST_SCHEMA.match(/CREATE TABLE IF NOT EXISTS requests \([\s\S]*?\n\);/)[0].replace(/--.*$/gm, '').replace(/\s+/g, ' '));
+    }
   });
 });

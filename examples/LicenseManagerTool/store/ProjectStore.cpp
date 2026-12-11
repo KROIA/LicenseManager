@@ -161,7 +161,8 @@ namespace LicenseTool
 		// reported like a wrong password. On success plain, key (derived with the file's own N)
 		// and salt are set; the caller wipes them.
 		ProjectStore::Error openEnvelope(const QByteArray& bytes, const QString& magic, const QString& password,
-										 QByteArray& plain, QByteArray& key, QByteArray& salt, quint64& n)
+										 QByteArray& plain, QByteArray& key, QByteArray& salt, quint64& n,
+										 const QByteArray* fixedKey = nullptr)
 		{
 			using Error = ProjectStore::Error;
 			const Error bad = Error::wrongPasswordOrDamaged;
@@ -184,7 +185,9 @@ namespace LicenseTool
 				return bad;
 
 			n = static_cast<quint64>(kdf.value("N").toDouble());
-			if (!deriveKey(password, salt, n, key))
+			if (fixedKey)
+				key = *fixedKey;   // the open project's key: a wrong key fails the tag check below
+			else if (!deriveKey(password, salt, n, key))
 				return Error::ioError;
 			QByteArray tag = data.right(kTagSize);
 			QByteArray cipher = data.left(data.size() - kTagSize);
@@ -347,7 +350,8 @@ namespace LicenseTool
 		// Invariant: m_key is always scrypt(password, m_salt, kdfN). A file written with another
 		// cost gets a fresh salt and a key of the current cost here; the next save upgrades it
 		// (open() itself writes nothing).
-		if (n != kdfN)
+		const bool upgraded = n != kdfN;
+		if (upgraded)
 		{
 			QByteArray newSalt = randomBytes(kSaltSize), newKey;
 			if (newSalt.isEmpty() || !deriveKey(password, newSalt, kdfN, newKey))
@@ -366,6 +370,7 @@ namespace LicenseTool
 		m_key = key;
 		m_salt = salt;
 		m_open = true;
+		m_upgraded = upgraded;
 		return Error::none;
 	}
 
@@ -373,10 +378,13 @@ namespace LicenseTool
 	{
 		if (!m_open)
 			return Error::notOpen;
-		return encryptToFile(m_path, m_doc, m_key, m_salt, false, &m_detail);
+		const Error e = encryptToFile(m_path, m_doc, m_key, m_salt, false, &m_detail);
+		if (e == Error::none)
+			m_upgraded = false;
+		return e;
 	}
 
-	ProjectStore::Error ProjectStore::changePassword(const QString& oldPassword, const QString& newPassword)
+	ProjectStore::Error ProjectStore::changePassword(const QString& oldPassword, const QString& newPassword, const KeyHook& beforeCommit)
 	{
 		if (!m_open)
 			return Error::notOpen;
@@ -392,6 +400,11 @@ namespace LicenseTool
 		QByteArray newSalt = randomBytes(kSaltSize), newKey;
 		if (newSalt.isEmpty() || !deriveKey(newPassword, newSalt, kdfN, newKey))
 			return Error::ioError;
+		if (beforeCommit && !beforeCommit(newKey, newSalt))
+		{
+			wipeBytes(newKey);
+			return Error::ioError;
+		}
 		Error e = encryptToFile(m_path, m_doc, newKey, newSalt, false, &m_detail);
 		if (e != Error::none)
 		{
@@ -401,6 +414,7 @@ namespace LicenseTool
 		wipeBytes(m_key);
 		m_key = newKey;
 		m_salt = newSalt;
+		m_upgraded = false;
 		// The .bak written by that save is the previous file, still under the old password:
 		// replace it by a copy of the new file.
 		QFile::remove(m_path + ".bak");
@@ -466,11 +480,27 @@ namespace LicenseTool
 		return out.isEmpty() ? Error::ioError : Error::none;
 	}
 
+	QByteArray ProjectStore::sealBlobWith(const QString& magic, const QByteArray& plain, const QByteArray& key, const QByteArray& salt)
+	{
+		return sealEnvelope(magic, plain, key, salt);
+	}
+
 	ProjectStore::Error ProjectStore::decryptBlob(const QString& magic, const QByteArray& bytes, const QString& password, QByteArray& plain)
 	{
 		QByteArray key, salt;
 		quint64 n = 0;
 		Error e = openEnvelope(bytes, magic, password, plain, key, salt, n);
+		wipeBytes(key);
+		return e;
+	}
+
+	ProjectStore::Error ProjectStore::decryptBlobOpen(const QString& magic, const QByteArray& bytes, QByteArray& plain) const
+	{
+		if (!m_open)
+			return Error::notOpen;
+		QByteArray key, salt;
+		quint64 n = 0;
+		Error e = openEnvelope(bytes, magic, QString(), plain, key, salt, n, &m_key);
 		wipeBytes(key);
 		return e;
 	}
@@ -483,5 +513,6 @@ namespace LicenseTool
 		m_path.clear();
 		m_detail.clear();
 		m_open = false;
+		m_upgraded = false;
 	}
 }
