@@ -55,7 +55,7 @@ ToolWindow::ToolWindow(Preferences& prefs, QWidget* parent)
 	setMinimumSize(900, 600);
 	{
 		const QRect avail = screen() ? screen()->availableGeometry() : QRect(0, 0, 1280, 800);
-		resize(qMin(1200, avail.width() - 40), qMin(760, avail.height() - 40));
+		resize(qMin(1800, avail.width() - 40), qMin(760, avail.height() - 40));
 	}
 
 	m_root = new QStackedWidget;
