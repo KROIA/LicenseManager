@@ -74,7 +74,9 @@ namespace
 			opt.text.clear();
 			opt.widget->style()->drawControl(QStyle::CE_ItemViewItem, &opt, p, opt.widget);   // background, selection
 			const QRect bar = option.rect.adjusted(4, 4, -4, -4);
-			QColor accent = option.palette.highlight().color();
+			// On a selected row the background already is the highlight colour: draw the bar in the selected text colour.
+			const bool selected = option.state & QStyle::State_Selected;
+			QColor accent = selected ? option.palette.highlightedText().color() : option.palette.highlight().color();
 			p->save();
 			p->setRenderHint(QPainter::Antialiasing);
 			p->setPen(accent);
@@ -82,7 +84,7 @@ namespace
 			p->drawRoundedRect(QRectF(bar).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
 			if (s.y() > 0 && s.x() > 0)
 			{
-				accent.setAlpha(110);
+				accent.setAlpha(selected ? 80 : 110);
 				QRectF fill(bar);
 				fill.setWidth(bar.width() * qMin(1.0, double(s.x()) / s.y()));
 				p->setPen(Qt::NoPen);
