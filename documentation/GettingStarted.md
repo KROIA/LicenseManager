@@ -22,7 +22,7 @@ Requirements: C++17, Qt (Core), OpenSSL 3 (see the [README](../README.md#depende
 include(FetchContent)
 FetchContent_Declare(LicenseManager
     GIT_REPOSITORY https://github.com/KROIA/LicenseManager.git
-    GIT_TAG        v2.0.0)
+    GIT_TAG        v2.2.0)
 # Only the library: skip the examples (they include the tool) and the unit tests.
 set(LicenseManager_NO_EXAMPLES   ON CACHE BOOL "" FORCE)
 set(LicenseManager_NO_UNITTESTS  ON CACHE BOOL "" FORCE)

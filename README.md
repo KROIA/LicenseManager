@@ -1,32 +1,124 @@
 # LicenseManager
 
+C++17 library that adds a license check to your application, plus the **License Management Tool**, the vendor program that creates the keys and licenses and generates the header for your application.
+
 ## Overview
-* [About](#about)
-* [Quick start](#quick-start)
-* [Features](#features)
+* [What the library offers](#what-the-library-offers)
+* [License Management Tool](#license-management-tool)
+* [Workflow](#workflow)
+* [Hello world](#hello-world)
+* [Documentation](#documentation)
 * [Dependencies](#dependencies)
 * [Download](#download)
+* [Features](#features)
 * [Concept](#concept)
 * [License](#license)
-* [Getting started](documentation/GettingStarted.md)
-* [API reference](documentation/API.md)
-* [License Management Tool](examples/LicenseManagerTool/README.md)
-* [License file](documentation/LicenseFile.md)
-* [Security](documentation/Security.md)
-* [Hardening — crack-safety methods](documentation/Hardening.md)
-* [Online licensing (optional)](documentation/OnlineLicensing.md)
+* [Changelog](#changelog)
 
 ---
-## About
-This library is used to add a license check for an application.<br>
-A user can only use the application if a valid license is available.
+## What the library offers
+* **Signed licenses**: RSA-2048 / SHA-256 over the whole license, so name, validity, hardware binding and properties cannot be edited.
+* **Offline or online**, chosen per product: signed license files without network code, or short-lived leases from a license server with seats, revocation and trusted time (a Cloudflare Worker on the free plan is included).
+* **Hardware binding** with components you choose, request codes with a checksum, a clock rollback check, optional TPM binding.
+* **Typed license properties** (`bool`, number, text) for editions and features.
+* **Crack resistance** beyond one `if`: derived secrets (`deriveSecret`), obfuscated constants, anti-tamper helpers, static linking.
 
-## Quick start
-1. Add the library to your CMake project with `FetchContent` (tag `v2.0.0`) and link `LicenseManager_static`.
-2. Install the [License Management Tool](examples/LicenseManagerTool/README.md), create a project, choose offline and/or online licensing and generate `LicenseConfig.h` on the Code page.
-3. In your application call `AppLicense::checkLicenseFile(...)` (offline) or `AppLicense::checkOnline(...)` (online) and act on the `VerificationResult`.
+## License Management Tool
+<div style="text-align: center;">
+    <img src="documentation/images/LicenseManagerTool.png" alt="License Management Tool, Licenses page" width="900">
+</div>
 
-Step by step, including the online setup with the Cloudflare Worker: [Getting started](documentation/GettingStarted.md). Every function: [API reference](documentation/API.md).
+One Windows program (installer on the Releases page, Node.js included) for everything on the vendor side. All data lives in one password-encrypted project file (`.lmproj`) per application.
+* **Overview**: counts, licenses that need attention, expiry list, backup reminder.
+* **Customers** and **Licenses**: issue offline license files from a request code, create online licenses with product keys, seats, validity, block, free seats, history per license.
+* **Properties and templates**: the typed properties of your product and license templates (for example "Pro, 1 year").
+* **Checks**: which checks your licenses use (time range, hardware binding and its components, clock check, TPM key, online identity).
+* **Server**: log in to Cloudflare, deploy, configure and test your license server.
+* **Code**: generates `LicenseConfig.h` for your application.
+* **Diagnostics**: support lookup, license file and lease check, connection test.
+
+Details: [Tool README](examples/LicenseManagerTool/README.md).
+
+## Workflow
+1. **Add the library** to your CMake project (see [Hello world](#hello-world)) and link `LicenseManager_static`.
+2. **Open the tool.** Install `LicenseManagerTool-Setup-<version>.exe` from the Releases page and start it.
+3. **Create a project.** Start page, *New project*: application name, modes (offline license files and/or online license server), project file and password. There is no password recovery: keep a backup (*Project*, *Export backup*).
+4. **Configure it.** *Properties and templates*: add the properties your application reads (e.g. `edition.pro`). *Checks*: choose the checks. Hardware components and salt are locked once a bound offline license exists, so decide them first.
+5. **Deploy the server** (online mode only). *Server* page: log in to Cloudflare (free account), *Set up / deploy*. The tool creates the Worker, the database and the keys; the connection test turns green when it runs. One server per application.
+6. **Generate the header.** *Code* page: header name and namespace (default `LicenseConfig.h`, `AppLicense`), then *Save to...* into your project's source folder. It contains public data only. Do not edit it; generate it again after a change on the Checks, Properties or Server page.
+7. **Use the header** in your application (see below) and build.
+8. **Issue licenses.** Offline: the customer sends the request code of the PC (`AppLicense::makeLicenseRequest()`), you issue a `.lic` file on the *Licenses* page and send it. Online: create a license on the *Licenses* page and send the product key.
+
+The full walkthrough with the result tables: [Getting started](documentation/GettingStarted.md).
+
+## Hello world
+`CMakeLists.txt` of your application:
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(LicenseManager
+    GIT_REPOSITORY https://github.com/KROIA/LicenseManager.git
+    GIT_TAG        v2.2.0)
+set(LicenseManager_NO_EXAMPLES  ON CACHE BOOL "" FORCE)
+set(LicenseManager_NO_UNITTESTS ON CACHE BOOL "" FORCE)
+set(QT_DEPLOY OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(LicenseManager)
+
+find_package(Qt5 COMPONENTS Core REQUIRED)
+add_executable(MyApp main.cpp)                       # LicenseConfig.h from the tool next to main.cpp
+target_compile_definitions(MyApp PRIVATE BUILD_STATIC)
+target_link_libraries(MyApp PRIVATE LicenseManager_static Qt5::Core)
+```
+
+`main.cpp`, offline license file:
+
+```cpp
+#include "LicenseConfig.h"
+#include <iostream>
+
+int main()
+{
+    using VR = LicenseManager::License::VerificationResult;
+
+    LicenseManager::License license;
+    VR result = AppLicense::checkLicenseFile("license.lic", license, "license.clock");
+    if (result != VR::valid)
+    {
+        std::cout << "No valid license: " << LicenseManager::License::toString(result) << "\n"
+                  << "Send this code to the vendor: " << AppLicense::makeLicenseRequest() << "\n";
+        return 1;
+    }
+
+    std::cout << "Hello, licensed world!\n";
+    if (AppLicense::editionPro(license))   // one typed function per property of the Properties page
+        std::cout << "Pro edition\n";
+    return 0;
+}
+```
+
+Online, the check is `AppLicense::checkOnline(productKey, leasePath, clockPath, lease)` with the same result type; see [Getting started](documentation/GettingStarted.md#online-licensing-step-by-step).
+
+## Documentation
+* [Getting started](documentation/GettingStarted.md)
+  * [Add the library to a CMake project](documentation/GettingStarted.md#add-the-library-to-a-cmake-project)
+  * [Link and deploy](documentation/GettingStarted.md#link-and-deploy)
+  * [Online licensing, step by step](documentation/GettingStarted.md#online-licensing-step-by-step)
+  * [Offline licensing in short](documentation/GettingStarted.md#offline-licensing-in-short)
+  * [One license for several PCs](documentation/GettingStarted.md#one-license-for-several-pcs-eg-a-school)
+* [API reference](documentation/API.md)
+  * [License](documentation/API.md#license): verification results, checking, properties, derived secret, product keys, issuing
+  * [LicenseServer](documentation/API.md#licenseserver): online leases, release, results
+  * [HardwareId](documentation/API.md#hardwareid): components, request codes
+  * [AntiTamper](documentation/API.md#antitamper): debugger, timing, checksum, clock state
+  * [Tpm (opt-in)](documentation/API.md#tpm-opt-in)
+  * [EncryptedConstant](documentation/API.md#encryptedconstant)
+  * [Generated header (LicenseConfig.h)](documentation/API.md#generated-header-licenseconfigh)
+* [License file](documentation/LicenseFile.md): format, creation and validation in code, request codes
+* [Online licensing](documentation/OnlineLicensing.md): protocol, seats, releasing, example server, custom domain
+  * [License server (Cloudflare Worker)](server/cloudflare/README.md)
+* [License Management Tool](examples/LicenseManagerTool/README.md)
+* [Security](documentation/Security.md): threat model
+* [Hardening](documentation/Hardening.md): every protection layer and how to use it
 
 ## Dependencies
 * **C++17**, **Qt** (Core module) for JSON and file I/O.
