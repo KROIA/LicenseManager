@@ -59,7 +59,7 @@ The full walkthrough with the result tables: [Getting started](documentation/Get
 include(FetchContent)
 FetchContent_Declare(LicenseManager
     GIT_REPOSITORY https://github.com/KROIA/LicenseManager.git
-    GIT_TAG        v2.2.0)
+    GIT_TAG        v2.3.0)
 set(LicenseManager_NO_EXAMPLES  ON CACHE BOOL "" FORCE)
 set(LicenseManager_NO_UNITTESTS ON CACHE BOOL "" FORCE)
 set(QT_DEPLOY OFF CACHE BOOL "" FORCE)
@@ -184,6 +184,7 @@ MIT, see the [LICENSE](LICENSE) file.
 ## Changelog
 | Version | Date | Summary |
 |---|---|---|
+| [2.3.0](changelogs/2.3.0.md) | 2026-12-12 | Server request log, Request log and Log analysis pages in the tool, per-installation opt-out of hardware id logging (`noLog`). |
 | [2.2.0](changelogs/2.2.0.md) | 2026-12-11 | Lease carries the license end (`licenseValidUntil`), `Result::notListed`, sortable license list with seats bar, date picker in the tool. |
 | [2.1.0](changelogs/2.1.0.md) | 2026-12-10 | Seat binding to PCs (license files and server), licenses store only enabled values, tool improvements. |
 | [2.0.1](changelogs/2.0.1.md) | 2026-12-10 | Server backup and restore, double-click to open .lmproj files, Server page layout fix. |
