@@ -135,6 +135,16 @@ void OnlineAdmin::stopLogSync(const QString& status)
 	emit requestLogChanged();
 }
 
+bool OnlineAdmin::downloadLogAgain()
+{
+	if (m_logSyncing)
+		return false;
+	m_logStatus.clear();   // startLogSync() runs only without a status
+	startLogSync();
+	emit requestLogChanged();
+	return m_logSyncing;
+}
+
 // Downloads the log of the server of the open project: fetch and save every batch, then clear once on the server. Nothing is
 // asked and nothing is shown on a failure (offline, not logged in, an older server without the commands); the page names the state.
 void OnlineAdmin::startLogSync()

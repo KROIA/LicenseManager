@@ -11,6 +11,7 @@
 #include <QListWidget>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPushButton>
 #include <QScrollArea>
 #include <QStyledItemDelegate>
 #include <QTableWidget>
@@ -310,6 +311,9 @@ LogAnalysisPage::LogAnalysisPage(Session* session, OnlineAdmin* online, QWidget*
 	filters->addWidget(m_range);
 	filters->addWidget(label("License", "muted"));
 	filters->addWidget(m_license, 1);
+	m_refresh = new QPushButton("Refresh");
+	m_refresh->setToolTip("Downloads the request log from the server again and updates the analysis.");
+	filters->addWidget(m_refresh);
 	QVBoxLayout* top = new QVBoxLayout(this);
 	top->setContentsMargins(20, 16, 20, 16);
 	top->addWidget(label("Log analysis", "h1"));
@@ -330,6 +334,12 @@ LogAnalysisPage::LogAnalysisPage(Session* session, OnlineAdmin* online, QWidget*
 	m_timer->setSingleShot(true);
 	m_timer->setInterval(150);   // the log arrives in batches: analyse once they settle
 	connect(m_timer, &QTimer::timeout, this, &LogAnalysisPage::refreshNow);
+	connect(m_refresh, &QPushButton::clicked, this, [this] {
+		if (m_online->downloadLogAgain())
+			m_refresh->setEnabled(false);   // the end of the download re-analyses and enables the button again
+		else
+			refreshNow();
+	});
 	connect(m_range, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &LogAnalysisPage::schedule);
 	connect(m_license, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] {
 		m_selected = m_license->currentData().toString();
@@ -401,6 +411,7 @@ void LogAnalysisPage::refreshNow()
 {
 	m_timer->stop();
 	m_dirty = false;
+	m_refresh->setEnabled(!m_online->logSyncRunning());
 	const QList<LogRow>& rows = m_online->requestLog().rows();
 	m_names = m_session->isOpen() ? PageUtil::licenseNames(m_session->document()) : QMap<QString, QString>();
 	// Seats: the project's online licenses, overridden by what the server reported.
@@ -449,7 +460,7 @@ void LogAnalysisPage::refreshNow()
 	int shown = 0;
 	for (const LicenseStats& s : m_analysis.licenses)
 		shown += s.requests;
-	m_status->setText(rows.isEmpty() ? "No requests stored." : QString("%1 requests stored, %2 in the range.").arg(rows.size()).arg(shown));
+	m_status->setText((rows.isEmpty() ? QString("No requests stored.") : QString("%1 requests stored, %2 in the range.").arg(rows.size()).arg(shown)) + " " + m_online->logStatus());
 
 	m_findings->clear();
 	for (const Finding& f : m_analysis.findings)

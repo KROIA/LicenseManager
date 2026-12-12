@@ -104,6 +104,8 @@ public:
 	QString logStatus() const { return m_logStatus; }
 	qint64 logLost() const { return m_logLost; }
 	bool logSyncRunning() const { return m_logSyncing; }
+	// Downloads the log again (the Refresh button of the Log analysis page). False when no download started.
+	bool downloadLogAgain();
 	// Screenshot mode: the page shows these rows.
 	void setCannedLog(const QList<LicenseTool::LogRow>& rows);
 	// Runs a call; done() gets every result, also failures. False when nothing was started (busy, refused, not ready).

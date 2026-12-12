@@ -9,6 +9,7 @@ class OnlineAdmin;
 class QComboBox;
 class QLabel;
 class QListWidget;
+class QPushButton;
 class QTableWidget;
 class QTimer;
 class Session;
@@ -38,6 +39,7 @@ private:
 	OnlineAdmin* m_online;
 	QLabel *m_status, *m_pcTitle;
 	QComboBox *m_range, *m_license;
+	QPushButton* m_refresh;
 	QListWidget* m_findings;
 	QTableWidget* m_table;
 	LogTimelineChart* m_timeline;
