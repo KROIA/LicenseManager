@@ -158,7 +158,7 @@ static std::string toString(Result);
 * `releaseStatus`: asks the server how many releases are left without releasing anything (`POST /v1/status`). Needs no seat or cached lease. Blocks. Results: `ok`, `unreachable`, `badRequest`, `unknownLicense`, `revoked`, `expired`.
 * `ReleaseInfo`: `left` = releases still allowed, `limit` = releases per 30 days, `nextReleaseAt` = ISO time (UTC) when the next release is possible, only set when `left == 0`. `-1` (empty string) means the server did not send the value (older server): do not show a count then.
 * `parseReleaseInfo`: reads the three fields from a reply body. For tests and custom transports.
-* Generated header (online mode) wraps both: `AppLicense::releaseStatus(key, leasePath, clockPath, info)` and `AppLicense::releaseSeat(key, leasePath, clockPath, &info)`.
+* Generated header (online mode) wraps both: `AppLicense::releaseStatus(key, leasePath, clockPath, info)` and `AppLicense::releaseSeat(key, leasePath, clockPath, &info)`. Both, like `checkOnline`, take a trailing `bool noLog = false`.
 * `acceptLease`: validates an answer body against what was requested (signature, license id, hardware id, nonce, `validUntil`). For tests and custom transports.
 
 ### Result
@@ -279,8 +279,8 @@ The tool's Code page writes `LicenseConfig.h` in a namespace you name (default `
 | `std::string normalizeLicenseId(text)`, `bool isProductKey(text)` | Wrappers of the `License` functions |
 | `AntiTamper::ClockState makeClockState(clockStatePath)` | File store with the machine key as secret (the salt if no component is available) |
 | `VerificationResult checkLicenseFile(path, License& license, clockStatePath)` | Loads and checks an offline license file with the clock check. Returns `malformed` if the file cannot be loaded. Depending on the profile it also requires a bound machine, an end date and a TPM key, and returns a failure result when the license lacks one. Call it only after a path is known; it writes the clock state |
-| `LicenseServer::Config makeServerConfig(licenseId, leasePath, clockStatePath)` | Settings for `LicenseServer` with the project's data |
-| `VerificationResult checkOnline(licenseId, leasePath, clockStatePath, License& lease, LicenseServer::Result* serverResult = nullptr)` | Normalizes the typed key and runs `LicenseServer::checkLease`. Blocks during the request. `lease` is filled with the current lease |
+| `LicenseServer::Config makeServerConfig(licenseId, leasePath, clockStatePath, bool noLog = false)` | Settings for `LicenseServer` with the project's data. `noLog` = `Config::noLog` (server request log omits the hardware id) |
+| `VerificationResult checkOnline(licenseId, leasePath, clockStatePath, License& lease, LicenseServer::Result* serverResult = nullptr, bool noLog = false)` | Normalizes the typed key and runs `LicenseServer::checkLease`. Blocks during the request. `lease` is filled with the current lease |
 | `std::string deriveSecret(license, context)` | `license.deriveSecret(...)` with the project's keys (tries the offline key, then the server key). `""` unless the license is bound and the application key can be unwrapped. Does not check expiry or revocation: call the check function first |
 | `<type> <property>(const License&)` | One typed read function per property of the Properties page: `bool`, `long long` or `std::string`, that returns `false`, `0` or `""` when the license has no value for the key (a license stores only enabled values; the property default only prefills the tool's editor). Names are camelCase of the key (`edition.pro` -> `editionPro`); a name that is a keyword or macro gets a trailing `_`. Retired properties are `[[deprecated]]` |
 

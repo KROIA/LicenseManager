@@ -429,7 +429,8 @@ namespace LicenseTool
 		{
 			body += "\n\t// Settings for LicenseServer::checkLease. licenseId: the normalized product key. The paths are where the lease and the clock state are stored"
 					+ QString(clock ? ".\n" : " (the clock state is not used: the clock check is off).\n") +
-					"\tstatic inline LicenseManager::LicenseServer::Config makeServerConfig(const std::string& licenseId, const std::string& leaseFilePath, const std::string&" + QString(clock ? " clockStatePath" : " /*clockStatePath*/") + ")\n\t{\n"
+					"\t// noLog: the user's privacy setting; true asks the server not to store this PC's hardware id in its request log (the seat still uses it).\n" +
+					"\tstatic inline LicenseManager::LicenseServer::Config makeServerConfig(const std::string& licenseId, const std::string& leaseFilePath, const std::string&" + QString(clock ? " clockStatePath" : " /*clockStatePath*/") + ", bool noLog = false)\n\t{\n"
 					"\t\tLicenseManager::LicenseServer::Config config;\n"
 					"\t\tconfig.serverUrl = serverUrl();\n"
 					"\t\tconfig.licenseId = licenseId;\n"
@@ -437,20 +438,21 @@ namespace LicenseTool
 					"\t\tconfig.hardwareId = LicenseManager::HardwareId::generate(onlineComponents, hardwareSalt());\n"
 					"\t\tconfig.machineKey = LicenseManager::HardwareId::generateMachineKey(onlineComponents, hardwareSalt());\n"
 					"\t\tconfig.leaseFilePath = leaseFilePath;\n"
+					"\t\tconfig.noLog = noLog;\n"
 					+ QString(clock ? "\t\tconfig.clockState = makeClockState(clockStatePath);\n" : "") +
 					"\t\treturn config;\n\t}\n"
 					"\n\t// Checks the online license (product key typed by the user): loads the cached lease, renews it at the server when needed.\n"
 					"\tstatic inline " + VR + " checkOnline(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath,\n"
-					"\t\tLicenseManager::License& lease, LicenseManager::LicenseServer::Result* serverResult = nullptr)\n\t{\n"
-					"\t\treturn LicenseManager::LicenseServer::checkLease(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath), lease, serverResult);\n\t}\n"
+					"\t\tLicenseManager::License& lease, LicenseManager::LicenseServer::Result* serverResult = nullptr, bool noLog = false)\n\t{\n"
+					"\t\treturn LicenseManager::LicenseServer::checkLease(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath, noLog), lease, serverResult);\n\t}\n"
 					"\n\t// Optional: how many seat releases are left (nothing is released). Show it next to a \"Release this PC\" button.\n"
 					"\tstatic inline LicenseManager::LicenseServer::Result releaseStatus(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath,\n"
-					"\t\tLicenseManager::LicenseServer::ReleaseInfo& info)\n\t{\n"
-					"\t\treturn LicenseManager::LicenseServer::releaseStatus(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath), info);\n\t}\n"
+					"\t\tLicenseManager::LicenseServer::ReleaseInfo& info, bool noLog = false)\n\t{\n"
+					"\t\treturn LicenseManager::LicenseServer::releaseStatus(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath, noLog), info);\n\t}\n"
 					"\n\t// Optional: frees this PC's seat at the server (limited per 30 days: LicenseServer::Result::tooManyReleases) and deletes the cached lease on success.\n"
 					"\tstatic inline LicenseManager::LicenseServer::Result releaseSeat(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath,\n"
-					"\t\tLicenseManager::LicenseServer::ReleaseInfo* info = nullptr)\n\t{\n"
-					"\t\treturn LicenseManager::LicenseServer::release(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath), info);\n\t}\n";
+					"\t\tLicenseManager::LicenseServer::ReleaseInfo* info = nullptr, bool noLog = false)\n\t{\n"
+					"\t\treturn LicenseManager::LicenseServer::release(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath, noLog), info);\n\t}\n";
 		}
 		if (bind)
 		{

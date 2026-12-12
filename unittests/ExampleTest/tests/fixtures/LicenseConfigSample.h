@@ -110,7 +110,8 @@ namespace AppLicense
 	}
 
 	// Settings for LicenseServer::checkLease. licenseId: the normalized product key. The paths are where the lease and the clock state are stored.
-	static inline LicenseManager::LicenseServer::Config makeServerConfig(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath)
+	// noLog: the user's privacy setting; true asks the server not to store this PC's hardware id in its request log (the seat still uses it).
+	static inline LicenseManager::LicenseServer::Config makeServerConfig(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath, bool noLog = false)
 	{
 		LicenseManager::LicenseServer::Config config;
 		config.serverUrl = serverUrl();
@@ -119,29 +120,30 @@ namespace AppLicense
 		config.hardwareId = LicenseManager::HardwareId::generate(onlineComponents, hardwareSalt());
 		config.machineKey = LicenseManager::HardwareId::generateMachineKey(onlineComponents, hardwareSalt());
 		config.leaseFilePath = leaseFilePath;
+		config.noLog = noLog;
 		config.clockState = makeClockState(clockStatePath);
 		return config;
 	}
 
 	// Checks the online license (product key typed by the user): loads the cached lease, renews it at the server when needed.
 	static inline LicenseManager::License::VerificationResult checkOnline(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath,
-		LicenseManager::License& lease, LicenseManager::LicenseServer::Result* serverResult = nullptr)
+		LicenseManager::License& lease, LicenseManager::LicenseServer::Result* serverResult = nullptr, bool noLog = false)
 	{
-		return LicenseManager::LicenseServer::checkLease(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath), lease, serverResult);
+		return LicenseManager::LicenseServer::checkLease(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath, noLog), lease, serverResult);
 	}
 
 	// Optional: how many seat releases are left (nothing is released). Show it next to a "Release this PC" button.
 	static inline LicenseManager::LicenseServer::Result releaseStatus(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath,
-		LicenseManager::LicenseServer::ReleaseInfo& info)
+		LicenseManager::LicenseServer::ReleaseInfo& info, bool noLog = false)
 	{
-		return LicenseManager::LicenseServer::releaseStatus(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath), info);
+		return LicenseManager::LicenseServer::releaseStatus(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath, noLog), info);
 	}
 
 	// Optional: frees this PC's seat at the server (limited per 30 days: LicenseServer::Result::tooManyReleases) and deletes the cached lease on success.
 	static inline LicenseManager::LicenseServer::Result releaseSeat(const std::string& licenseId, const std::string& leaseFilePath, const std::string& clockStatePath,
-		LicenseManager::LicenseServer::ReleaseInfo* info = nullptr)
+		LicenseManager::LicenseServer::ReleaseInfo* info = nullptr, bool noLog = false)
 	{
-		return LicenseManager::LicenseServer::release(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath), info);
+		return LicenseManager::LicenseServer::release(makeServerConfig(normalizeLicenseId(licenseId), leaseFilePath, clockStatePath, noLog), info);
 	}
 
 	// Secret derived from the license and this machine's application key, as a key for something the application needs (patching a check out then

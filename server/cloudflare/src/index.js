@@ -133,7 +133,8 @@ async function logRequest(env, request, endpoint, res) {
   if (!cap) return;
   const b = await readBody(request, []) ?? {};
   const hash = typeof b.licenseId === 'string' && RE.licenseId.test(b.licenseId) ? await sha256Hex(b.licenseId) : '';
-  const hardwareId = typeof b.hardwareId === 'string' && RE.hardwareId.test(b.hardwareId) ? b.hardwareId : '';
+  // noLog (LM-64): the client asked not to store its hardware id; the row stays, so the counts stay.
+  const hardwareId = b.noLog !== true && typeof b.hardwareId === 'string' && RE.hardwareId.test(b.hardwareId) ? b.hardwareId : '';
   let result = 'ok';
   if (!res.ok) { const e = await res.clone().json(); result = e.reason ?? e.error; }
   await env.DB.batch([

@@ -460,7 +460,11 @@ void LogAnalysisPage::refreshNow()
 	int shown = 0;
 	for (const LicenseStats& s : m_analysis.licenses)
 		shown += s.requests;
-	m_status->setText((rows.isEmpty() ? QString("No requests stored.") : QString("%1 requests stored, %2 in the range.").arg(rows.size()).arg(shown)) + " " + m_online->logStatus());
+	// Rows without a hardware id (noLog clients, LM-64) count as requests but belong to no PC: the PC findings cannot see them.
+	const int hidden = int(std::count_if(rows.begin(), rows.end(), [](const LogRow& r) { return r.hardwareId.isEmpty(); }));
+	m_status->setText((rows.isEmpty() ? QString("No requests stored.") : QString("%1 requests stored, %2 in the range.").arg(rows.size()).arg(shown))
+					  + (hidden ? QString(" %1 without a hardware id (not logged): they are in the counts but not in the PC checks.").arg(hidden) : QString())
+					  + " " + m_online->logStatus());
 
 	m_findings->clear();
 	for (const Finding& f : m_analysis.findings)

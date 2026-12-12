@@ -104,6 +104,7 @@ private:
 		TEST_ASSERT(c.serverUrl == AppLicense::serverUrl() && c.licenseId == "ID" && c.publicKey == AppLicense::serverPublicKey());
 		TEST_ASSERT(c.leaseFilePath == "lease.lic" && c.clockState.filePath == "clock.bin" && c.clockState.key == c.machineKey);
 		TEST_ASSERT(c.hardwareId == LicenseManager::HardwareId::generate(7u, "sample-app"));
+		TEST_ASSERT(!c.noLog && AppLicense::makeServerConfig("ID", "lease.lic", "clock.bin", true).noLog);   // LM-64
 		// Release wrappers: arguments are rejected before the network is touched when the license id is empty
 		LicenseManager::LicenseServer::ReleaseInfo info;
 		TEST_ASSERT(AppLicense::releaseStatus("", "lease.lic", "clock.bin", info) == LicenseManager::LicenseServer::Result::badRequest);

@@ -66,7 +66,7 @@ RequestLogPage::RequestLogPage(Session* session, OnlineAdmin* online, QWidget* p
 	top->addWidget(label("Request log", "h1"));
 	top->addWidget(label("Every lease, release and status request the server answered, refused ones included (no IP address). The tool downloads it when "
 						 "the project opens, stores it encrypted next to the project and clears it on the server. Many hardware ids or many no_seats / not_listed "
-						 "for one license point to a shared key.", "muted"));
+						 "for one license point to a shared key. \"(not logged)\": the app asked the server not to store its hardware id (noLog), or the request had none.", "muted"));
 	top->addWidget(m_status);
 	top->addLayout(filters);
 	top->addWidget(label("PER LICENSE", "h2"));
@@ -158,7 +158,7 @@ void RequestLogPage::refresh()
 		const LogRow& r = shown[shown.size() - 1 - i];   // newest first
 		m_rows->setItem(i, 0, item(QString(r.at.left(19)).replace('T', ' ')));
 		m_rows->setItem(i, 1, item(nameOf(r.hash)));
-		m_rows->setItem(i, 2, item(r.hardwareId));
+		m_rows->setItem(i, 2, item(r.hardwareId.isEmpty() ? QString("(not logged)") : r.hardwareId));   // noLog client or no valid id
 		m_rows->setItem(i, 3, item(r.endpoint));
 		m_rows->setItem(i, 4, item(r.result));
 	}

@@ -192,6 +192,17 @@ namespace LicenseManager
 		return std::string(b.constData(), (size_t)b.size());
 	}
 
+	// The fields every request carries.
+	static QJsonObject baseRequest(const LicenseServer::Config& config)
+	{
+		QJsonObject req;
+		req["licenseId"] = QString::fromUtf8(config.licenseId.c_str());
+		req["hardwareId"] = QString::fromUtf8(config.hardwareId.c_str());
+		if (config.noLog)
+			req["noLog"] = true;
+		return req;
+	}
+
 	Result LicenseServer::acceptLease(const std::string& responseBody, const Config& config,
 									  const std::string& nonce, License& lease)
 	{
@@ -216,9 +227,7 @@ namespace LicenseManager
 		if (nonce.empty())
 			return Result::badRequest;
 
-		QJsonObject req;
-		req["licenseId"] = QString::fromUtf8(config.licenseId.c_str());
-		req["hardwareId"] = QString::fromUtf8(config.hardwareId.c_str());
+		QJsonObject req = baseRequest(config);
 		req["machineKey"] = QString::fromUtf8(config.machineKey.c_str());
 		req["nonce"] = QString::fromUtf8(nonce.c_str());
 
@@ -276,9 +285,7 @@ namespace LicenseManager
 		if (base.empty() || config.licenseId.empty() || config.hardwareId.empty())
 			return Result::badRequest;
 
-		QJsonObject req;
-		req["licenseId"] = QString::fromUtf8(config.licenseId.c_str());
-		req["hardwareId"] = QString::fromUtf8(config.hardwareId.c_str());
+		QJsonObject req = baseRequest(config);
 
 		int status = 0;
 		std::string response;
@@ -302,9 +309,7 @@ namespace LicenseManager
 		if (base.empty() || config.licenseId.empty() || config.hardwareId.empty())
 			return Result::badRequest;
 
-		QJsonObject req;
-		req["licenseId"] = QString::fromUtf8(config.licenseId.c_str());
-		req["hardwareId"] = QString::fromUtf8(config.hardwareId.c_str());
+		QJsonObject req = baseRequest(config);
 
 		int status = 0;
 		std::string response;

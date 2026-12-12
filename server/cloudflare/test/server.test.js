@@ -289,6 +289,17 @@ describe('request log', () => {
     expect(r.at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/);
   });
 
+  it('noLog: the row is written without the hardware id, the seat still uses it', async () => {
+    await clear();
+    const id = await addLicense({ seats: 1 });
+    expect((await post('/v1/lease', { licenseId: id, hardwareId: hw(1), machineKey: '', nonce: NONCE, noLog: true })).status).toBe(200);
+    expect((await lease(id, hw(2))).status).toBe(409);                     // the seat is bound to hw(1)
+    await post('/v1/status', { licenseId: id, hardwareId: hw(1), noLog: true });
+    await post('/v1/release', { licenseId: id, hardwareId: hw(1), noLog: 'yes' });   // only true counts
+    expect((await rows()).map((r) => [r.endpoint, r.result, r.hardware_id])).toEqual([
+      ['lease', 'ok', ''], ['lease', 'no_seats', hw(2)], ['status', 'ok', ''], ['release', 'ok', hw(1)]]);
+  });
+
   it('not_listed, too_many_releases, bad_request (ids only if parseable), 404 paths are not logged', async () => {
     await clear();
     const id = await addLicense({ seats: 2 });

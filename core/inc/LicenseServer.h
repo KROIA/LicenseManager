@@ -16,6 +16,7 @@
       POST {serverUrl}/v1/lease   {licenseId, hardwareId, machineKey, nonce}
       POST {serverUrl}/v1/release {licenseId, hardwareId}
       POST {serverUrl}/v1/status  {licenseId, hardwareId}   (releases left, nothing is released)
+    With Config::noLog every request also carries "noLog": true.
     Nothing else is sent. See server/cloudflare/README.md for an implementation.
 
     The HTTP transport uses WinHTTP and is Windows-only; on other platforms the
@@ -56,6 +57,8 @@ namespace LicenseManager
 			AntiTamper::ClockState clockState;  // rollback state, may be empty
 			int renewAfterHours = 24;   // minimum hours between server requests within one running process, measured with a monotonic clock;
 			                            // the first check of a process always asks the server
+			bool noLog = false;         // asks the server not to store the hardware id in its request log (the seat still uses it);
+			                            // servers older than LM-64 ignore it
 			int timeoutMs = 10000;    // per-phase timeout (clamped to 1000..120000); the whole call is cut off after twice that
 		};
 

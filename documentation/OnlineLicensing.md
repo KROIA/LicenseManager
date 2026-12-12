@@ -93,6 +93,7 @@ else
 | `clockState` | Rollback state (see [Hardening, layer 6](Hardening.md#6-anti-rollback-clock-check)); may be empty |
 | `renewAfterHours` | Minimum hours between server requests within one running process (default 24). `<= 0` asks on every call. The first call of a process always asks |
 | `timeoutMs` | Timeout per phase (resolve, connect, send, receive), default 10000, clamped to 1000..120000. The whole call is cut off after twice that value |
+| `noLog` | Default `false`. When `true`, every request (lease, release, status) also carries `"noLog": true` and the server's request log leaves the hardware id out (the row is still written with time, license hash, endpoint and result). The hardware id is still sent and still used for the seat. A key sharer can set the flag too, so PC-based abuse findings cannot see those installations; refusal counts remain. Workers deployed before this option ignore it: redeploy. The generated header's `makeServerConfig`, `checkOnline`, `releaseStatus` and `releaseSeat` take a trailing `bool noLog = false` |
 
 `LicenseServer::Result` values: `ok`, `skipped`, `unreachable`, `badResponse`,
 `badRequest`, `unknownLicense`, `revoked`, `expired`, `noSeats`, `notListed`, `notActivated`,
@@ -243,7 +244,8 @@ Without a custom domain the move works as well, but every application must be re
 * The HTTP transport exists on Windows only; elsewhere the server counts as
   unreachable.
 * Sent to the server: license id, hardware id (a salted hash), machine key, a
-  random nonce. Nothing else.
+  random nonce (and `noLog` if set). Nothing else.
+* The hardware id is a salted SHA-256 hash, still pseudonymous personal data, and the server's request log stores it unless `noLog` is set. Mention it in your application's privacy notice. This is not legal advice.
 * Use a different key pair for the server than for offline licenses.
 
 ## Limitations
